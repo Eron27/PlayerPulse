@@ -6,12 +6,21 @@
 //
 
 import SwiftUI
+import WatchKit
 
 @main
 struct PlayerPulse_Watch_AppApp: App {
+    @WKApplicationDelegateAdaptor private var appDelegate: AppDelegate
+
     var body: some Scene {
         WindowGroup {
             ContentView()
         }
+    }
+}
+
+final class AppDelegate: NSObject, WKApplicationDelegate {
+    func handleActiveWorkoutRecovery() {
+        Task { await WorkoutManager.shared.recover() }
     }
 }
