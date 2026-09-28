@@ -1,0 +1,199 @@
+import Foundation
+
+/// Zeitpunkte eines Spiels (E30): Anpfiff, Halbzeit, 2. Halbzeit, Abpfiff, Pausen. Eigener PlayerPulse-Datensatz – nie
+/// HealthKit-Metadaten –, verbunden mit der Einheit über ihre ID (Workout-UUID bzw. Spiel-Datensatz), wie die RPE.
+/// Grundlage für spätere Analysen pro Halbzeit; die Belastung ändert sie nicht.
+nonisolated struct MatchTimeline: Codable, Equatable, Identifiable {
+    struct Event: Codable, Equatable, Identifiable {
+        /// Rohwerte nie ändern, neue nur anhängen (später z. B. Wechsel, Tor, Karte, Verletzung, Unterbrechung).
+        enum Kind: String, CaseIterable {
+            case matchStart, firstHalfEnd, secondHalfStart, matchEnd, pause, custom
+        }
+
+        enum Source: String, Codable {
+            case watch, phone, manual
+        }
+
+        let id: UUID
+        let date: Date
+        /// Gespeicherte Art – auch eine unbekannte einer neueren Version bleibt so erhalten und wird unverändert zurückgeschrieben.
+        let rawKind: String
+        let source: Source
+        let note: String?
+
+        var kind: Kind { Kind(rawValue: rawKind) ?? .custom }
+
+        init(id: UUID = UUID(), date: Date, kind: Kind, source: Source, note: String? = nil) {
+            self.id = id
+            self.date = date
+            rawKind = kind.rawValue
+            self.source = source
+            self.note = note
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, date, kind, source, note
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(UUID.self, forKey: .id)
+            date = try c.decode(Date.self, forKey: .date)
+            rawKind = try c.decode(String.self, forKey: .kind)
+            source = (try? c.decode(Source.self, forKey: .source)) ?? .manual
+            note = (try? c.decodeIfPresent(String.self, forKey: .note)) ?? nil
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(date, forKey: .date)
+            try c.encode(rawKind, forKey: .kind)
+            try c.encode(source, forKey: .source)
+            try c.encodeIfPresent(note, forKey: .note)
+        }
+    }
+
+    private static let userInfoKey = "matchTimeline"
+
+    let id: UUID
+    /// ID der Einheit: HKWorkout-UUID (ActivitySession.id) bzw. MatchRecord-ID bei Spielen ohne Uhr.
+    let activitySessionID: UUID
+    /// Rohdaten so, wie sie erfasst wurden – nie gekürzt. Auswertungen nutzen `cleanedEvents`.
+    var events: [Event]
+    /// Bei Konflikten gewinnt die neuere Fassung (wie bei der RPE, E10).
+    var updatedAt: Date
+
+    init(id: UUID = UUID(), activitySessionID: UUID, events: [Event], updatedAt: Date = .now) {
+        self.id = id
+        self.activitySessionID = activitySessionID
+        self.events = events
+        self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, activitySessionID, events, updatedAt
+    }
+
+    /// Ein unlesbares Einzelereignis fällt weg – nicht die ganze Timeline.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        activitySessionID = try c.decode(UUID.self, forKey: .activitySessionID)
+        events = (try? c.decode([Lossy<Event>].self, forKey: .events))?.compactMap(\.value) ?? []
+        updatedAt = (try? c.decode(Date.self, forKey: .updatedAt)) ?? .distantPast
+    }
+
+    /// Transport Watch → iPhone per WatchConnectivity (nur Property-List-Typen).
+    var userInfo: [String: Any] {
+        [Self.userInfoKey: (try? JSONEncoder().encode(self)) ?? Data()]
+    }
+
+    init?(userInfo: [String: Any]) {
+        guard let data = userInfo[Self.userInfoKey] as? Data,
+              let timeline = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        self = timeline
+    }
+}
+
+private nonisolated struct Lossy<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: Decoder) throws {
+        value = try? Value(from: decoder)
+    }
+}
+
+nonisolated extension MatchTimeline {
+    enum Phase: Equatable {
+        case notStarted, firstHalf, halftime, secondHalf, ended
+    }
+
+    /// Bereinigte Sicht auf die Rohdaten: nach Zeit sortiert, jedes Ereignis einmal; Anpfiff → Halbzeit → 2. Halbzeit →
+    /// Abpfiff nur in dieser Reihenfolge und je das erste (Doppeltipp, falsche Reihenfolge fallen heraus); Pausen und
+    /// Notizen nur zwischen Anpfiff und Abpfiff. Ein Abbruch in der Halbzeit ist gültig. Die Rohdaten bleiben unverändert.
+    var cleanedEvents: [Event] {
+        var seen = Set<UUID>()
+        var phase = Phase.notStarted
+        var result: [Event] = []
+        // Gleicher Zeitpunkt: Spielablauf vor UUID – eine Pause genau beim Anpfiff zählt, ein Abpfiff kommt zuletzt.
+        let order: [Event.Kind] = [.matchStart, .firstHalfEnd, .secondHalfStart, .pause, .custom, .matchEnd]
+        let sorted = events.sorted {
+            ($0.date, order.firstIndex(of: $0.kind)!, $0.id.uuidString) < ($1.date, order.firstIndex(of: $1.kind)!, $1.id.uuidString)
+        }
+        for event in sorted where seen.insert(event.id).inserted {
+            let next: Phase? = switch (event.kind, phase) {
+            case (.matchStart, .notStarted): .firstHalf
+            case (.firstHalfEnd, .firstHalf): .halftime
+            case (.secondHalfStart, .halftime): .secondHalf
+            case (.matchEnd, .firstHalf), (.matchEnd, .halftime), (.matchEnd, .secondHalf): .ended
+            case (.pause, .firstHalf), (.pause, .halftime), (.pause, .secondHalf),
+                 (.custom, .firstHalf), (.custom, .halftime), (.custom, .secondHalf): phase
+            default: nil
+            }
+            guard let next else { continue }
+            result.append(event)
+            phase = next
+        }
+        return result
+    }
+
+    var kickoff: Date? { date(of: .matchStart) }
+    var firstHalfEnd: Date? { date(of: .firstHalfEnd) }
+    var secondHalfStart: Date? { date(of: .secondHalfStart) }
+    var matchEnd: Date? { date(of: .matchEnd) }
+
+    /// Anpfiff und Abpfiff erfasst – sonst abgebrochen bzw. unvollständig (nichts wird ergänzt).
+    var isComplete: Bool { kickoff != nil && matchEnd != nil }
+
+    func phase(at date: Date) -> Phase {
+        cleanedEvents.filter { $0.date <= date }.reduce(Phase.notStarted) { phase, event in
+            switch event.kind {
+            case .matchStart: .firstHalf
+            case .firstHalfEnd: .halftime
+            case .secondHalfStart: .secondHalf
+            case .matchEnd: .ended
+            case .pause, .custom: phase
+            }
+        }
+    }
+
+    /// Nettospielzeit bis `date`: ohne Halbzeitpause, nach dem Abpfiff eingefroren; nil vor dem Anpfiff.
+    /// Pausen sind nur Markierungen – die Spieluhr läuft im Fußball weiter.
+    func playTime(at date: Date) -> TimeInterval? {
+        guard let kickoff, date >= kickoff else { return nil }
+        let end = min(date, matchEnd ?? date)
+        guard let firstHalfEnd, end >= firstHalfEnd else { return end.timeIntervalSince(kickoff) }
+        let firstHalf = firstHalfEnd.timeIntervalSince(kickoff)
+        guard let secondHalfStart, end >= secondHalfStart else { return firstHalf }
+        return firstHalf + end.timeIntervalSince(secondHalfStart)
+    }
+
+    /// Spielminute wie im Fußball aufgerundet (44:10 → 45'), Anpfiff = 0'.
+    func minute(of event: Event) -> Int? {
+        playTime(at: event.date).map { Int(($0 / 60).rounded(.up)) }
+    }
+
+    /// Anzeige ohne Analyse: „45' Halbzeit (Pause 15 min)“, „62' Pause“, „90' Abpfiff“, bei Abbruch „Abpfiff nicht erfasst“.
+    var displayEntries: [String] {
+        let cleaned = cleanedEvents
+        guard !cleaned.isEmpty else { return [] }
+        var entries: [String] = cleaned.compactMap { event in
+            guard let minute = minute(of: event) else { return nil }
+            return switch event.kind {
+            case .matchStart, .secondHalfStart: nil
+            case .firstHalfEnd:
+                "\(minute)' Halbzeit" + (secondHalfStart.map { " (Pause \(Int(($0.timeIntervalSince(event.date) / 60).rounded())) min)" } ?? "")
+            case .matchEnd: "\(minute)' Abpfiff"
+            case .pause: "\(minute)' Pause"
+            case .custom: "\(minute)' \(event.note ?? "Ereignis")"
+            }
+        }
+        if matchEnd == nil { entries.append("Abpfiff nicht erfasst") }
+        return entries
+    }
+
+    private func date(of kind: Event.Kind) -> Date? {
+        cleanedEvents.first { $0.kind == kind }?.date
+    }
+}

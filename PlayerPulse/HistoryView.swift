@@ -28,7 +28,8 @@ struct HistoryView: View {
         // Aufzeichnungen aller Quellen, verknüpft wie in der Übersicht (E29), neueste zuerst. Spiele ohne Uhr stehen darunter
         // in ihrer eigenen, bearbeitbaren Liste.
         let entries = ActivitySession.merge(trainings: store.trainings, workouts: health.history.workouts, matches: matches,
-                                            ratings: FeedbackStore.shared.feedback, hidden: showHidden ? [] : hidden)
+                                            ratings: FeedbackStore.shared.feedback, hidden: showHidden ? [] : hidden,
+                                            timelines: MatchTimelineStore.shared.timelines)
             .filter { $0.source != .manual }
             .reversed()
         NavigationStack {
@@ -83,7 +84,7 @@ struct HistoryView: View {
             } message: { deletion in
                 switch deletion {
                 case .session:
-                    Text("Workout und GPS-Route werden aus Apple Health gelöscht, deine Bewertung aus PlayerPulse. Herzfrequenz- und Energiewerte bleiben in Apple Health. Eine parallel aufgezeichnete Kopie (z. B. Workout-App) erscheint danach hier. Das lässt sich nicht rückgängig machen.")
+                    Text("Workout und GPS-Route werden aus Apple Health gelöscht, deine Bewertung und Timeline aus PlayerPulse. Herzfrequenz- und Energiewerte bleiben in Apple Health. Eine parallel aufgezeichnete Kopie (z. B. Workout-App) erscheint danach hier. Das lässt sich nicht rückgängig machen.")
                 case .match:
                     Text("Der Eintrag wird aus PlayerPulse gelöscht. Das lässt sich nicht rückgängig machen.")
                 }
@@ -161,6 +162,15 @@ private struct SessionRow: View {
                 .font(.footnote.monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                if let timeline = session.timeline, session.timelineAvailable {
+                    // Nur Anzeige der erfassten Zeitpunkte – keine Analyse (E30).
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Timeline").font(.caption.weight(.semibold))
+                        ForEach(Array(timeline.displayEntries.enumerated()), id: \.offset) { Text($0.element) }
+                    }
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                }
                 if session.kind.isFootball {
                     RatingMenu(id: session.id, date: session.start, type: session.kind.sessionType, current: session.rating?.rpe)
                         .padding(.top, 2)

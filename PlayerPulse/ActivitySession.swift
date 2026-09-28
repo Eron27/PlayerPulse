@@ -118,6 +118,11 @@ nonisolated struct ActivitySession: Identifiable, Equatable {
     let workoutID: UUID?
     /// Zugehöriger Spiel-Datensatz – explizit per `workoutID` oder über die Fensterregel (E20).
     var matchID: UUID?
+    /// Spielzeitpunkte (E30) – nur Kontext, ändert nie die Belastung.
+    var timeline: MatchTimeline? = nil
+
+    /// Timeline mit mindestens einem gültigen Zeitpunkt (Anpfiff). Alte Einheiten haben keine.
+    var timelineAvailable: Bool { !(timeline?.cleanedEvents.isEmpty ?? true) }
 
     var end: Date? { duration.map { start.addingTimeInterval($0) } }
 
@@ -202,8 +207,10 @@ nonisolated extension ActivitySession {
     ///   Anstoß; überlappt nur eine schon belegte Aufzeichnung, ist der Eintrag ein Duplikat desselben Spiels und fällt weg.
     ///   Explizite `workoutID` zuerst, dann nach Anstoß und ID – dieselbe Eingabe ergibt immer dieselbe Zuordnung.
     /// ponytail: O(Spiele × Aufzeichnungen) – bei Tausenden Einträgen nach Datum vorfiltern.
+    /// - Timelines hängen an der Workout-UUID, sonst am Spiel-Datensatz (auch wenn eine Aufzeichnung das Spiel übernimmt).
     static func merge(trainings: [Training], workouts: [HistoricalWorkout], matches: [MatchRecord],
-                      ratings: [UUID: TrainingFeedback], hidden: Set<UUID> = []) -> [ActivitySession] {
+                      ratings: [UUID: TrainingFeedback], hidden: Set<UUID> = [],
+                      timelines: [UUID: MatchTimeline] = [:]) -> [ActivitySession] {
         let own = Set(trainings.map(\.id))
         var recordings = trainings.map { ActivitySession(training: $0, rating: ratings[$0.id]) }
             + workouts.filter { $0.source != .playerPulse && !own.contains($0.id) }.map { ActivitySession(workout: $0, rating: ratings[$0.id]) }
@@ -238,6 +245,11 @@ nonisolated extension ActivitySession {
             // Bewertung der Aufzeichnung hat Vorrang; unbewertet (typisch Workout-App) zählt die RPE aus dem Spiel-Formular.
             recordings[index].rating = recordings[index].rating ?? match.rpe.map { Rating(rpe: $0, source: .phone) }
         }
-        return (recordings + manual).sorted { $0.start < $1.start }
+        return (recordings + manual).map { session in
+            var session = session
+            // Anker wie bei allen Daten pro Einheit (E29): Workout, sonst Spiel-Datensatz – nie die wechselnde session.id allein.
+            session.timeline = timelines[session.workoutID ?? session.id] ?? session.matchID.flatMap { timelines[$0] }
+            return session
+        }.sorted { $0.start < $1.start }
     }
 }

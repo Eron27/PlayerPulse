@@ -50,7 +50,7 @@ final class TrainingStore {
         var errorDescription: String? { "Nur Einheiten, die PlayerPulse aufgezeichnet hat, können gelöscht werden." }
     }
 
-    /// Löscht eine PlayerPulse-Einheit aus Apple Health: Workout + GPS-Route, danach die eigene Bewertung.
+    /// Löscht eine PlayerPulse-Einheit aus Apple Health: Workout + GPS-Route, danach die eigene Bewertung und Timeline.
     /// Herzfrequenz- und Energiewerte bleiben als Health-Messwerte erhalten. Fremde Workouts lehnt schon diese Prüfung ab
     /// (HealthKit selbst ebenfalls) – die werden nur ausgeblendet. Die Liste aktualisiert sich über observe().
     func delete(_ id: UUID) async throws {
@@ -64,6 +64,7 @@ final class TrainingStore {
         // In einem Aufruf: Lehnt Health ab, bleibt alles unangetastet – nie eine unsichtbare Route ohne Workout.
         try await healthStore.delete([workout] + routes)
         FeedbackStore.shared.delete(id)
+        MatchTimelineStore.shared.delete(id)
     }
 
     /// Höchstens eine laufende Anfrage: Startet observe() neu, während der Dialog offen ist, wartet es auf dieselbe.

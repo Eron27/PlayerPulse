@@ -40,16 +40,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate, WCSessionDelegate {
         healthStore.handleAuthorizationForExtension { _, _ in }
     }
 
-    /// RPE-Bewertung von der Watch – zugestellt, sobald die App läuft, auch wenn sie beim Senden geschlossen war.
-    /// Synchron gespeichert: Nach der Rückkehr gilt sie als zugestellt, dann liegt sie schon auf der Platte.
+    /// RPE-Bewertung oder Match-Timeline von der Watch – zugestellt, sobald die App läuft, auch wenn sie beim Senden
+    /// geschlossen war. Synchron gespeichert: Nach der Rückkehr gilt sie als zugestellt, dann liegt sie schon auf der Platte.
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
-        guard let feedback = TrainingFeedback(userInfo: userInfo) else {
-            Log.sync.error("Unlesbare Bewertung von der Watch verworfen")
+        let save: () -> (String, Bool)
+        if let feedback = TrainingFeedback(userInfo: userInfo) {
+            save = { MainActor.assumeIsolated { ("Bewertung \(feedback.workoutID.uuidString)", FeedbackStore.shared.save(feedback)) } }
+        } else if let timeline = MatchTimeline(userInfo: userInfo) {
+            save = { MainActor.assumeIsolated { ("Timeline \(timeline.activitySessionID.uuidString)", MatchTimelineStore.shared.save(timeline)) } }
+        } else {
+            Log.sync.error("Unlesbarer Eintrag von der Watch verworfen")
             return
         }
-        let save = { MainActor.assumeIsolated { FeedbackStore.shared.save(feedback) } }
-        let changed = Thread.isMainThread ? save() : DispatchQueue.main.sync(execute: save)
-        Log.sync.info("Bewertung empfangen: \(feedback.workoutID.uuidString, privacy: .public)\(changed ? "" : " (unverändert)", privacy: .public)")
+        let (what, changed) = Thread.isMainThread ? save() : DispatchQueue.main.sync(execute: save)
+        Log.sync.info("Empfangen: \(what, privacy: .public)\(changed ? "" : " (unverändert)", privacy: .public)")
     }
 
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {

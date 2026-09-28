@@ -51,13 +51,17 @@ private struct LiveView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
-                Label(manager.sessionType.title, systemImage: manager.sessionType.symbol)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    Text(Duration.seconds(manager.builder?.elapsedTime ?? 0).formatted(.time(pattern: .hourMinuteSecond)))
-                        .font(.system(.title, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.yellow)
+                if let timeline = manager.timeline {
+                    MatchControls(timeline: timeline, confirmEnd: $confirmEnd)
+                } else {
+                    Label(manager.sessionType.title, systemImage: manager.sessionType.symbol)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text(Duration.seconds(manager.builder?.elapsedTime ?? 0).formatted(.time(pattern: .hourMinuteSecond)))
+                            .font(.system(.title, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.yellow)
+                    }
                 }
                 Label("\(Int(manager.heartRate)) bpm", systemImage: "heart.fill")
                     .foregroundStyle(.red)
@@ -65,15 +69,78 @@ private struct LiveView: View {
                 Text("\(Int(manager.energy)) kcal")
                 Text("Belastung \(Int(manager.load))")
                     .foregroundStyle(.green)
-                Button("Beenden", role: .destructive) { confirmEnd = true }
-                    .padding(.top, 8)
+                if manager.timeline == nil {
+                    Button("Beenden", role: .destructive) { confirmEnd = true }
+                        .padding(.top, 8)
+                }
             }
             .font(.system(.title3, design: .rounded).monospacedDigit())
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .confirmationDialog("Training beenden?", isPresented: $confirmEnd) {
-            Button("Beenden & speichern", role: .destructive) { manager.end() }
+        .confirmationDialog(manager.timeline == nil ? "Training beenden?" : "Spiel beenden?", isPresented: $confirmEnd) {
+            if manager.timeline == nil {
+                Button("Beenden & speichern", role: .destructive) { manager.end() }
+            } else {
+                Button("Abpfiff & speichern", role: .destructive) { manager.endMatch() }
+                // Ausgewechselt, verletzt, abgebrochen: kein falscher Abpfiff in den Daten.
+                Button("Beenden ohne Abpfiff") { manager.end() }
+            }
         }
+    }
+}
+
+/// Spiel: Phase, Spieluhr (Nettospielzeit, in der Halbzeit deren Dauer) und je Phase nur die passenden großen Buttons.
+private struct MatchControls: View {
+    let timeline: MatchTimeline
+    @Binding var confirmEnd: Bool
+    private let manager = WorkoutManager.shared
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            // Nach einem Tipp sofort die neue Phase zeigen, nicht erst beim nächsten Sekundentakt.
+            let now = max(context.date, .now)
+            let phase = timeline.phase(at: now)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(Self.title(phase))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Text(Duration.seconds(Self.clock(timeline, phase, at: now)).formatted(.time(pattern: .minuteSecond)))
+                    .font(.system(.title, design: .rounded).monospacedDigit())
+                    .foregroundStyle(phase == .halftime ? .orange : .yellow)
+                HStack(spacing: 6) {
+                    switch phase {
+                    case .halftime:
+                        Button("2. Halbzeit") { manager.mark(.secondHalfStart) }.tint(.green)
+                    case .firstHalf:
+                        Button("Halbzeit") { manager.mark(.firstHalfEnd) }.tint(.orange)
+                        Button("Pause") { manager.mark(.pause) }
+                    case .secondHalf:
+                        Button("Pause") { manager.mark(.pause) }
+                    case .notStarted, .ended:
+                        EmptyView()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .font(.footnote.bold())
+                Button("Ende", role: .destructive) { confirmEnd = true }
+                    .buttonStyle(.bordered)
+                    .font(.footnote.bold())
+            }
+        }
+    }
+
+    private static func title(_ phase: MatchTimeline.Phase) -> String {
+        switch phase {
+        case .notStarted, .firstHalf: "Spiel läuft · 1. Halbzeit"
+        case .halftime: "Halbzeitpause"
+        case .secondHalf: "Spiel läuft · 2. Halbzeit"
+        case .ended: "Abpfiff"
+        }
+    }
+
+    private static func clock(_ timeline: MatchTimeline, _ phase: MatchTimeline.Phase, at date: Date) -> TimeInterval {
+        if phase == .halftime, let firstHalfEnd = timeline.firstHalfEnd { return date.timeIntervalSince(firstHalfEnd) }
+        return timeline.playTime(at: date) ?? 0
     }
 }
 
@@ -132,6 +199,11 @@ private struct SummaryView: View {
                 LabeledContent("Belastung", value: Format.load(summary.load))
                 if let rpe = summary.rpe {
                     LabeledContent("Eigene Einschätzung", value: "\(rpe)/10")
+                }
+            }
+            if let timeline = summary.timeline, !timeline.displayEntries.isEmpty {
+                Section("Timeline") {
+                    ForEach(Array(timeline.displayEntries.enumerated()), id: \.offset) { Text($0.element) }
                 }
             }
             Button("Fertig") { WorkoutManager.shared.reset() }

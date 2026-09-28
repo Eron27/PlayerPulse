@@ -21,7 +21,7 @@ struct PlayerPulse_Watch_AppApp: App {
         }
         // Gescheiterte Übertragungen beim nächsten Öffnen erneut versuchen – ohne Endlosschleife bei Dauerfehlern.
         .onChange(of: scenePhase) {
-            if scenePhase == .active { FeedbackOutbox.shared.resendPending() }
+            if scenePhase == .active { Outboxes.resendPending() }
         }
     }
 }
@@ -42,12 +42,15 @@ final class AppDelegate: NSObject, WKApplicationDelegate, WCSessionDelegate {
             Log.sync.error("WatchConnectivity-Aktivierung fehlgeschlagen: \(error.localizedDescription, privacy: .public)")
         }
         guard activationState == .activated else { return }
-        Task { @MainActor in FeedbackOutbox.shared.resendPending() }
+        Task { @MainActor in Outboxes.resendPending() }
     }
 
     nonisolated func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer, error: Error?) {
-        // Als Sendable-Wert über die Actor-Grenze, dann wieder als userInfo bestätigen.
-        guard let sent = TrainingFeedback(userInfo: userInfoTransfer.userInfo) else { return }
-        Task { @MainActor in FeedbackOutbox.shared.confirm(sent.userInfo, error: error) }
+        // Als Sendable-Wert über die Actor-Grenze, dann wieder als userInfo an den passenden Ausgang.
+        if let feedback = TrainingFeedback(userInfo: userInfoTransfer.userInfo) {
+            Task { @MainActor in Outboxes.confirm(feedback.userInfo, error: error) }
+        } else if let timeline = MatchTimeline(userInfo: userInfoTransfer.userInfo) {
+            Task { @MainActor in Outboxes.confirm(timeline.userInfo, error: error) }
+        }
     }
 }

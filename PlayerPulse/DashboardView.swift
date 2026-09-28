@@ -13,7 +13,7 @@ struct DashboardView: View {
                     let ratings = FeedbackStore.shared.feedback
                     let sessions = ActivitySession.merge(trainings: store.trainings, workouts: health.history.workouts,
                                                          matches: Array(MatchStore.shared.matches.values), ratings: ratings,
-                                                         hidden: HiddenWorkouts.shared.hidden)
+                                                         hidden: HiddenWorkouts.shared.hidden, timelines: MatchTimelineStore.shared.timelines)
                     VStack(spacing: 16) {
                         ReadinessCard(sessions: sessions, health: health.history.recent().recovery,
                                       wellness: Array(WellnessStore.shared.entries.values))

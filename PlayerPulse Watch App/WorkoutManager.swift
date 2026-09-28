@@ -1,5 +1,6 @@
 import HealthKit
 import Observation
+import WatchKit
 
 @Observable
 final class WorkoutManager: NSObject {
@@ -24,6 +25,8 @@ final class WorkoutManager: NSObject {
         let maxHR: Double?
         /// nil = keine HF-Messung.
         let load: Double?
+        /// Nur bei Spielen: erfasste Zeitpunkte (Anzeige in der Zusammenfassung).
+        let timeline: MatchTimeline?
         var rpe: Int?
 
         var averageSpeed: Double { duration > 0 ? distance / duration * 3.6 : 0 } // km/h
@@ -35,6 +38,9 @@ final class WorkoutManager: NSObject {
     private(set) var energy: Double = 0
     private(set) var distance: Double = 0
     private(set) var load: Double = 0
+    /// Laufende Match-Timeline (nur Spiel/Testspiel). Die ID der Einheit ist bis zum Speichern ein Platzhalter –
+    /// die Workout-UUID gibt es erst nach finishWorkout.
+    private(set) var timeline: MatchTimeline?
     var errorMessage: String?
 
     private(set) var builder: HKLiveWorkoutBuilder?
@@ -43,6 +49,8 @@ final class WorkoutManager: NSObject {
     private let route = RouteRecorder()
     private var samples: [TrainingLoad.Sample] = []
     private var maxHR = TrainingLoad.maxHR(age: nil)
+    /// Laufende Timeline übersteht einen App-Absturz (recover liest sie zurück).
+    private static let timelineKey = "matchTimelineInProgress"
 
     func start(_ type: SessionType) async {
         guard case .idle = phase else { return }
@@ -64,9 +72,12 @@ final class WorkoutManager: NSObject {
             // Schon jetzt am Workout speichern: übersteht einen App-Absturz (recover liest sie zurück).
             try await builder?.addMetadata(SessionMetadata(type: type).healthKitMetadata)
             if let builder { route.start(for: builder, at: start) }
+            // Spiel: Workout-Start = Anpfiff (E30).
+            setTimeline(type.isMatch ? MatchTimeline(activitySessionID: UUID(), events: [.init(date: start, kind: .matchStart, source: .watch)]) : nil)
             phase = .running
         } catch {
             errorMessage = error.localizedDescription
+            setTimeline(nil)
             route.stop()
             session?.end()
             session = nil
@@ -79,6 +90,31 @@ final class WorkoutManager: NSObject {
         session?.end()
     }
 
+    /// Tipps kurz nach dem letzten Zeitpunkt gelten als Doppeltipp (Schweiß, Handschuh): Nach „Halbzeit“ liegt „2. Halbzeit“
+    /// genau unter dem Finger – ohne Sperre stünde der Wiederanpfiff 0,3 s nach dem Halbzeitpfiff, und das ist gültig.
+    static let doubleTapInterval: TimeInterval = 3
+
+    /// Zeitpunkt im Spiel festhalten (Halbzeit, 2. Halbzeit, Pause). Nur eine Markierung: Das Workout läuft weiter,
+    /// Dauer und Belastung ändern sich nicht (E30). Unzulässige Tipps (z. B. doppelte Halbzeit) filtert die Auswertung.
+    func mark(_ kind: MatchTimeline.Event.Kind) {
+        guard let last = timeline?.events.last?.date, Date.now.timeIntervalSince(last) >= Self.doubleTapInterval else { return }
+        append(kind)
+        WKInterfaceDevice.current().play(.success)
+    }
+
+    /// Abpfiff (bestätigt, daher ohne Doppeltipp-Sperre) → wie gewohnt beenden → speichern → RPE → Zusammenfassung.
+    /// Ohne Abpfiff (Auswechslung, Verletzung, Abbruch): `end()` – die Timeline zeigt dann „Abpfiff nicht erfasst“.
+    func endMatch() {
+        append(.matchEnd)
+        end()
+    }
+
+    private func append(_ kind: MatchTimeline.Event.Kind) {
+        guard var timeline else { return }
+        timeline.events.append(.init(date: .now, kind: kind, source: .watch))
+        setTimeline(timeline)
+    }
+
     func reset() {
         phase = .idle
     }
@@ -88,7 +124,7 @@ final class WorkoutManager: NSObject {
         guard case .rating(var summary) = phase else { return }
         if let rpe, let workoutID = summary.workoutID,
            let feedback = TrainingFeedback(workoutID: workoutID, rpe: rpe, date: summary.startDate, type: summary.type) {
-            FeedbackOutbox.shared.send(feedback)
+            Outboxes.feedback.send(feedback)
             summary.rpe = rpe
         }
         phase = .summary(summary)
@@ -104,12 +140,22 @@ final class WorkoutManager: NSObject {
             let stored = builder?.metadata[PlayerPulseMetadata.sessionType] as? String
                 ?? UserDefaults.standard.string(forKey: PlayerPulseMetadata.sessionType)
             sessionType = stored.flatMap(SessionType.init(rawValue:)) ?? .training
+            // Bis zum Absturz erfasste Spielzeitpunkte weiterführen.
+            let saved = UserDefaults.standard.data(forKey: Self.timelineKey).flatMap { try? JSONDecoder().decode(MatchTimeline.self, from: $0) }
+            // Absturz vor dem ersten Speichern: Anpfiff = Workout-Start, wie beim normalen Start.
+            let started = builder?.startDate.map { MatchTimeline(activitySessionID: UUID(), events: [.init(date: $0, kind: .matchStart, source: .watch)]) }
+            setTimeline(sessionType.isMatch ? saved ?? started : nil)
             // Route weiterführen: seriesBuilder liefert vermutlich die bestehende Route (auf dem Gerät prüfen).
             if let builder { route.start(for: builder, at: .now) }
             phase = .running
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    private func setTimeline(_ timeline: MatchTimeline?) {
+        self.timeline = timeline
+        UserDefaults.standard.set(timeline.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.timelineKey)
     }
 
     private func attach(_ session: HKWorkoutSession) {
@@ -165,14 +211,20 @@ final class WorkoutManager: NSObject {
                 energy: energy,
                 averageHR: hr?.averageQuantity()?.doubleValue(for: .bpm),
                 maxHR: hr?.maximumQuantity()?.doubleValue(for: .bpm),
-                load: finalLoad
+                load: finalLoad,
+                timeline: timeline
             )
+            // Timeline an die Einheit hängen (Workout-UUID) und wie die RPE über den Ausgang ans iPhone.
+            if let timeline, let workoutID = workout?.uuid {
+                Outboxes.timeline.send(MatchTimeline(id: timeline.id, activitySessionID: workoutID, events: timeline.events))
+            }
             // Ohne Workout-ID ließe sich eine Bewertung nicht zuordnen – dann direkt zur Zusammenfassung.
             phase = summary.workoutID == nil ? .summary(summary) : .rating(summary)
         } catch {
             errorMessage = "Training konnte nicht gespeichert werden: \(error.localizedDescription)"
             phase = .idle
         }
+        setTimeline(nil)
         session = nil
         self.builder = nil
     }

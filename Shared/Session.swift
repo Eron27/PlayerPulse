@@ -15,6 +15,9 @@ nonisolated enum SessionType: String, CaseIterable, Identifiable, Codable {
         }
     }
 
+    /// Spiel oder Testspiel – nur dafür erfasst die Watch eine Match-Timeline (E30).
+    var isMatch: Bool { self == .match || self == .friendly }
+
     var symbol: String {
         switch self {
         case .training: "soccerball"
