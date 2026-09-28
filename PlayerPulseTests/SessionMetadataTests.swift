@@ -1,4 +1,5 @@
 import Foundation
+import HealthKit
 import Testing
 #if canImport(UIKit)
 import UIKit
@@ -108,5 +109,29 @@ struct SessionMetadataTests {
         }
         #expect(SessionMetadata(healthKit: encoded) == Self.full)
         #expect(try SessionMetadata(healthKit: stored(encoded)) == Self.full)
+    }
+}
+
+/// Welche Health-Rechte die App anfragt. Watch und iPhone fragen denselben Satz an: Wer zuerst fragt, deckt beide ab.
+struct HealthAccessTests {
+    /// Heute angefragt: Workout mit Route schreiben und lesen, dazu Geburtsdatum für HFmax. Genau das, nicht mehr.
+    @Test func trainingScopeCoversWorkoutWithRouteAndDateOfBirth() {
+        let share: Set<HKSampleType> = [
+            HKObjectType.workoutType(), HKQuantityType(.heartRate), HKQuantityType(.activeEnergyBurned),
+            HKQuantityType(.distanceWalkingRunning), HKSeriesType.workoutRoute(),
+        ]
+        #expect(HealthAccess.training.share == share)
+        #expect(HealthAccess.training.read == Set<HKObjectType>(share).union([HKCharacteristicType(.dateOfBirth)]))
+    }
+
+    /// Recovery ist vorbereitet, aber nicht angefragt: nur lesen, und nichts davon steckt im heutigen Satz.
+    @Test func recoveryScopeIsReadOnlyAndNotPartOfTraining() {
+        let recovery: Set<HKObjectType> = [
+            HKCategoryType(.sleepAnalysis), HKQuantityType(.restingHeartRate),
+            HKQuantityType(.heartRateVariabilitySDNN), HKQuantityType(.vo2Max),
+        ]
+        #expect(HealthAccess.recovery.share.isEmpty)
+        #expect(HealthAccess.recovery.read.isSuperset(of: recovery))
+        #expect(HealthAccess.training.read.isDisjoint(with: HealthAccess.recovery.read))
     }
 }

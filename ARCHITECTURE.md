@@ -1,14 +1,15 @@
 # PlayerPulse – Architektur
 
-Stand: Phase 3.8 (2026-09-28). Kurz gehalten: Was wo liegt, warum, und welche Regeln Erweiterungen einhalten müssen.
+Stand: Phase 3.9 (2026-09-28). Kurz gehalten: Was wo liegt, warum, und welche Regeln Erweiterungen einhalten müssen.
 
 ## Datenschichten
 
 | Schicht | Inhalt | Ort | Änderbar |
 |---|---|---|---|
-| **Apple Health** | Jede Einheit als `HKWorkout` (HF, Energie, Distanz, später Route) + was beim Speichern feststeht: Trainingsart, HF-Belastung | HealthKit, synct Watch → iPhone | Metadaten **nein** (nach `finishWorkout` fix) |
-| **Einheit-Datensatz** | Alles, was nach der Einheit erfasst wird: heute RPE; später Einsatzminuten, Gegner, Ergebnis, Position, Notizen, Platz-ID | `FeedbackStore` (iPhone, JSON), Schlüssel = Workout-UUID | ja |
-| **Eigene Entitäten** (später) | Plätze, Beschwerden, Spielerprofil, tägliche Wellness (Schlüssel = Datum) | eigene Dateien, SwiftData erst bei Beziehungen | ja |
+| **Apple Health** | Jede Einheit als `HKWorkout` (HF, Energie, Distanz, GPS-Route) + was beim Speichern feststeht: Trainingsart, HF-Belastung. Rückwirkend lesbar: Schlaf, Ruhepuls, HRV, VO₂max, alle Workouts inkl. Läufe | HealthKit, synct Watch → iPhone | Metadaten **nein** (nach `finishWorkout` fix) |
+| **RPE** | `TrainingFeedback` – schlankes Transportformat der Watch | `FeedbackStore` (iPhone, JSON), Schlüssel = Workout-UUID | ja (Konfliktregel E10) |
+| **Einheit-Details** (Phase 4) | `SessionDetails`: Einsatzminuten, Tore eigene/Gegner, Gegner, Position, Platz-ID, Notizen | eigene Datei, Schlüssel = Workout-UUID, **nur das iPhone schreibt** | ja |
+| **Eigene Entitäten** (Phase 4) | Spielerprofil, Plätze, Beschwerden, tägliche Wellness | eigene Dateien, JSON mit UUID-Verweisen; SwiftData erst bei echten Beziehungen | ja |
 | **Abgeleitet** | `LoadAnalysis`, `FeedbackSummary`, später Recovery, Sprint, Match | reine Funktionen, nie gespeichert | – |
 
 Watch → iPhone: Workouts über HealthKit, Nach-Einheit-Daten über WatchConnectivity (`FeedbackOutbox` → `transferUserInfo` → `FeedbackStore`).
@@ -36,23 +37,33 @@ Dadurch funktionieren Bewertungen und spätere Felder auch für Workouts, die Pl
 | E11 | Die gespeicherte HF-Belastung ist eine Momentaufnahme (HFmax = 220 − Alter). Mit Spielerprofil kann das iPhone sie aus den HF-Werten in Health neu berechnen – auch für fremde Workouts. | Keine Migration nötig. |
 | E12 | Externe Workouts: später die iPhone-Abfrage erweitern (heute: `.soccer` mit PlayerPulse-Metadaten). Sie haben keine HF-Belastung (E3), können aber per Session-RPE bewertet werden. | – |
 
-**Offen – Entscheidung des Nutzers:** GPS-Route (`HKWorkoutRoute`, ~1 Hz) auf der Watch mitschreiben. Einzige Datenquelle,
-die sich später nicht nachholen lässt (Sprintanalyse, Heatmap, Platzerkennung). Kosten: Standort-Berechtigung, ein
-weiterer Health-Dialog, Akku etwa wie ein Outdoor-Lauf.
+| E13 | Die Watch zeichnet die GPS-Route auf (`RouteRecorder`, `HKWorkoutRoute` am Workout), **roh** – verworfen werden nur ungültige Punkte und Punkte vor dem Start. Filter/Schwellen erst in der Auswertung (rückwirkend änderbar). Ohne Berechtigung oder ohne Punkte keine Route, das Workout bleibt unberührt. | Einzige nicht nachholbare Datenquelle (Speed, Sprint-Trend, Heatmap, Platzerkennung). 1-Hz-Handgelenk-GPS: Sprintanzahl bleibt grob – Hardwaregrenze. |
+| E14 | Messgrößen sind im Typ verankert: `LoadEntry.metric`, `LoadAnalysis(entries:metric:)` verrechnet nur eine Messgröße. Session-RPE-Analyse vorbereitet (`init(sessionRPE:ratings:)`), Dashboard noch HF. | E4 technisch erzwungen statt Konvention. |
+| E15 | Health-Rechte nach Bereichen (`HealthAccess.training` heute, `.recovery` vorbereitet: Schlaf, Ruhepuls, HRV, VO₂max, HF-Erholung, Geschlecht). Ein Bereich wird erst angefragt, wenn eine Funktion ihn nutzt – Recovery nur am iPhone. | Nur anfragen, was genutzt wird (Datenschutz, App Review). |
+| E16 | Jede Analyse nutzt **einen** HFmax. Sobald das Profil einen HFmax hat, rechnet das iPhone die HF-Belastung im Analysefenster komplett aus den HF-Samples neu; gespeicherte Momentaufnahmen und Neuberechnung werden nie gemischt. | Ergänzt E11, keine Migration. |
+| E17 | Spieldaten in `SessionDetails` (eigene Datei, nur iPhone schreibt) statt im RPE-Datensatz. Tore eigene/Gegner speichern statt „Ergebnis“. Belag gehört zum Platz, nicht zur Einheit; Profil-Position ist nur Standard, die tatsächliche steht pro Einheit. | Ein Schreiber → keine Konflikte, kein Feld-für-Feld-Merge; Sieg/Niederlage ableitbar, umgekehrt nicht. |
+| E18 | Tägliche Wellness mit Schlüssel `"yyyy-MM-dd"` (lokales Datum), eine Nacht zählt zum Aufwachtag. Profil speichert nur `maxHR?`, `position?`, `preferredFoot?` – Geburtsdatum/Geschlecht kommen aus Health. | Zeitzonenwechsel verschieben sonst Tage; keine doppelte Wahrheit. |
+
+**Vor Phase 4 auf dem Gerät prüfen:** Kommen bei gesenktem Handgelenk / Display aus weiter Routenpunkte (sonst
+`allowsBackgroundLocationUpdates` + Hintergrundmodus `location`)? Behalten zurückgelesene Routenpunkte `speed`/`speedAccuracy`
+(Doppler-Geschwindigkeit ist die Grundlage für Sprints)? Übersteht die Route einen App-Absturz? Schreibt Apple
+`heartRateRecoveryOneMinute` auch für PlayerPulse-Workouts? Akku bei 90 min mit GPS.
 
 ## Erweiterungsregeln
 
-1. Neue Felder nur optional oder mit Standardwert; Schlüssel und Rohwerte nie umbenennen.
-2. Einheit-Datensatz Feld für Feld zusammenführen, sobald er mehr als die RPE enthält.
+1. Neue Felder nur optional oder mit Standardwert; Schlüssel und Rohwerte (Trainingsart, Position, Belag, Fuß) nie umbenennen, neue nur anhängen.
+2. `TrainingFeedback` bleibt schlank (nur RPE); weitere Einheit-Daten in `SessionDetails` (E17).
 3. Verwaiste Einträge (Workout nicht gefunden) nie automatisch löschen.
 4. Geschrieben wird nur über die Stores (`FeedbackStore.save`); dort gilt die Konfliktregel.
 5. Auswertungen sind reine Funktionen über `[Training]` / `[LoadEntry]` / `[TrainingFeedback]` – testbar, nie gespeichert.
+   Ausnahme später (Saison-Trends über hunderte Routen): verwerfbarer Cache mit Algorithmus-Version im Schlüssel.
 6. Wechsel zu SwiftData erst bei Beziehungen zwischen mehreren Datenarten; dann einmal JSON importieren.
    Bedingungen: nur über den Store schreiben, kein `@Attribute(.unique)`-Upsert, `context.save()` vor der Rückkehr,
    `TrainingFeedback` bleibt Werttyp und Transportformat.
 
 ## Später (bewusst nicht gebaut)
 
-Dashboard auf Session-RPE umstellen (akute Woche dann aus dem chronischen Wert nehmen), Einsatzminuten/Gegner/Ergebnis-Eingabe,
-Spielerprofil (HFmax, Position), Platzsystem, Sprint-/Matchanalyse aus der Route, Recovery (Ruhepuls, HRV, Schlaf aus
-Health + tägliche Wellness), Pause/Anpfiff-Marker auf der Watch, externe Workouts.
+Dashboard auf Session-RPE umstellen (akute Woche dann aus dem chronischen Wert nehmen), `SessionDetails`-Eingabe,
+Spielerprofil, Platzsystem, Sprint-/Matchanalyse aus der Route, Recovery (Scope `.recovery` + tägliche Wellness),
+Performance Age (Kern: VO₂max vs. Normen – nur mit Outdoor-Läufen verfügbar; dazu Ruhepuls-Trend; Speed/HF-Erholung nur
+als persönlicher Trend), Pause/Halbzeit auf der Watch, externe Workouts, Export/Import der eigenen Daten (ShareLink).

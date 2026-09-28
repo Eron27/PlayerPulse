@@ -40,6 +40,7 @@ final class WorkoutManager: NSObject {
     private(set) var builder: HKLiveWorkoutBuilder?
     private let healthStore = HKHealthStore()
     private var session: HKWorkoutSession?
+    private let route = RouteRecorder()
     private var samples: [TrainingLoad.Sample] = []
     private var maxHR = TrainingLoad.maxHR(age: nil)
 
@@ -62,9 +63,11 @@ final class WorkoutManager: NSObject {
             try await builder?.beginCollection(at: start)
             // Schon jetzt am Workout speichern: übersteht einen App-Absturz (recover liest sie zurück).
             try await builder?.addMetadata(SessionMetadata(type: type).healthKitMetadata)
+            if let builder { route.start(for: builder, at: start) }
             phase = .running
         } catch {
             errorMessage = error.localizedDescription
+            route.stop()
             session?.end()
             session = nil
             builder = nil
@@ -101,6 +104,8 @@ final class WorkoutManager: NSObject {
             let stored = builder?.metadata[PlayerPulseMetadata.sessionType] as? String
                 ?? UserDefaults.standard.string(forKey: PlayerPulseMetadata.sessionType)
             sessionType = stored.flatMap(SessionType.init(rawValue:)) ?? .training
+            // Route weiterführen: seriesBuilder liefert vermutlich die bestehende Route (auf dem Gerät prüfen).
+            if let builder { route.start(for: builder, at: .now) }
             phase = .running
         } catch {
             errorMessage = error.localizedDescription
@@ -136,6 +141,7 @@ final class WorkoutManager: NSObject {
 
     private func finish(at date: Date) async {
         guard let builder else { return }
+        route.stop()
         do {
             try await builder.endCollection(at: date)
             var stored: [TrainingLoad.Sample] = []

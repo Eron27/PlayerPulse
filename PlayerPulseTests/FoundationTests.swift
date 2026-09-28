@@ -68,7 +68,7 @@ struct FoundationTests {
     @Test func unknownTypeFromNewerVersionKeepsItsLoad() throws {
         let future = Self.training(metadata: try Self.healthKit([Key.sessionType: "tournament", Key.load: 200]))
         #expect(future.type == .training)
-        #expect(LoadEntry.trimp(future) == LoadEntry(date: future.date, load: 200, type: .training))
+        #expect(LoadEntry.trimp(future) == LoadEntry(date: future.date, load: 200, type: .training, metric: .heartRate))
         #expect(LoadAnalysis([future], now: Self.now, calendar: Self.calendar).acuteByType == [.training: 200])
     }
 
@@ -150,10 +150,10 @@ struct FoundationTests {
         let watch = Self.measured(250)
         let ratings = [external.id: 7, watch.id: 8]
 
-        #expect(LoadEntry.sessionRPE(external, rpe: 7) == LoadEntry(date: external.date, load: 420, type: .training))
+        #expect(LoadEntry.sessionRPE(external, rpe: 7) == LoadEntry(date: external.date, load: 420, type: .training, metric: .sessionRPE))
 
         let rpe = LoadAnalysis(entries: [external, watch].compactMap { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]) },
-                               now: Self.now, calendar: Self.calendar)
+                               metric: .sessionRPE, now: Self.now, calendar: Self.calendar)
         #expect(rpe.acute == 420 + 720)
         #expect(rpe.historyDays == 2)
 

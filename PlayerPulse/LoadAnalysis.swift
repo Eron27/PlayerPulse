@@ -1,17 +1,22 @@
 import Foundation
 
-/// Ein Belastungswert einer Einheit in EINER Messgröße. Messgrößen nie mischen: HF-Belastung (~250 für 90 min)
-/// und Session-RPE (8 × 90 = 720) haben verschiedene Skalen – eine Analyse bekommt immer nur eine davon.
+/// Messgrößen nie mischen: HF-Belastung (~250 für 90 min) und Session-RPE (8 × 90 = 720) haben verschiedene Skalen.
+nonisolated enum LoadMetric: Equatable {
+    case heartRate, sessionRPE
+}
+
+/// Ein Belastungswert einer Einheit – trägt seine Messgröße, damit eine Analyse nur gleichartige Werte verrechnet.
 nonisolated struct LoadEntry: Equatable {
     let date: Date
     let load: Double
     let type: SessionType
+    let metric: LoadMetric
 }
 
 nonisolated extension LoadEntry {
     /// Objektiv: HF-basierte Belastung (Edwards-TRIMP) von der Watch; nil ohne HF-Messung.
     static func trimp(_ training: Training) -> LoadEntry? {
-        training.load.map { LoadEntry(date: training.date, load: $0, type: training.type) }
+        training.load.map { LoadEntry(date: training.date, load: $0, type: training.type, metric: .heartRate) }
     }
 
     /// Subjektiv: Session-RPE (Foster) = RPE × Minuten; nil ohne gültige Bewertung.
@@ -21,7 +26,7 @@ nonisolated extension LoadEntry {
         let minutes = minutes ?? training.duration / 60
         // Plausibel: mehr als 0 bis 24 h. NaN/∞ oder Tippfehler würden sonst die Analyse beim Runden abstürzen lassen.
         guard let rpe, TrainingFeedback.rpeRange.contains(rpe), minutes > 0, minutes <= 24 * 60 else { return nil }
-        return LoadEntry(date: training.date, load: Double(rpe) * minutes, type: training.type)
+        return LoadEntry(date: training.date, load: Double(rpe) * minutes, type: training.type, metric: .sessionRPE)
     }
 }
 
@@ -49,6 +54,9 @@ nonisolated struct LoadAnalysis {
     /// Neue Nutzer: ab 2 vollen Wochen gibt es einen vorläufigen Status, ab 4 Wochen den endgültigen.
     static let minimumBaselineWeeks = 2
 
+    /// Messgröße aller verrechneten Werte.
+    let metric: LoadMetric
+
     /// 28 Tage, ältester zuerst, letzter = heute.
     let dailyLoads: [Double]
     /// 4 rollende 7-Tage-Blöcke, ältester zuerst, letzter = die letzten 7 Tage inkl. heute.
@@ -71,10 +79,19 @@ nonisolated struct LoadAnalysis {
 
     /// Heutige Anzeige: HF-Belastung. Einheiten ohne HF-Messung zählen nicht (weder als 0 noch für die Historie).
     init(_ trainings: [Training], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
-        self.init(entries: trainings.compactMap(LoadEntry.trimp), now: now, calendar: calendar)
+        self.init(entries: trainings.compactMap(LoadEntry.trimp), metric: .heartRate, now: now, calendar: calendar)
     }
 
-    init(entries: [LoadEntry], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
+    /// Vorbereitet für die Umstellung auf Session-RPE (Phase 4). Unbewertete Einheiten fehlen – eine Lücke, nie 0.
+    init(sessionRPE trainings: [Training], ratings: [UUID: TrainingFeedback], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
+        let entries = trainings.compactMap { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) }
+        self.init(entries: entries, metric: .sessionRPE, now: now, calendar: calendar)
+    }
+
+    /// Verrechnet ausschließlich Einträge der angegebenen Messgröße – andere werden ignoriert, nie vermischt.
+    init(entries: [LoadEntry], metric: LoadMetric, now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
+        self.metric = metric
+        let entries = entries.filter { $0.metric == metric }
         // 12 Uhr statt Mitternacht: In Zeitzonen, deren Sommerzeit um 0 Uhr beginnt, verschiebt startOfDay sonst den Tageszähler.
         let noon = { calendar.date(bySettingHour: 12, minute: 0, second: 0, of: $0)! }
         let today = noon(now)

@@ -8,20 +8,40 @@ nonisolated enum PlayerPulseMetadata {
     static let sessionType = "PlayerPulseSessionType"
 }
 
-/// Ein gemeinsamer Satz Health-Rechte für Watch und iPhone: Wer zuerst fragt, deckt beide Geräte ab.
+/// Health-Rechte nach Bereichen. Angefragt wird ein Bereich erst, wenn eine Funktion seine Daten wirklich nutzt.
 nonisolated enum HealthAccess {
-    static let share: Set<HKSampleType> = [
-        HKObjectType.workoutType(),
-        HKQuantityType(.heartRate),
-        HKQuantityType(.activeEnergyBurned),
-        HKQuantityType(.distanceWalkingRunning),
-    ]
-    static let read: Set<HKObjectType> = Set<HKObjectType>(share).union([HKCharacteristicType(.dateOfBirth)])
+    struct Scope {
+        let share: Set<HKSampleType>
+        let read: Set<HKObjectType>
+    }
+
+    /// Heute genutzt – Watch und iPhone fragen genau das an (wer zuerst fragt, deckt beide Geräte ab).
+    /// Workouts lesen umfasst auch historische Workouts und Läufe aus Apple Fitness, die Route auch deren GPS.
+    static let training: Scope = {
+        let share: Set<HKSampleType> = [
+            HKObjectType.workoutType(),
+            HKQuantityType(.heartRate),
+            HKQuantityType(.activeEnergyBurned),
+            HKQuantityType(.distanceWalkingRunning),
+            HKSeriesType.workoutRoute(),
+        ]
+        return Scope(share: share, read: Set<HKObjectType>(share).union([HKCharacteristicType(.dateOfBirth)]))
+    }()
+
+    /// Vorbereitet für Recovery/Profil/Performance Age (Phase 4) – bewusst noch NICHT angefragt, später nur am iPhone.
+    static let recovery = Scope(share: [], read: [
+        HKCategoryType(.sleepAnalysis),
+        HKQuantityType(.restingHeartRate),
+        HKQuantityType(.heartRateVariabilitySDNN),
+        HKQuantityType(.vo2Max),
+        HKQuantityType(.heartRateRecoveryOneMinute),
+        HKCharacteristicType(.biologicalSex),
+    ])
 
     /// Fragt nur, solange HealthKit noch Typen ohne Entscheidung kennt – sonst kein Request, kein Dialog.
-    static func requestIfNeeded(_ store: HKHealthStore) async throws {
-        guard try await store.statusForAuthorizationRequest(toShare: share, read: read) != .unnecessary else { return }
-        try await store.requestAuthorization(toShare: share, read: read)
+    static func requestIfNeeded(_ store: HKHealthStore, scope: Scope = training) async throws {
+        guard try await store.statusForAuthorizationRequest(toShare: scope.share, read: scope.read) != .unnecessary else { return }
+        try await store.requestAuthorization(toShare: scope.share, read: scope.read)
     }
 }
 

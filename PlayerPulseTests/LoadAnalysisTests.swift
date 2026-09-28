@@ -253,12 +253,13 @@ struct LoadAnalysisTests {
         ]
         let trainings = loads.map { training(daysAgo: $0.daysAgo, load: $0.load, type: $0.type) }
         let entries = zip(trainings, loads).compactMap { training, source in
-            source.load.map { LoadEntry(date: training.date, load: $0, type: source.type) }
+            source.load.map { LoadEntry(date: training.date, load: $0, type: source.type, metric: .heartRate) }
         }
         #expect(entries.count == 8)
 
         let viaTrainings = LoadAnalysis(trainings, now: now, calendar: calendar)
-        let viaEntries = LoadAnalysis(entries: entries, now: now, calendar: calendar)
+        let viaEntries = LoadAnalysis(entries: entries, metric: .heartRate, now: now, calendar: calendar)
+        #expect(viaTrainings.metric == .heartRate)
         #expect(viaTrainings.dailyLoads == viaEntries.dailyLoads)
         #expect(viaTrainings.acuteByType == viaEntries.acuteByType)
         #expect(viaTrainings.historyDays == viaEntries.historyDays)
@@ -278,11 +279,81 @@ struct LoadAnalysisTests {
         let rated = [(27, 8), (20, 8), (13, 8), (6, 8), (0, 8)].map { daysAgo, rpe in
             LoadEntry.sessionRPE(training(daysAgo: daysAgo, load: nil), rpe: rpe)
         }
-        let a = LoadAnalysis(entries: rated.compactMap { $0 }, now: now, calendar: calendar)
+        let a = LoadAnalysis(entries: rated.compactMap { $0 }, metric: .sessionRPE, now: now, calendar: calendar)
         #expect(a.weeklyLoads == [720, 720, 720, 1440])
         #expect(a.chronic == 900)
         #expect(a.percent == 160)
         #expect(a.status == .high)
+    }
+
+    /// Gemischt übergeben = nur die eigene Messgröße übergeben (E4). Die fremden Einträge liegen so, dass sie
+    /// jede Kennzahl verändern würden: Summen, Art, Historie, Basis, Status.
+    @Test func analysisTakesOnlyEntriesOfItsOwnMetric() {
+        func entries(_ metric: LoadMetric, _ loads: [(daysAgo: Int, load: Double, type: SessionType)]) -> [LoadEntry] {
+            loads.map { LoadEntry(date: training(daysAgo: $0.daysAgo, load: nil).date, load: $0.load, type: $0.type, metric: metric) }
+        }
+        let heartRate = entries(.heartRate, [(0, 100, .training), (13, 100, .training)])
+        let sessionRPE = entries(.sessionRPE, [(1, 720, .match), (27, 480, .friendly), (40, 900, .training)])
+        let mixed = [sessionRPE[0], heartRate[0], sessionRPE[1], heartRate[1], sessionRPE[2]]
+
+        for (metric, alone) in [(LoadMetric.heartRate, heartRate), (.sessionRPE, sessionRPE)] {
+            let a = LoadAnalysis(entries: mixed, metric: metric, now: now, calendar: calendar)
+            let b = LoadAnalysis(entries: alone, metric: metric, now: now, calendar: calendar)
+            #expect(a.metric == metric)
+            #expect(a.dailyLoads == b.dailyLoads, "\(metric)")
+            #expect(a.acuteByType == b.acuteByType, "\(metric)")
+            #expect(a.historyDays == b.historyDays, "\(metric)")
+            #expect(a.baselineWeeks == b.baselineWeeks, "\(metric)")
+            #expect(a.chronic == b.chronic, "\(metric)")
+            #expect(a.ratio == b.ratio, "\(metric)")
+            #expect(a.status == b.status, "\(metric)")
+            #expect(a.explanation == b.explanation, "\(metric)")
+        }
+        // Und die Werte selbst: zwei gleich falsche Analysen wären sonst „gleich“.
+        let hr = LoadAnalysis(entries: mixed, metric: .heartRate, now: now, calendar: calendar)
+        #expect(hr.weeklyLoads == [0, 0, 100, 100])
+        #expect(hr.acuteByType == [.training: 100])
+        #expect(hr.historyDays == 14)
+        #expect(hr.status == .normal)
+        let rpe = LoadAnalysis(entries: mixed, metric: .sessionRPE, now: now, calendar: calendar)
+        #expect(rpe.weeklyLoads == [480, 0, 0, 720])
+        #expect(rpe.acuteByType == [.match: 720])
+        #expect(rpe.historyDays == 41)
+        #expect(rpe.chronic == 300)
+        #expect(rpe.status == .high)
+
+        #expect(LoadAnalysis(entries: heartRate, metric: .sessionRPE, now: now, calendar: calendar).historyDays == 0)
+        #expect(LoadAnalysis([], now: now, calendar: calendar).metric == .heartRate)
+    }
+
+    /// Session-RPE aus Einheiten + Bewertungen = RPE × Minuten der Einheit. Unbewertet ist eine Lücke, nie 0 (E5) –
+    /// auch nicht für Historie und Basis. HF-Messung spielt hier keine Rolle, in der HF-Analyse nur sie.
+    @Test func sessionRPEAnalysisUsesRatedTrainingsOnly() throws {
+        let rated = training(daysAgo: 0, load: nil, type: .match) // ohne HF, 90 min
+        let ratedOld = training(daysAgo: 13, load: 250) // mit HF, 90 min
+        let unrated = training(daysAgo: 20, load: 300) // mit HF, ohne Bewertung → Lücke
+        let noDuration = Training(id: UUID(), date: training(daysAgo: 27, load: nil).date, duration: 0, distance: 0, energy: 0,
+                                  averageHR: nil, maxHR: nil, session: SessionMetadata()) // bewertet, 0 min → ungültig
+        let deleted = training(daysAgo: 25, load: nil) // Bewertung zu einem Workout, das es nicht mehr gibt
+        func rating(_ training: Training, _ rpe: Int) throws -> (UUID, TrainingFeedback) {
+            (training.id, try #require(TrainingFeedback(workoutID: training.id, rpe: rpe, date: training.date, type: training.type)))
+        }
+        let ratings = try Dictionary(uniqueKeysWithValues: [rating(rated, 8), rating(ratedOld, 6), rating(noDuration, 9), rating(deleted, 10)])
+        let trainings = [rated, ratedOld, unrated, noDuration]
+
+        let a = LoadAnalysis(sessionRPE: trainings, ratings: ratings, now: now, calendar: calendar)
+        #expect(a.metric == .sessionRPE)
+        #expect(a.weeklyLoads == [0, 0, 540, 720]) // 6 × 90, 8 × 90
+        #expect(a.acuteByType == [.match: 720])
+        #expect(a.historyDays == 14) // unbewertet (Tag 20) oder 0 min (Tag 27) würden die Historie verlängern
+        #expect(a.chronic == 630)
+        #expect(a.status == .normal)
+        #expect(LoadAnalysis(sessionRPE: trainings, ratings: [:], now: now, calendar: calendar).historyDays == 0)
+
+        let heartRate = LoadAnalysis(trainings, now: now, calendar: calendar)
+        #expect(heartRate.metric == .heartRate)
+        #expect(heartRate.weeklyLoads == [0, 300, 250, 0]) // bewertet, aber ohne HF → nicht in der HF-Analyse
+        #expect(heartRate.historyDays == 21)
     }
 }
 
@@ -296,7 +367,7 @@ struct LoadEntryTests {
     }
 
     @Test func trimpTakesDateTypeAndLoadOfTheTraining() {
-        #expect(LoadEntry.trimp(training(load: 287.5, type: .match)) == LoadEntry(date: Self.date, load: 287.5, type: .match))
+        #expect(LoadEntry.trimp(training(load: 287.5, type: .match)) == LoadEntry(date: Self.date, load: 287.5, type: .match, metric: .heartRate))
     }
 
     /// Gemessene 0 ist ein Eintrag (zählt für die Historie), fehlende Messung keiner.
@@ -307,13 +378,13 @@ struct LoadEntryTests {
 
     /// Foster: RPE × Minuten, z. B. 8 × 90 = 720.
     @Test func sessionRPEIsRatingTimesDurationInMinutes() {
-        #expect(LoadEntry.sessionRPE(training(type: .friendly), rpe: 8) == LoadEntry(date: Self.date, load: 720, type: .friendly))
+        #expect(LoadEntry.sessionRPE(training(type: .friendly), rpe: 8) == LoadEntry(date: Self.date, load: 720, type: .friendly, metric: .sessionRPE))
         #expect(LoadEntry.sessionRPE(training(minutes: 45.5), rpe: 6)?.load == 273)
     }
 
     /// Übergebene Minuten ersetzen die Workout-Dauer: 60 statt 90 → 8 × 60. Welche Minuten fachlich gelten: ARCHITECTURE.md E6.
     @Test func explicitMinutesOverrideTheDuration() {
-        #expect(LoadEntry.sessionRPE(training(type: .match), rpe: 8, minutes: 60) == LoadEntry(date: Self.date, load: 480, type: .match))
+        #expect(LoadEntry.sessionRPE(training(type: .match), rpe: 8, minutes: 60) == LoadEntry(date: Self.date, load: 480, type: .match, metric: .sessionRPE))
     }
 
     @Test func sessionRPEAcceptsExactlyRatingsOneToTen() {

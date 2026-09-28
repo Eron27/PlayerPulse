@@ -70,4 +70,5 @@ nonisolated struct TrainingFeedback: Codable, Equatable, Identifiable {
 nonisolated enum Log {
     static let sync = Logger(subsystem: "com.eronalija.PlayerPulse", category: "sync")
     static let storage = Logger(subsystem: "com.eronalija.PlayerPulse", category: "storage")
+    static let route = Logger(subsystem: "com.eronalija.PlayerPulse", category: "route")
 }
