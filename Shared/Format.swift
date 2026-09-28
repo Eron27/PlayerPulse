@@ -13,7 +13,8 @@ nonisolated enum Format {
         value.map { "\(Int($0)) bpm" } ?? "–"
     }
 
-    static func load(_ value: Double) -> String {
-        "\(Int(value.rounded()))"
+    /// nil = nicht gemessen (z. B. ohne HF-Daten) → „–“, nicht 0.
+    static func load(_ value: Double?) -> String {
+        value.map { "\(Int($0.rounded()))" } ?? "–"
     }
 }

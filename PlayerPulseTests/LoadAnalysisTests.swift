@@ -16,7 +16,7 @@ struct LoadAnalysisTests {
         calendar.date(from: DateComponents(year: 2026, month: 10, day: 28, hour: 12))!
     }
 
-    private func training(daysAgo: Int, hour: Int = 10, load: Double, type: SessionType = .training) -> Training {
+    private func training(daysAgo: Int, hour: Int = 10, load: Double?, type: SessionType = .training) -> Training {
         let day = calendar.date(byAdding: .day, value: -daysAgo, to: now)!
         let date = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
         return Training(id: UUID(), date: date, duration: 5400, distance: 8000, energy: 700, averageHR: 150, maxHR: 180, session: SessionMetadata(type: type, load: load))
@@ -242,5 +242,93 @@ struct LoadAnalysisTests {
         #expect(comeback.chronic == 25)
         #expect(comeback.ratio == 4)
         #expect(comeback.status == .high)
+    }
+
+    /// Der Weg über Trainings ist nur eine Abkürzung: dieselben Einträge von Hand ergeben dieselbe Analyse.
+    /// Einheiten ohne HF-Messung haben keinen Eintrag – auch nicht als 0.
+    @Test func trainingsAndTheirTrimpEntriesGiveTheSameAnalysis() {
+        let loads: [(daysAgo: Int, load: Double?, type: SessionType)] = [
+            (0, 64, .match), (3, nil, .match), (6, 2, .training), (7, 4, .friendly), (13, 0, .training),
+            (20, 32, .individual), (40, nil, .training), (27, 128, .training), (35, 256, .match), (-1, 1000, .training),
+        ]
+        let trainings = loads.map { training(daysAgo: $0.daysAgo, load: $0.load, type: $0.type) }
+        let entries = zip(trainings, loads).compactMap { training, source in
+            source.load.map { LoadEntry(date: training.date, load: $0, type: source.type) }
+        }
+        #expect(entries.count == 8)
+
+        let viaTrainings = LoadAnalysis(trainings, now: now, calendar: calendar)
+        let viaEntries = LoadAnalysis(entries: entries, now: now, calendar: calendar)
+        #expect(viaTrainings.dailyLoads == viaEntries.dailyLoads)
+        #expect(viaTrainings.acuteByType == viaEntries.acuteByType)
+        #expect(viaTrainings.historyDays == viaEntries.historyDays)
+        #expect(viaTrainings.chronic == viaEntries.chronic)
+        #expect(viaTrainings.ratio == viaEntries.ratio)
+        #expect(viaTrainings.change == viaEntries.change)
+        #expect(viaTrainings.status == viaEntries.status)
+        #expect(viaTrainings.explanation == viaEntries.explanation)
+        // Und die Werte selbst: ohne diese Zeilen wären zwei gleich falsche Analysen „gleich“.
+        #expect(viaEntries.weeklyLoads == [128, 32, 4, 66])
+        #expect(viaEntries.acuteByType == [.match: 64, .training: 2])
+        #expect(viaEntries.historyDays == 36)
+    }
+
+    /// Session-RPE läuft durch dieselbe Analyse – nur nie gemischt mit HF-Belastung (andere Skala).
+    @Test func sessionRPEEntriesAreAnalysedOnTheirOwnScale() {
+        let rated = [(27, 8), (20, 8), (13, 8), (6, 8), (0, 8)].map { daysAgo, rpe in
+            LoadEntry.sessionRPE(training(daysAgo: daysAgo, load: nil), rpe: rpe)
+        }
+        let a = LoadAnalysis(entries: rated.compactMap { $0 }, now: now, calendar: calendar)
+        #expect(a.weeklyLoads == [720, 720, 720, 1440])
+        #expect(a.chronic == 900)
+        #expect(a.percent == 160)
+        #expect(a.status == .high)
+    }
+}
+
+/// LoadEntry ist die Brücke von einer Einheit zu genau EINER Messgröße.
+struct LoadEntryTests {
+    private static let date = Date(timeIntervalSinceReferenceDate: 815_000_000)
+
+    private func training(minutes: Double = 90, load: Double? = nil, type: SessionType = .training) -> Training {
+        Training(id: UUID(), date: Self.date, duration: minutes * 60, distance: 8000, energy: 700, averageHR: nil, maxHR: nil,
+                 session: SessionMetadata(type: type, load: load))
+    }
+
+    @Test func trimpTakesDateTypeAndLoadOfTheTraining() {
+        #expect(LoadEntry.trimp(training(load: 287.5, type: .match)) == LoadEntry(date: Self.date, load: 287.5, type: .match))
+    }
+
+    /// Gemessene 0 ist ein Eintrag (zählt für die Historie), fehlende Messung keiner.
+    @Test func trimpIsNilOnlyWithoutMeasurement() {
+        #expect(LoadEntry.trimp(training(load: 0))?.load == 0)
+        #expect(LoadEntry.trimp(training(load: nil)) == nil)
+    }
+
+    /// Foster: RPE × Minuten, z. B. 8 × 90 = 720.
+    @Test func sessionRPEIsRatingTimesDurationInMinutes() {
+        #expect(LoadEntry.sessionRPE(training(type: .friendly), rpe: 8) == LoadEntry(date: Self.date, load: 720, type: .friendly))
+        #expect(LoadEntry.sessionRPE(training(minutes: 45.5), rpe: 6)?.load == 273)
+    }
+
+    /// Übergebene Minuten ersetzen die Workout-Dauer: 60 statt 90 → 8 × 60. Welche Minuten fachlich gelten: ARCHITECTURE.md E6.
+    @Test func explicitMinutesOverrideTheDuration() {
+        #expect(LoadEntry.sessionRPE(training(type: .match), rpe: 8, minutes: 60) == LoadEntry(date: Self.date, load: 480, type: .match))
+    }
+
+    @Test func sessionRPEAcceptsExactlyRatingsOneToTen() {
+        #expect(LoadEntry.sessionRPE(training(), rpe: 1)?.load == 90)
+        #expect(LoadEntry.sessionRPE(training(), rpe: 10)?.load == 900)
+        for rpe in [nil, 0, 11, -1] as [Int?] {
+            #expect(LoadEntry.sessionRPE(training(), rpe: rpe) == nil, "\(String(describing: rpe))")
+        }
+    }
+
+    /// 0 Minuten gespielt heißt: keine Belastung – nicht „dann eben die Dauer der Einheit“.
+    @Test func sessionRPEWithoutPositiveMinutesIsNil() {
+        for minutes in [0, -5, .nan, .infinity, 24 * 60 + 1] as [Double] {
+            #expect(LoadEntry.sessionRPE(training(), rpe: 8, minutes: minutes) == nil, "\(minutes)")
+        }
+        #expect(LoadEntry.sessionRPE(training(minutes: 0), rpe: 8) == nil)
     }
 }

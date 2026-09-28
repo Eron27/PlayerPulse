@@ -1,5 +1,30 @@
 import Foundation
 
+/// Ein Belastungswert einer Einheit in EINER Messgröße. Messgrößen nie mischen: HF-Belastung (~250 für 90 min)
+/// und Session-RPE (8 × 90 = 720) haben verschiedene Skalen – eine Analyse bekommt immer nur eine davon.
+nonisolated struct LoadEntry: Equatable {
+    let date: Date
+    let load: Double
+    let type: SessionType
+}
+
+nonisolated extension LoadEntry {
+    /// Objektiv: HF-basierte Belastung (Edwards-TRIMP) von der Watch; nil ohne HF-Messung.
+    static func trimp(_ training: Training) -> LoadEntry? {
+        training.load.map { LoadEntry(date: training.date, load: $0, type: training.type) }
+    }
+
+    /// Subjektiv: Session-RPE (Foster) = RPE × Minuten; nil ohne gültige Bewertung.
+    /// Minuten = aktive Dauer der ganzen Einheit inkl. Aufwärmen (Standard: Workout-Dauer). `minutes` nur für Einheiten
+    /// ohne Uhr (eingegebene Dauer) – NICHT „Einsatzminuten“, die gehören zur Matchanalyse, nicht zur Belastung.
+    static func sessionRPE(_ training: Training, rpe: Int?, minutes: Double? = nil) -> LoadEntry? {
+        let minutes = minutes ?? training.duration / 60
+        // Plausibel: mehr als 0 bis 24 h. NaN/∞ oder Tippfehler würden sonst die Analyse beim Runden abstürzen lassen.
+        guard let rpe, TrainingFeedback.rpeRange.contains(rpe), minutes > 0, minutes <= 24 * 60 else { return nil }
+        return LoadEntry(date: training.date, load: Double(rpe) * minutes, type: training.type)
+    }
+}
+
 /// Belastungsstatus nach dem Acute:Chronic-Workload-Prinzip: Belastung der letzten 7 Tage (akut)
 /// im Verhältnis zur mittleren Wochenbelastung der letzten bis zu 4 Wochen (chronisch).
 /// 80–130 % gilt in der Sportwissenschaft als ausgewogener Bereich (Gabbett 2016).
@@ -32,7 +57,7 @@ nonisolated struct LoadAnalysis {
     /// acute aufgeteilt nach Trainingsart; Arten ohne Belastung in den letzten 7 Tagen fehlen.
     let acuteByType: [SessionType: Double]
     let previous: Double
-    /// Tage seit dem ältesten Training + 1 (heute = 1), 0 ohne Trainings.
+    /// Tage seit dem ältesten Eintrag + 1 (heute = 1), 0 ohne Einträge.
     let historyDays: Int
     /// Voll abgedeckte Wochen der Basis, höchstens 4.
     let baselineWeeks: Int
@@ -44,13 +69,18 @@ nonisolated struct LoadAnalysis {
     let change: Double?
     let status: Status?
 
+    /// Heutige Anzeige: HF-Belastung. Einheiten ohne HF-Messung zählen nicht (weder als 0 noch für die Historie).
     init(_ trainings: [Training], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
+        self.init(entries: trainings.compactMap(LoadEntry.trimp), now: now, calendar: calendar)
+    }
+
+    init(entries: [LoadEntry], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
         // 12 Uhr statt Mitternacht: In Zeitzonen, deren Sommerzeit um 0 Uhr beginnt, verschiebt startOfDay sonst den Tageszähler.
         let noon = { calendar.date(bySettingHour: 12, minute: 0, second: 0, of: $0)! }
         let today = noon(now)
-        let loadsByDaysAgo = trainings.compactMap { training -> (daysAgo: Int, load: Double, type: SessionType)? in
-            guard let daysAgo = calendar.dateComponents([.day], from: noon(training.date), to: today).day, daysAgo >= 0 else { return nil }
-            return (daysAgo, training.load, training.type)
+        let loadsByDaysAgo = entries.compactMap { entry -> (daysAgo: Int, load: Double, type: SessionType)? in
+            guard let daysAgo = calendar.dateComponents([.day], from: noon(entry.date), to: today).day, daysAgo >= 0 else { return nil }
+            return (daysAgo, entry.load, entry.type)
         }
 
         var daily = Array(repeating: 0.0, count: Self.days)
@@ -90,7 +120,7 @@ nonisolated struct LoadAnalysis {
     var explanation: String {
         guard let status else {
             if historyDays == 0 {
-                return "Noch keine Trainings. Der Status erscheint nach 2 Wochen Training."
+                return "Noch keine gemessene Belastung. Der Status erscheint nach 2 Wochen Training."
             }
             let remaining = Self.minimumBaselineWeeks * 7 - historyDays
             return "Noch zu wenig Daten: Der Status vergleicht deine letzten 7 Tage mit deinem Wochenschnitt und erscheint in \(remaining) \(remaining == 1 ? "Tag" : "Tagen")."

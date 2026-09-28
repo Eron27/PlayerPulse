@@ -1,13 +1,11 @@
 import HealthKit
 
 /// Vertrag Watch → Apple Health → iPhone: die Watch schreibt diese Metadaten ans HKWorkout, das iPhone liest sie.
-/// Lesen und Schreiben nur über SessionMetadata. Der alte Schlüssel „PlayerPulseTitle“ (Phase 1–3) wird ignoriert.
+/// Lesen und Schreiben nur über SessionMetadata. Ignoriert werden „PlayerPulseTitle“ (Phase 1–3) und die nie
+/// geschriebenen „PlayerPulseOpponent/Position/Notes“ (Phase 3.5 vorbereitet, in 3.8 in den eigenen Speicher verlegt).
 nonisolated enum PlayerPulseMetadata {
     static let load = "PlayerPulseLoad"
     static let sessionType = "PlayerPulseSessionType"
-    static let opponent = "PlayerPulseOpponent"
-    static let position = "PlayerPulsePosition"
-    static let notes = "PlayerPulseNotes"
 }
 
 /// Ein gemeinsamer Satz Health-Rechte für Watch und iPhone: Wer zuerst fragt, deckt beide Geräte ab.

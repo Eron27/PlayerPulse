@@ -9,9 +9,7 @@ import UIKit
 struct SessionMetadataTests {
     private typealias Key = PlayerPulseMetadata
 
-    private static let full = SessionMetadata(
-        type: .match, load: 287.5, opponent: "FC Musterstadt", position: "Linksverteidiger", notes: "Knie zwickt\nnach 60 min"
-    )
+    private static let full = SessionMetadata(type: .match, load: 287.5)
 
     /// Wie aus HealthKit: Werte kommen als NSString/NSNumber zurück, nicht als Swift-Typen.
     private func stored(_ metadata: [String: Any]) throws -> [String: Any] {
@@ -23,9 +21,6 @@ struct SessionMetadataTests {
     @Test func metadataKeysNeverChange() {
         #expect(Key.load == "PlayerPulseLoad")
         #expect(Key.sessionType == "PlayerPulseSessionType")
-        #expect(Key.opponent == "PlayerPulseOpponent")
-        #expect(Key.position == "PlayerPulsePosition")
-        #expect(Key.notes == "PlayerPulseNotes")
     }
 
     /// Rohwerte stehen in Apple Health: nur anhängen, nie umbenennen.
@@ -43,8 +38,8 @@ struct SessionMetadataTests {
     /// Phase 1–3 schrieb nur Titel und Belastung; alle Einheiten damals waren Trainings.
     @Test func readsWorkoutsFromPhase1to3AsTraining() {
         let old: [String: Any] = ["PlayerPulseTitle": "Dienstagstraining", "PlayerPulseLoad": NSNumber(value: 312.0)]
-        #expect(SessionMetadata(healthKit: old) == SessionMetadata(type: .training, load: 312, opponent: nil, position: nil, notes: nil))
-        #expect(SessionMetadata(healthKit: nil) == SessionMetadata(type: .training, load: 0, opponent: nil, position: nil, notes: nil))
+        #expect(SessionMetadata(healthKit: old) == SessionMetadata(type: .training, load: 312))
+        #expect(SessionMetadata(healthKit: nil) == SessionMetadata(type: .training, load: nil))
         #expect(SessionMetadata(healthKit: [:]) == SessionMetadata(healthKit: nil))
     }
 
@@ -62,52 +57,51 @@ struct SessionMetadataTests {
     @Test func loadAcceptsAnyHealthKitNumber() {
         #expect(SessionMetadata(healthKit: [Key.load: NSNumber(value: 312)]).load == 312)
         #expect(SessionMetadata(healthKit: [Key.load: NSNumber(value: 312.5)]).load == 312.5)
-        #expect(SessionMetadata(healthKit: [Key.load: "312"]).load == 0)
-        // Fremde oder kaputte Werte dürfen die Anzeige nicht zum Absturz bringen (Int(NaN) / Int(1e300) trappen).
-        for broken in [Double.nan, .infinity, -.infinity, 1e300, -5] {
-            #expect(SessionMetadata(healthKit: [Key.load: NSNumber(value: broken)]).load == 0, "gelesen \(broken)")
+    }
+
+    /// Gemessene 0 (HF da, aber kaum Belastung) ist ein Wert, kein „nicht gemessen“ – beide Grenzen gehören dazu.
+    @Test func measuredZeroAndUpperBoundAreKept() {
+        #expect(SessionMetadata(healthKit: [Key.load: NSNumber(value: 0)]).load == 0)
+        #expect(SessionMetadata(healthKit: [Key.load: NSNumber(value: 100_000)]).load == 100_000)
+    }
+
+    /// Unbrauchbar heißt „nicht gemessen“ (nil), nicht 0 – und nie ein Absturz beim Runden (Int(NaN) / Int(1e300) trappen).
+    @Test func invalidLoadMeansNotMeasured() {
+        #expect(SessionMetadata(healthKit: [Key.load: "312"]).load == nil)
+        for broken in [Double.nan, .infinity, -.infinity, 1e300, 100_000.5, -5, -0.5] {
+            #expect(SessionMetadata(healthKit: [Key.load: NSNumber(value: broken)]).load == nil, "gelesen \(broken)")
         }
     }
 
-    /// Ränder werden abgeschnitten, Zeilenumbrüche im Text bleiben; leer heißt „keine Angabe“ – in beide Richtungen.
-    @Test func textIsTrimmedAndBlankMeansNone() {
-        let decoded = SessionMetadata(healthKit: [
-            Key.opponent: "  FC Musterstadt \n",
-            Key.position: " \n\t ",
-            Key.notes: "Knie zwickt\nnach 60 min",
-        ])
-        #expect(decoded.opponent == "FC Musterstadt")
-        #expect(decoded.position == nil)
-        #expect(decoded.notes == "Knie zwickt\nnach 60 min")
-        #expect(SessionMetadata(healthKit: [Key.notes: ""]).notes == nil)
-        #expect(SessionMetadata(healthKit: [Key.notes: NSNumber(value: 5)]).notes == nil)
-
-        let encoded = SessionMetadata(opponent: "  FC Musterstadt \n", position: "   ", notes: "").healthKitMetadata
-        #expect(encoded[Key.opponent] as? String == "FC Musterstadt")
-        #expect(encoded[Key.position] == nil)
-        #expect(encoded[Key.notes] == nil)
+    /// Das iPhone findet Workouts ohne HF-Messung nur über die Art: Sie wird immer geschrieben, die Belastung nie als Platzhalter.
+    @Test func minimalEncodingWritesOnlyType() {
+        let metadata = SessionMetadata().healthKitMetadata
+        #expect(Set(metadata.keys) == [Key.sessionType])
+        #expect(metadata[Key.sessionType] as? String == "training")
     }
 
-    /// Das iPhone findet Workouts nur über den Belastungs-Schlüssel: Er muss immer geschrieben werden, auch bei 0.
-    @Test func minimalEncodingWritesOnlyTypeAndLoad() {
-        let metadata = SessionMetadata().healthKitMetadata
+    /// Gemessene 0 wird geschrieben – sonst wäre sie nach dem Lesen „nicht gemessen“.
+    @Test func measuredZeroIsWritten() {
+        let metadata = SessionMetadata(load: 0).healthKitMetadata
         #expect(Set(metadata.keys) == [Key.sessionType, Key.load])
-        #expect(metadata[Key.sessionType] as? String == "training")
         #expect(metadata[Key.load] as? Double == 0)
     }
 
     @Test func everyTypeSurvivesRoundTrip() throws {
         for type in SessionType.allCases {
-            let session = SessionMetadata(type: type, load: 123)
-            #expect(SessionMetadata(healthKit: session.healthKitMetadata) == session)
-            #expect(try SessionMetadata(healthKit: stored(session.healthKitMetadata)) == session)
+            for load in [123, nil] as [Double?] {
+                let session = SessionMetadata(type: type, load: load)
+                #expect(SessionMetadata(healthKit: session.healthKitMetadata) == session)
+                #expect(try SessionMetadata(healthKit: stored(session.healthKitMetadata)) == session)
+            }
         }
     }
 
-    /// HealthKit nimmt nur NSString/NSNumber (sonst Fehler beim Speichern auf der Watch) – also nur String, Int, Double.
+    /// HealthKit nimmt nur NSString/NSNumber (sonst Fehler beim Speichern auf der Watch) – also nur String, Int, Double,
+    /// insbesondere kein eingepacktes Optional<Double>.
     @Test func allFieldsSurviveRoundTripAsHealthKitValues() throws {
         let encoded = Self.full.healthKitMetadata
-        #expect(encoded.count == 5)
+        #expect(Set(encoded.keys) == [Key.sessionType, Key.load])
         for (key, value) in encoded {
             let valueType = type(of: value)
             #expect(valueType == String.self || valueType == Int.self || valueType == Double.self, "\(key): \(valueType)")

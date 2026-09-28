@@ -22,7 +22,8 @@ final class WorkoutManager: NSObject {
         let energy: Double // kcal
         let averageHR: Double?
         let maxHR: Double?
-        let load: Double
+        /// nil = keine HF-Messung.
+        let load: Double?
         var rpe: Int?
 
         var averageSpeed: Double { duration > 0 ? distance / duration * 3.6 : 0 } // km/h
@@ -137,10 +138,16 @@ final class WorkoutManager: NSObject {
         guard let builder else { return }
         do {
             try await builder.endCollection(at: date)
-            if let start = builder.startDate, let samples = await heartRateSamples(from: start, to: date), !samples.isEmpty {
-                load = TrainingLoad.edwards(samples, maxHR: maxHR)
+            var stored: [TrainingLoad.Sample] = []
+            if let start = builder.startDate {
+                stored = await heartRateSamples(from: start, to: date) ?? []
             }
-            try await builder.addMetadata(SessionMetadata(type: sessionType, load: load.rounded()).healthKitMetadata)
+            if !stored.isEmpty {
+                load = TrainingLoad.edwards(stored, maxHR: maxHR)
+            }
+            // Ganz ohne HF-Messung keine Belastung schreiben: nil statt 0, damit „nicht gemessen“ erkennbar bleibt.
+            let finalLoad = stored.isEmpty && samples.isEmpty ? nil : load.rounded()
+            try await builder.addMetadata(SessionMetadata(type: sessionType, load: finalLoad).healthKitMetadata)
             let workout = try await builder.finishWorkout()
             let hr = builder.statistics(for: HKQuantityType(.heartRate))
             let summary = Summary(
@@ -152,7 +159,7 @@ final class WorkoutManager: NSObject {
                 energy: energy,
                 averageHR: hr?.averageQuantity()?.doubleValue(for: .bpm),
                 maxHR: hr?.maximumQuantity()?.doubleValue(for: .bpm),
-                load: load.rounded()
+                load: finalLoad
             )
             // Ohne Workout-ID ließe sich eine Bewertung nicht zuordnen – dann direkt zur Zusammenfassung.
             phase = summary.workoutID == nil ? .summary(summary) : .rating(summary)

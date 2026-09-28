@@ -9,6 +9,8 @@ import OSLog
 /// - Neue Felder in TrainingFeedback nur optional bzw. mit Standardwert – sonst gilt die ganze Datei als kaputt.
 /// - Bewertungen ohne passendes Workout nie automatisch löschen: Beim Start ist „noch nicht synchronisiert“
 ///   nicht von „in Health gelöscht“ zu unterscheiden. Die Anzeige blendet sie über den Join aus.
+/// - Sobald der Datensatz weitere Nach-Einheit-Felder bekommt (Einsatzminuten, Gegner …): Feld für Feld
+///   zusammenführen statt ganz ersetzen – sonst löscht eine neuere Watch-RPE die Eingaben am iPhone.
 @Observable
 final class FeedbackStore {
     static let shared = FeedbackStore()

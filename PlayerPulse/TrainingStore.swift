@@ -21,9 +21,13 @@ final class TrainingStore {
         errorMessage = nil
         do {
             try await authorize()
+            // PlayerPulse-Workout: seit Phase 3.5 immer mit Art, davor immer mit Belastung. Ohne HF-Messung fehlt die Belastung.
             let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
                 HKQuery.predicateForWorkouts(with: .soccer),
-                HKQuery.predicateForObjects(withMetadataKey: PlayerPulseMetadata.load),
+                NSCompoundPredicate(orPredicateWithSubpredicates: [
+                    HKQuery.predicateForObjects(withMetadataKey: PlayerPulseMetadata.sessionType),
+                    HKQuery.predicateForObjects(withMetadataKey: PlayerPulseMetadata.load),
+                ]),
             ])
             let query = HKAnchoredObjectQueryDescriptor(predicates: [.workout(predicate)], anchor: nil)
             var byID: [UUID: Training] = [:]

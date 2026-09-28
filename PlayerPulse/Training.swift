@@ -13,7 +13,8 @@ nonisolated struct Training: Identifiable {
     let session: SessionMetadata
 
     var type: SessionType { session.type }
-    var load: Double { session.load }
+    /// HF-basierte Belastung; nil ohne HF-Messung (z. B. Spiel ohne Uhr, externe Workouts).
+    var load: Double? { session.load }
 }
 
 extension Training {
@@ -54,7 +55,7 @@ nonisolated struct WeekSummary {
         distance = current.sum(\.distance)
         days = (0..<7).map { offset in
             let day = calendar.date(byAdding: .day, value: offset, to: start)!
-            return Day(date: day, load: current.filter { calendar.isDate($0.date, inSameDayAs: day) }.sum(\.load))
+            return Day(date: day, load: current.filter { calendar.isDate($0.date, inSameDayAs: day) }.compactMap(\.load).reduce(0, +))
         }
     }
 }
