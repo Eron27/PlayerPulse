@@ -19,6 +19,17 @@ nonisolated struct HistoricalWorkout: Equatable, Identifiable {
         case playerPulse = 0, appleWatch = 1, other = 2
 
         static func < (lhs: Source, rhs: Source) -> Bool { lhs.rawValue < rhs.rawValue }
+
+        var title: String {
+            switch self {
+            case .playerPulse: "PlayerPulse"
+            case .appleWatch: "Apple Watch"
+            case .other: "andere App"
+            }
+        }
+
+        /// Aus Apple Health löschen darf PlayerPulse nur, was es selbst erstellt hat – alles andere nur ausblenden.
+        var canDelete: Bool { self == .playerPulse }
     }
 
     static let durationRange: ClosedRange<TimeInterval> = 5 * 60 ... 6 * 3600
@@ -129,6 +140,18 @@ nonisolated struct HealthHistory {
 
     var recovery: RecoveryData {
         RecoveryData(sleepHours: sleepHours, restingHR: restingHR, hrv: hrv, vo2max: vo2max.last)
+    }
+
+    var isEmpty: Bool {
+        workouts.isEmpty && sleepHours.isEmpty && restingHR.isEmpty && hrv.isEmpty && vo2max.isEmpty && exerciseMinutes.isEmpty
+    }
+
+    /// Ohne ausgeblendete Workouts – sie zählen in PlayerPulse nirgends, bleiben aber in Apple Health.
+    func excluding(_ hidden: Set<UUID>) -> HealthHistory {
+        guard !hidden.isEmpty else { return self }
+        var copy = self
+        copy.workouts = workouts.filter { !hidden.contains($0.id) }
+        return copy
     }
 
     /// Spiele ohne Watch (E20) als Workouts ergänzen – für Trainingsminuten und Basislinie. Nur mit Dauer inkl. Aufwärmen,

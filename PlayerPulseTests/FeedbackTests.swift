@@ -377,6 +377,54 @@ final class FeedbackStoreTests {
         #expect(try fileModificationDate() == backdated)
     }
 
+    // MARK: Löschen (Phase 5.5, nur als ausdrückliche Nutzeraktion)
+
+    /// Einheit gelöscht → nur ihre Bewertung verschwindet, auch nach einem Neustart; alle anderen bleiben.
+    @Test func deleteRemovesOnlyThatRatingAndPersists() throws {
+        let removed = try TrainingFeedback.make(8)
+        let kept = try TrainingFeedback.make(5, date: referenceDate.addingTimeInterval(86_400))
+        let store = FeedbackStore(fileURL: fileURL)
+        store.save(removed)
+        store.save(kept)
+
+        store.delete(removed.workoutID)
+        #expect(store.feedback == [kept.workoutID: kept])
+        #expect(FeedbackStore(fileURL: fileURL).feedback == [kept.workoutID: kept])
+        #expect(try fileEntryCount() == 1)
+    }
+
+    /// Unbekannte ID: nichts ändern, Datei nicht neu schreiben.
+    @Test func deletingUnknownRatingLeavesFileAlone() throws {
+        let entry = try TrainingFeedback.make(6)
+        let store = FeedbackStore(fileURL: fileURL)
+        store.save(entry)
+        try setFile([.modificationDate: backdated])
+
+        store.delete(UUID())
+        #expect(store.feedback == [entry.workoutID: entry])
+        #expect(try fileModificationDate() == backdated)
+    }
+
+    /// Gestartet, während die Datei gesperrt war (Speicher leer), gelöscht nach dem Entsperren: erst einlesen, dann löschen –
+    /// sonst bliebe die Bewertung in der Datei und käme beim nächsten Start zurück. Die übrigen gehen nicht verloren.
+    @Test func deleteAfterLockedStartReadsFileFirst() throws {
+        let removed = try TrainingFeedback.make(8)
+        let kept = try TrainingFeedback.make(5)
+        let original = FeedbackStore(fileURL: fileURL)
+        original.save(removed)
+        original.save(kept)
+
+        try setFile([.posixPermissions: 0o000])
+        defer { try? setFile([.posixPermissions: 0o644]) }
+        let store = FeedbackStore(fileURL: fileURL)
+        #expect(store.feedback.isEmpty)
+        try setFile([.posixPermissions: 0o644])
+
+        store.delete(removed.workoutID)
+        #expect(store.feedback == [kept.workoutID: kept])
+        #expect(FeedbackStore(fileURL: fileURL).feedback == [kept.workoutID: kept])
+    }
+
     /// Kaputte Datei wird nicht überschrieben, sondern beiseitegelegt – Daten bleiben für eine spätere Rettung erhalten.
     @Test func corruptFileIsMovedAsideAndStoreStartsEmpty() throws {
         try write(corruptBytes)

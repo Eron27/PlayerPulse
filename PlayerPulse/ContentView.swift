@@ -11,7 +11,7 @@ struct ContentView: View {
                 DashboardView(store: store, health: health)
             }
             Tab("Historie", systemImage: "list.bullet") {
-                HistoryView(store: store)
+                HistoryView(store: store, health: health)
             }
         }
         .tint(.green)
@@ -29,6 +29,7 @@ struct ContentView: View {
             FeedbackStore.shared.flush()
             WellnessStore.shared.flush()
             MatchStore.shared.flush()
+            HiddenWorkouts.shared.flush()
             await health.authorize() // einmal alle iPhone-Rechte, dann laden Historie und Trainings parallel
             async let history: Void = health.load()
             await store.observe()
@@ -37,24 +38,42 @@ struct ContentView: View {
     }
 }
 
-/// Zeigt Lade-, Fehler- oder Leerzustand – und den Inhalt erst, wenn Trainings da sind.
-struct TrainingsContainer<Content: View>: View {
+/// Lade-, Leer- oder Inhaltszustand. Inhalt auch ohne eine einzige PlayerPulse-Einheit, sobald Apple Health
+/// irgendetwas hat (Workouts, Schlaf, Herzwerte) – PlayerPulse funktioniert direkt nach der Installation (E27).
+nonisolated enum DataState: Equatable {
+    case loading, empty, ready
+
+    /// Lädt, solange die Trainings fehlen – oder es keine gibt und die Historie noch lädt.
+    static func of(trainingsLoaded: Bool, hasTrainings: Bool, historyLoaded: Bool, hasHistory: Bool, hasMatches: Bool) -> DataState {
+        guard trainingsLoaded, hasTrainings || historyLoaded else { return .loading }
+        return hasTrainings || hasHistory || hasMatches ? .ready : .empty
+    }
+}
+
+/// Zeigt Fehler-, Lade- oder Leerzustand, sonst den Inhalt.
+struct DataContainer<Content: View>: View {
     let store: TrainingStore
+    let health: HealthHistoryStore
     @ViewBuilder let content: Content
 
     var body: some View {
-        if let error = store.errorMessage {
+        // Trainings nicht lesbar, aber Health-Historie da (Schlaf, Herzwerte, Workouts): trotzdem anzeigen.
+        if let error = store.errorMessage, health.history.isEmpty {
             ContentUnavailableView("Health nicht lesbar", systemImage: "exclamationmark.triangle", description: Text(error))
-        } else if !store.isLoaded {
-            ProgressView()
-        } else if store.trainings.isEmpty {
-            ContentUnavailableView(
-                "Noch keine Trainings",
-                systemImage: "soccerball",
-                description: Text("Starte ein Training mit „Fußball starten“ auf der Apple Watch. Bleibt die Liste leer, prüfe in der Health-App unter Apps › PlayerPulse den Lesezugriff.")
-            )
         } else {
-            content
+            switch DataState.of(trainingsLoaded: store.isLoaded || store.errorMessage != nil, hasTrainings: !store.trainings.isEmpty, historyLoaded: health.isLoaded,
+                                hasHistory: !health.history.isEmpty, hasMatches: !MatchStore.shared.matches.isEmpty) {
+            case .loading:
+                ProgressView()
+            case .empty:
+                ContentUnavailableView(
+                    "Noch keine Daten",
+                    systemImage: "heart.text.square",
+                    description: Text("PlayerPulse nutzt deine Apple-Health-Daten: Workouts, Schlaf, Ruhepuls, HRV. Starte ein Training mit „Fußball starten“ auf der Apple Watch – oder erlaube in der Health-App unter Apps › PlayerPulse den Lesezugriff.")
+                )
+            case .ready:
+                content
+            }
         }
     }
 }

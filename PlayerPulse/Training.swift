@@ -33,35 +33,31 @@ extension Training {
     }
 }
 
-/// Kennzahlen der laufenden Kalenderwoche (Mo–So). Belastungsvergleich und Status: siehe LoadAnalysis.
+/// Umfang der laufenden Kalenderwoche (Mo–So) aus ALLEN Health-Workouts – funktioniert ohne PlayerPulse-Einheit.
+/// Pro Tag Minuten (neutraler Umfang, keine Belastung); Belastung und Status: siehe FootballLoad.
 nonisolated struct WeekSummary {
     struct Day {
         let date: Date
-        let load: Double
+        let minutes: Double
     }
 
     let sessions: Int
     let duration: TimeInterval
+    /// Summe der gemessenen Distanzen; Workouts ohne Distanz zählen nicht (nie als 0 geschätzt).
     let distance: Double
     let days: [Day]
 
-    init(_ trainings: [Training], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
+    init(workouts: [HistoricalWorkout], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
         let start = calendar.dateInterval(of: .weekOfYear, for: now)!.start
         let end = calendar.date(byAdding: .weekOfYear, value: 1, to: start)!
-        let current = trainings.filter { $0.date >= start && $0.date < end }
+        let current = workouts.filter { $0.start >= start && $0.start < end }
 
         sessions = current.count
-        duration = current.sum(\.duration)
-        distance = current.sum(\.distance)
+        duration = current.reduce(0) { $0 + $1.duration }
+        distance = current.compactMap(\.distance).reduce(0, +)
         days = (0..<7).map { offset in
             let day = calendar.date(byAdding: .day, value: offset, to: start)!
-            return Day(date: day, load: current.filter { calendar.isDate($0.date, inSameDayAs: day) }.compactMap(\.load).reduce(0, +))
+            return Day(date: day, minutes: current.filter { calendar.isDate($0.start, inSameDayAs: day) }.reduce(0) { $0 + $1.duration / 60 })
         }
-    }
-}
-
-private extension Array where Element == Training {
-    nonisolated func sum(_ value: KeyPath<Training, Double>) -> Double {
-        reduce(0) { $0 + $1[keyPath: value] }
     }
 }

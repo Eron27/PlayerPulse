@@ -112,14 +112,17 @@ struct FoundationTests {
         #expect(a.explanation == LoadAnalysis([], now: Self.now, calendar: Self.calendar).explanation)
     }
 
-    /// Die Einheit zählt als Einheit (Anzahl, Dauer), ihr Tag aber nur mit gemessener Belastung.
-    @Test func weekSummaryAddsOnlyMeasuredLoads() {
-        let unmeasuredToday = Self.training(metadata: nil)
-        let week = WeekSummary([unmeasuredToday, Self.measured(100), Self.training(daysAgo: 1, metadata: [:])],
-                               now: Self.now, calendar: Self.calendar)
+    /// „Diese Woche“ zählt Minuten JEDES Health-Workouts – ohne PlayerPulse-Metadaten, ohne HF, aus jeder Quelle.
+    @Test func weekSummaryCountsMinutesOfEveryWorkout() {
+        let today = Self.calendar.date(bySettingHour: 10, minute: 0, second: 0, of: Self.now)!
+        let workouts = ([.playerPulse, .appleWatch, .other] as [HistoricalWorkout.Source]).enumerated().map { index, source in
+            HistoricalWorkout(start: today.addingTimeInterval(-Double(index) * 86_400), duration: 45 * 60,
+                              sport: index == 0 ? .football : .running, activityName: "x", source: source)!
+        }
+        let week = WeekSummary(workouts: workouts, now: Self.now, calendar: Self.calendar)
         #expect(week.sessions == 3)
-        #expect(week.duration == 3 * 5400)
-        #expect(week.days.map(\.load) == [0, 0, 100, 0, 0, 0, 0]) // Mo 26.10. … So 01.11., heute = Mi
+        #expect(week.duration == 3 * 45 * 60)
+        #expect(week.days.map(\.minutes) == [45, 45, 45, 0, 0, 0, 0]) // Mo 26.10. … So 01.11., heute = Mi
     }
 
     /// „–“ heißt nicht gemessen, „0“ heißt gemessen und leicht.

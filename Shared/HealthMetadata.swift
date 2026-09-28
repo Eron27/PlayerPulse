@@ -6,6 +6,12 @@ import HealthKit
 nonisolated enum PlayerPulseMetadata {
     static let load = "PlayerPulseLoad"
     static let sessionType = "PlayerPulseSessionType"
+
+    /// Von PlayerPulse erstellt: seit Phase 3.5 immer mit Art, davor immer mit Belastung. Einzige Stelle für diese Regel –
+    /// sie entscheidet über Quelle „PlayerPulse“ und darüber, ob PlayerPulse ein Workout aus Health löschen darf.
+    static func isPlayerPulse(_ metadata: [String: Any]?) -> Bool {
+        metadata?[sessionType] != nil || metadata?[load] != nil
+    }
 }
 
 /// Health-Rechte nach Bereichen. Angefragt wird ein Bereich erst, wenn eine Funktion seine Daten wirklich nutzt.

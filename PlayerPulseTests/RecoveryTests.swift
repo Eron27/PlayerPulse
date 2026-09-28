@@ -473,7 +473,7 @@ struct LoadFactorTests {
         #expect(factor.score == 100)
         #expect(factor.rating == .good)
         #expect(factor.detail.contains("100 %"))
-        #expect(factor.detail.contains("Herzfrequenz"))
+        #expect(factor.detail.contains("HF-Belastung"))
         #expect(factor.detail.contains("nur PlayerPulse-Einheiten"))
     }
 
@@ -519,14 +519,14 @@ struct LoadFactorTests {
         let thisWeek = (0...6).map { training($0) }
         let trainings = thisWeek + (28...40).map { training($0) }
         let factor = try #require(load(trainings, ratings: rate(thisWeek, 5)))
-        #expect(factor.detail.contains("Herzfrequenz"))
+        #expect(factor.detail.contains("HF-Belastung"))
         #expect(factor == load(trainings))
     }
 
     /// Unter dem Mindestanteil bewerteter Einheiten → HF statt einer lückenhaften Session-RPE.
     @Test func partlyRatedWeeksUseHeartRate() throws {
         let factor = try #require(load(heavyWeek, ratings: rate(heavyWeek.filter { $0.date >= day(6) }, 5)))
-        #expect(factor.detail.contains("Herzfrequenz"))
+        #expect(factor.detail.contains("HF-Belastung"))
         #expect(factor == load(heavyWeek))
     }
 
@@ -534,7 +534,7 @@ struct LoadFactorTests {
     @Test func staleRatingsDoNotMakeTheWeekLookEmpty() throws {
         let ratings = rate(heavyWeek.filter { $0.date < day(29) }, 5)
         let factor = try #require(load(heavyWeek, ratings: ratings))
-        #expect(factor.detail.contains("Herzfrequenz"))
+        #expect(factor.detail.contains("HF-Belastung"))
         #expect(factor.rating == .attention)
     }
 
@@ -542,11 +542,11 @@ struct LoadFactorTests {
     @Test func sessionRPENeedsMinimumRatedShare() throws {
         let window = (0..<10).map { training($0 * 3) } // Tage 0…27
         let older = (28...34).map { training($0) } // Tag 28 unbewertet – liegt außerhalb des Fensters
-        let needed = Int((Double(window.count) * Readiness.minimumRatedShare).rounded(.up))
+        let needed = Int((Double(window.count) * FootballLoad.minimumRatedShare).rounded(.up))
         let enough = rate(Array(older.dropFirst()) + window.prefix(needed), 5)
         let tooFew = rate(Array(older.dropFirst()) + window.prefix(needed - 1), 5)
         #expect(try #require(load(window + older, ratings: enough)).detail.contains("Session-RPE"))
-        #expect(try #require(load(window + older, ratings: tooFew)).detail.contains("Herzfrequenz"))
+        #expect(try #require(load(window + older, ratings: tooFew)).detail.contains("HF-Belastung"))
     }
 
     /// Keine Einheiten, Einheiten ohne HF und ohne Bewertung, zu kurze Historie → Faktor fehlt (nie 0).
@@ -1002,7 +1002,7 @@ struct ManualMatchTests {
     /// Bewertungsanteil: Spiele ohne Uhr zählen mit – unbewertet senken sie ihn, bewertet heben sie ihn.
     @Test func manualMatchesCountTowardsRatedShare() throws {
         let window = (0..<10).map { training($0 * 3, hour: 5) } // Tage 0…27
-        let needed = Int((Double(window.count) * Readiness.minimumRatedShare).rounded(.up))
+        let needed = Int((Double(window.count) * FootballLoad.minimumRatedShare).rounded(.up))
         // Anstoß abends – mindestens 3 h von jeder Einheit entfernt.
         func manual(_ daysAgo: Int, rpe: Int?) -> MatchRecord {
             MatchRecord(date: day(daysAgo, 18), minutesPlayed: 90, sessionMinutes: 100, rpe: rpe)
@@ -1010,17 +1010,17 @@ struct ManualMatchTests {
         let enough = rate(Array(window.prefix(needed)), 5)
         #expect(try load([], trainings: window, ratings: enough).detail.contains("Session-RPE"))
         #expect(try load([manual(29, rpe: nil)], trainings: window, ratings: enough).detail.contains("Session-RPE")) // außerhalb der 28 Tage
-        #expect(Double(needed) / Double(window.count + 1) < Readiness.minimumRatedShare)
-        #expect(try load([manual(1, rpe: nil)], trainings: window, ratings: enough).detail.contains("Herzfrequenz"))
+        #expect(Double(needed) / Double(window.count + 1) < FootballLoad.minimumRatedShare)
+        #expect(try load([manual(1, rpe: nil)], trainings: window, ratings: enough).detail.contains("HF-Belastung"))
 
         let tooFew = rate(Array(window.prefix(needed - 1)), 5)
-        #expect(try load([], trainings: window, ratings: tooFew).detail.contains("Herzfrequenz"))
-        let k = (1...20).first { Double(needed - 1 + $0) / Double(window.count + $0) >= Readiness.minimumRatedShare }!
+        #expect(try load([], trainings: window, ratings: tooFew).detail.contains("HF-Belastung"))
+        let k = (1...20).first { Double(needed - 1 + $0) / Double(window.count + $0) >= FootballLoad.minimumRatedShare }!
         let rated = (1...k).map { manual($0 * 2 - 1, rpe: 6) }
         #expect(try load(rated, trainings: window, ratings: tooFew).detail.contains("Session-RPE"))
         // Verknüpfte Spiele zählen nicht zum Anteil (das Workout ist schon eine Einheit).
         let linked = rated.map { var m = $0; m.workoutID = UUID(); return m }
-        #expect(try load(linked, trainings: window, ratings: tooFew).detail.contains("Herzfrequenz"))
+        #expect(try load(linked, trainings: window, ratings: tooFew).detail.contains("HF-Belastung"))
         #expect(try load(linked.map { var m = $0; m.rpe = nil; return m }, trainings: window, ratings: enough).detail.contains("Session-RPE"))
     }
 }
@@ -1128,12 +1128,14 @@ struct MinutesLoadFallbackTests {
     }
 
     /// HF-Analyse mit Status hat Vorrang; Session-RPE (genug bewertet) vor HF. Die Historie ändert daran nichts.
+    /// Nur Läufe: Fußball aus anderen Apps wäre seit Phase 5.5 eine eigene (unbewertete, HF-lose) Einheit – FootballLoadTests.
     @Test func playerPulseMetricsTakePrecedence() throws {
-        let heartRate = try #require(load(steady, history: steadyHistory))
-        #expect(heartRate.detail.contains("Herzfrequenz") && !heartRate.detail.contains("Trainingsminuten"))
-        let rpe = try #require(load(steady, ratings: rate(steady, 5), history: steadyHistory))
+        let runs = (0...34).map { historical($0, sport: .running) }
+        let heartRate = try #require(load(steady, history: runs))
+        #expect(heartRate.detail.contains("HF-Belastung") && !heartRate.detail.contains("Trainingsminuten"))
+        let rpe = try #require(load(steady, ratings: rate(steady, 5), history: runs))
         #expect(rpe.detail.contains("Session-RPE") && !rpe.detail.contains("Trainingsminuten"))
-        #expect(load(steady, history: steadyHistory) == load(steady, history: []))
+        #expect(load(steady, history: runs) == load(steady, history: []))
     }
 
     /// Minuten nur, wenn diese Analyse selbst einen Status hat (≥ 2 Wochen Historie); sonst fehlt der Faktor.

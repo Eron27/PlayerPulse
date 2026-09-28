@@ -14,6 +14,9 @@ final class HealthHistoryStore {
     static let reloadInterval: TimeInterval = 3600
 
     @ObservationIgnored private var loadedAt: Date?
+    /// Neuestes Workout in Health beim letzten Laden – ändert es sich (neues Workout einer anderen App, Löschung),
+    /// wird sofort neu geladen statt erst nach einer Stunde.
+    @ObservationIgnored private var newestWorkout: UUID?
     private let healthStore = HKHealthStore()
 
     /// Ein Dialog für alles, was das iPhone nutzt – vor allen Abfragen, damit parallele Abfragen nicht doppelt fragen.
@@ -27,10 +30,12 @@ final class HealthHistoryStore {
     }
 
     func load(force: Bool = false) async {
-        if !force, let loadedAt, Calendar.current.isDateInToday(loadedAt), Date.now.timeIntervalSince(loadedAt) < Self.reloadInterval { return }
         guard HKHealthStore.isHealthDataAvailable() else { return }
+        if !force, let loadedAt, Calendar.current.isDateInToday(loadedAt), Date.now.timeIntervalSince(loadedAt) < Self.reloadInterval,
+           (try? await newestWorkoutID()) == newestWorkout { return }
         do {
             try await HealthAccess.requestIfNeeded(healthStore, scope: HealthAccess.phone)
+            newestWorkout = try await newestWorkoutID()
             let calendar = Calendar(identifier: .iso8601)
 
             let sleep = try await HKSampleQueryDescriptor(
@@ -87,7 +92,6 @@ final class HealthHistoryStore {
         guard let (sport, name) = kind(workout.workoutActivityType) else { return nil }
         let metadata = workout.metadata ?? [:]
         let indoor = metadata[HKMetadataKeyIndoorWorkout] as? Bool ?? false
-        let isPlayerPulse = metadata[PlayerPulseMetadata.sessionType] != nil || metadata[PlayerPulseMetadata.load] != nil
         let distance = [HKQuantityType(.distanceWalkingRunning), HKQuantityType(.distanceCycling), HKQuantityType(.distanceSwimming)]
             .lazy.compactMap { workout.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .meter()) }.first
         return HistoricalWorkout(
@@ -99,8 +103,13 @@ final class HealthHistoryStore {
             isIndoor: indoor,
             distance: distance,
             energy: workout.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie()),
-            source: isPlayerPulse ? .playerPulse : isWatch(workout) ? .appleWatch : .other
+            source: PlayerPulseMetadata.isPlayerPulse(metadata) ? .playerPulse : isWatch(workout) ? .appleWatch : .other
         )
+    }
+
+    private func newestWorkoutID() async throws -> UUID? {
+        try await HKSampleQueryDescriptor(predicates: [.workout()], sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)], limit: 1)
+            .result(for: healthStore).first?.uuid
     }
 
     private func quantities(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit) async throws -> [SourcedValue] {

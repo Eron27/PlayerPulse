@@ -38,6 +38,13 @@ final class FeedbackStore {
         return changed
     }
 
+    /// Nur als ausdrückliche Nutzeraktion (Einheit gelöscht) – verwaiste Bewertungen werden sonst nie gelöscht.
+    func delete(_ workoutID: UUID) {
+        if !canPersist { load() }
+        guard feedback.removeValue(forKey: workoutID) != nil || unsaved else { return }
+        unsaved = !persist()
+    }
+
     /// Beim Aktivieren der App: ungesicherte Änderungen nachträglich schreiben (z. B. nach gesperrter Datei).
     func flush() {
         guard unsaved || !canPersist else { return }

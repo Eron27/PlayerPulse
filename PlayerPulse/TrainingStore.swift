@@ -44,6 +44,28 @@ final class TrainingStore {
         }
     }
 
+    enum DeletionError: LocalizedError {
+        case notOwn
+
+        var errorDescription: String? { "Nur Einheiten, die PlayerPulse aufgezeichnet hat, können gelöscht werden." }
+    }
+
+    /// Löscht eine PlayerPulse-Einheit aus Apple Health: Workout + GPS-Route, danach die eigene Bewertung.
+    /// Herzfrequenz- und Energiewerte bleiben als Health-Messwerte erhalten. Fremde Workouts lehnt schon diese Prüfung ab
+    /// (HealthKit selbst ebenfalls) – die werden nur ausgeblendet. Die Liste aktualisiert sich über observe().
+    func delete(_ id: UUID) async throws {
+        let found = try await HKSampleQueryDescriptor(predicates: [.workout(HKQuery.predicateForObject(with: id))], sortDescriptors: [])
+            .result(for: healthStore)
+        guard let workout = found.first else { return } // schon gelöscht
+        guard PlayerPulseMetadata.isPlayerPulse(workout.metadata) else { throw DeletionError.notOwn }
+        let routes = try await HKSampleQueryDescriptor(
+            predicates: [.workoutRoute(HKQuery.predicateForObjects(from: workout))], sortDescriptors: []
+        ).result(for: healthStore)
+        // In einem Aufruf: Lehnt Health ab, bleibt alles unangetastet – nie eine unsichtbare Route ohne Workout.
+        try await healthStore.delete([workout] + routes)
+        FeedbackStore.shared.delete(id)
+    }
+
     /// Höchstens eine laufende Anfrage: Startet observe() neu, während der Dialog offen ist, wartet es auf dieselbe.
     private func authorize() async throws {
         let request = authorization ?? Task { try await HealthAccess.requestIfNeeded(healthStore) }

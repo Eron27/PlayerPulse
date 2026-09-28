@@ -8,7 +8,7 @@ nonisolated enum LoadMetric: Equatable {
 
     var title: String {
         switch self {
-        case .heartRate: "Herzfrequenz"
+        case .heartRate: "HF-Belastung"
         case .sessionRPE: "Session-RPE"
         case .minutes: "Trainingsminuten"
         }
@@ -42,6 +42,13 @@ nonisolated extension LoadEntry {
         // Plausibel: mehr als 0 bis 24 h. NaN/∞ oder Tippfehler würden sonst die Analyse beim Runden abstürzen lassen.
         guard let rpe, TrainingFeedback.rpeRange.contains(rpe), minutes > 0, minutes <= 24 * 60 else { return nil }
         return LoadEntry(date: training.date, load: Double(rpe) * minutes, type: training.type, metric: .sessionRPE)
+    }
+
+    /// Session-RPE für Fußball aus anderen Apps (z. B. Apple-Workout-App): RPE × Workout-Dauer; nil ohne gültige Bewertung.
+    static func sessionRPE(_ workout: HistoricalWorkout, rpe: Int?) -> LoadEntry? {
+        let minutes = workout.duration / 60
+        guard let rpe, TrainingFeedback.rpeRange.contains(rpe), minutes > 0, minutes <= 24 * 60 else { return nil }
+        return LoadEntry(date: workout.start, load: Double(rpe) * minutes, type: .training, metric: .sessionRPE)
     }
 }
 
@@ -173,5 +180,118 @@ nonisolated struct LoadAnalysis {
         case .high:
             return level + " – deutlich darüber. Schnelle Belastungssprünge gelten in der Sportwissenschaft als Risikofaktor."
         }
+    }
+}
+
+/// Fußball-Belastung (E28): je Messgröße eine eigene Analyse, nie gemischt. Hauptbelastung = Session-RPE, sobald genug
+/// Fußballeinheiten bewertet sind, sonst HF (wenn genug Einheiten HF haben), sonst Trainingsminuten aller Health-Workouts.
+nonisolated struct FootballLoad {
+    /// Mindestanteil bewerteter (bzw. mit HF gemessener) Fußballeinheiten der letzten 28 Tage, damit Session-RPE (bzw. HF)
+    /// die Hauptbelastung ist – sonst ließe ein unbewertetes Spiel oder ein Spiel ohne Uhr die Woche zu leicht aussehen.
+    static let minimumRatedShare = 0.8
+
+    /// Spiele ohne Watch, die nicht schon als Watch-Aufzeichnung vorliegen: Überlappt eine Aufzeichnung mit
+    /// Aufwärmen … Abpfiff, ist es dasselbe Spiel und zählt nicht doppelt (E20).
+    let manualMatches: [MatchRecord]
+    /// Fußballeinheiten der letzten 28 Tage (PlayerPulse, Spiele ohne Uhr, Fußball aus anderen Apps), davon mit gültiger
+    /// Session-RPE bzw. mit HF-Belastung (nur PlayerPulse misst sie).
+    let sessions: Int
+    let rated: Int
+    let measured: Int
+    let sessionRPE: LoadAnalysis
+    let heartRate: LoadAnalysis
+    /// nil ohne Health-Workouts.
+    let minutes: LoadAnalysis?
+
+    init(trainings: [Training], ratings: [UUID: TrainingFeedback], matches: [MatchRecord], history: [HistoricalWorkout],
+         now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
+        // Fußball aus anderen Apps; die per `including` ergänzten Spiele ohne Uhr stecken schon in manualMatches.
+        let matchIDs = Set(matches.map(\.id))
+        let external = history.filter { $0.sport == .football && $0.source != .playerPulse && !matchIDs.contains($0.id) }
+        // Aufzeichnungen (PlayerPulse oder andere App), die ein Spiel ohne Uhr überlappen, sind dieselbe Partie (E20).
+        let recordings = trainings.map { DateInterval(start: $0.date, duration: max(0, $0.duration)) }
+            + external.map { DateInterval(start: $0.start, end: $0.end) }
+        manualMatches = matches.filter { match in
+            let window = DateInterval(start: match.date.addingTimeInterval(-Readiness.warmupBeforeKickoff),
+                                      duration: Readiness.warmupBeforeKickoff + Readiness.manualMatchDuration)
+            return match.workoutID == nil && !recordings.contains { window.intersects($0) }
+        }
+        let days = DayCounter(now: now, calendar: calendar)
+        let inWindow = { (date: Date) in days.age(date).map { $0 < LoadAnalysis.days } ?? false }
+        let window = trainings.filter { inWindow($0.date) }
+        let manualWindow = manualMatches.filter { inWindow($0.date) }
+        let externalWindow = external.filter { inWindow($0.start) }
+        sessions = window.count + manualWindow.count + externalWindow.count
+        // Bewertet = ergibt einen gültigen Session-RPE-Wert (nicht nur: hat irgendeine Bewertung).
+        rated = window.filter { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) != nil }.count
+            + manualWindow.filter { $0.sessionRPE != nil }.count
+            + externalWindow.filter { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) != nil }.count
+        measured = window.filter { $0.load != nil }.count
+        let entries = trainings.compactMap { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) }
+            + manualMatches.compactMap(\.sessionRPE)
+            + external.compactMap { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) }
+        sessionRPE = LoadAnalysis(entries: entries, metric: .sessionRPE, now: now, calendar: calendar)
+        heartRate = LoadAnalysis(trainings, now: now, calendar: calendar)
+        minutes = history.isEmpty ? nil : LoadAnalysis(entries: history.map(LoadEntry.minutes), metric: .minutes, now: now, calendar: calendar)
+    }
+
+    var ratedShare: Double {
+        sessions == 0 ? 0 : Double(rated) / Double(sessions)
+    }
+
+    var measuredShare: Double {
+        sessions == 0 ? 0 : Double(measured) / Double(sessions)
+    }
+
+    /// In Fußball-Reihenfolge; Session-RPE nur mit genug Bewertungen, HF nur, wenn genug Einheiten HF haben.
+    /// Ohne Einheiten in 28 Tagen fehlt keine Messung – dann bleibt HF („keine Belastung in 4 Wochen“) möglich.
+    var candidates: [LoadAnalysis] {
+        [ratedShare >= Self.minimumRatedShare ? sessionRPE : nil,
+         sessions == 0 || measuredShare >= Self.minimumRatedShare ? heartRate : nil,
+         minutes].compactMap { $0 }
+    }
+
+    /// Grundlage für Status und Bereitschaft: die erste Messgröße mit Status.
+    var primary: LoadAnalysis? {
+        candidates.first { $0.status != nil }
+    }
+
+    /// Angezeigte Hauptbelastung: primary, sonst die erste Messgröße mit Daten (Status folgt nach 2 Wochen).
+    var shown: LoadAnalysis? {
+        primary ?? candidates.first { $0.historyDays > 0 }
+    }
+
+    /// Übrige Messgrößen mit Belastung in den letzten 7 Tagen – nur als eigene Zahl „ergänzend“, nie verrechnet.
+    var supplementary: [LoadAnalysis] {
+        [sessionRPE, heartRate, minutes].compactMap { $0 }.filter { $0.metric != shown?.metric && $0.acute > 0 }
+    }
+
+    /// Warum diese Messgröße angezeigt wird – Transparenz statt Mischwert. nil ohne Belastung.
+    var basis: String? {
+        guard let shown else { return nil }
+        let rating = sessions == 0 ? "noch keine Fußballeinheiten in 28 Tagen" : "\(rated) von \(sessions) Einheiten (28 T) bewertet"
+        if shown.metric == .sessionRPE {
+            return "Session-RPE = RPE × Minuten inkl. Aufwärmen · \(rating)"
+        }
+        let what = shown.metric == .heartRate ? "HF-Belastung: nur PlayerPulse-Einheiten mit Uhr" : "Trainingsminuten aller Workouts aus Apple Health"
+        let why = ratedShare >= Self.minimumRatedShare
+            ? "Session-RPE hat noch keine 2 Wochen Verlauf"
+            : "Session-RPE ab \(Int(Self.minimumRatedShare * 100)) % bewerteter Einheiten – \(rating)"
+        let heartRateGap = shown.metric == .minutes && sessions > 0 && measuredShare < Self.minimumRatedShare
+            ? " · HF nur bei \(measured) von \(sessions) Einheiten gemessen" : ""
+        return "\(what) · \(why)\(heartRateGap)"
+    }
+
+    /// „Ergänzend, nicht verrechnet: HF-Belastung 312 · Trainingsminuten 245 min“; nil ohne weitere Messgrößen.
+    var supplementaryText: String? {
+        guard !supplementary.isEmpty else { return nil }
+        return "Ergänzend, nicht verrechnet: " + supplementary.map { analysis in
+            let value = Format.load(analysis.acute)
+            return switch analysis.metric {
+            case .sessionRPE: "Session-RPE \(value) (\(ratedShare >= Self.minimumRatedShare ? "noch kurzer Verlauf" : "unvollständig"))"
+            case .heartRate: "HF-Belastung \(value)"
+            case .minutes: "Trainingsminuten \(value) min"
+            }
+        }.joined(separator: " · ")
     }
 }

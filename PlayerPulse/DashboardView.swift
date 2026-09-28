@@ -7,24 +7,29 @@ struct DashboardView: View {
 
     var body: some View {
         NavigationStack {
-            TrainingsContainer(store: store) {
+            DataContainer(store: store, health: health) {
                 ScrollView {
-                    let week = WeekSummary(store.trainings)
+                    // Ausgeblendete Workouts zählen nirgends; alles andere funktioniert auch ohne PlayerPulse-Einheit (E27).
+                    let hidden = HiddenWorkouts.shared.hidden
+                    let trainings = store.trainings.filter { !hidden.contains($0.id) }
+                    let ratings = FeedbackStore.shared.feedback
+                    let matches = Array(MatchStore.shared.matches.values)
+                    let healthWorkouts = health.history.excluding(hidden)
+                    let history = healthWorkouts.including(matches)
+                    let recent = history.recent()
                     VStack(spacing: 16) {
-                        let matches = Array(MatchStore.shared.matches.values)
-                        let recent = health.history.including(matches).recent()
-                        ReadinessCard(trainings: store.trainings, ratings: FeedbackStore.shared.feedback, health: recent.recovery,
+                        ReadinessCard(trainings: trainings, ratings: ratings, health: recent.recovery,
                                       wellness: Array(WellnessStore.shared.entries.values), matches: matches,
                                       history: recent.workouts)
-                        StatusCard(analysis: LoadAnalysis(store.trainings))
-                        if let last = store.trainings.first {
-                            LastTrainingCard(training: last)
-                        }
-                        // Nur Bewertungen, deren Workout noch in Apple Health existiert.
-                        FeedbackCard(summary: FeedbackSummary(store.trainings.compactMap { FeedbackStore.shared.feedback[$0.id] }))
-                        WeekCard(week: week)
+                        LoadCard(load: FootballLoad(trainings: trainings, ratings: ratings, matches: matches, history: recent.workouts))
+                        LastSessionCard(training: trainings.first, rpe: trainings.first.flatMap { ratings[$0.id]?.rpe },
+                                        workout: healthWorkouts.workouts.last)
+                        // Nur Bewertungen, deren Workout noch in Apple Health existiert (PlayerPulse + Fußball anderer Apps).
+                        let rated = Set(trainings.map(\.id) + healthWorkouts.workouts.filter { $0.sport == .football }.map(\.id))
+                        FeedbackCard(summary: FeedbackSummary(rated.compactMap { ratings[$0] }))
+                        WeekCard(week: WeekSummary(workouts: history.workouts))
                         if health.isLoaded {
-                            BaselineCard(history: health.history.including(Array(MatchStore.shared.matches.values)))
+                            BaselineCard(history: history)
                         }
                     }
                     .padding()
@@ -35,27 +40,55 @@ struct DashboardView: View {
     }
 }
 
-private struct LastTrainingCard: View {
-    let training: Training
+/// Letzte Einheit aus allen Health-Workouts; PlayerPulse-Details (Art, HF, Session-RPE), wenn sie von PlayerPulse ist.
+private struct LastSessionCard: View {
+    /// Neueste PlayerPulse-Einheit (live) und ihre RPE.
+    let training: Training?
+    let rpe: Int?
+    /// Neuestes Health-Workout aller Quellen (lädt ggf. kurz nach einer neuen PlayerPulse-Einheit nach).
+    let workout: HistoricalWorkout?
 
     var body: some View {
-        Card(title: "Letztes Training") {
-            VStack(alignment: .leading, spacing: 2) {
-                Label(training.type.title, systemImage: training.type.symbol).font(.title2.bold())
-                Text(training.date.formatted(date: .complete, time: .shortened))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Grid(alignment: .leading, verticalSpacing: 12) {
-                GridRow {
-                    Stat(label: "Dauer", value: Format.minutes(training.duration))
-                    Stat(label: "Distanz", value: Format.km(training.distance))
-                    Stat(label: "Kalorien", value: "\(Int(training.energy)) kcal")
+        if let training, workout.map({ training.date >= $0.start }) ?? true {
+            Card(title: "Letzte Einheit · PlayerPulse") {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(training.type.title, systemImage: training.type.symbol).font(.title2.bold())
+                    Text(training.date.formatted(date: .complete, time: .shortened))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
-                GridRow {
-                    Stat(label: "Ø HF", value: Format.bpm(training.averageHR))
-                    Stat(label: "Max HF", value: Format.bpm(training.maxHR))
-                    Stat(label: "Belastung", value: Format.load(training.load), highlight: true)
+                if let entry = LoadEntry.sessionRPE(training, rpe: rpe) {
+                    Text("Session-RPE \(Format.load(entry.load)) (RPE \(rpe ?? 0) × \(Format.minutes(training.duration)))")
+                        .font(.headline.monospacedDigit())
+                        .foregroundStyle(.green)
+                }
+                Grid(alignment: .leading, verticalSpacing: 12) {
+                    GridRow {
+                        Stat(label: "Dauer", value: Format.minutes(training.duration))
+                        Stat(label: "Distanz", value: Format.km(training.distance))
+                        Stat(label: "Kalorien", value: "\(Int(training.energy)) kcal")
+                    }
+                    GridRow {
+                        Stat(label: "Ø HF", value: Format.bpm(training.averageHR))
+                        Stat(label: "Max HF", value: Format.bpm(training.maxHR))
+                        Stat(label: "HF-Belastung", value: Format.load(training.load))
+                    }
+                }
+            }
+        } else if let workout {
+            Card(title: "Letzte Einheit · \(workout.source.title)") {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(workout.activityName).font(.title2.bold())
+                    Text(workout.start.formatted(date: .complete, time: .shortened))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Grid(alignment: .leading) {
+                    GridRow {
+                        Stat(label: "Dauer", value: Format.minutes(workout.duration))
+                        Stat(label: "Distanz", value: workout.distance.map(Format.km) ?? "–")
+                        Stat(label: "Kalorien", value: workout.energy.map { "\(Int($0)) kcal" } ?? "–")
+                    }
                 }
             }
         }
@@ -84,7 +117,7 @@ private struct FeedbackCard: View {
                 .chartYScale(domain: 1...10)
                 .frame(height: 120)
             } else {
-                Text("Noch keine Bewertungen. Nach dem Training fragt die Uhr: „Wie anstrengend war diese Einheit?“")
+                Text("Noch keine Bewertungen. Nach dem Training fragt die Uhr: „Wie anstrengend war diese Einheit?“ Fußball aus anderen Apps bewertest du in der Historie.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -96,7 +129,7 @@ private struct WeekCard: View {
     let week: WeekSummary
 
     var body: some View {
-        Card(title: "Diese Woche") {
+        Card(title: "Diese Woche · alle Workouts") {
             Grid(alignment: .leading) {
                 GridRow {
                     Stat(label: "Einheiten", value: "\(week.sessions)")
@@ -105,7 +138,7 @@ private struct WeekCard: View {
                 }
             }
             Chart(week.days, id: \.date) { day in
-                BarMark(x: .value("Tag", day.date, unit: .day), y: .value("Belastung", day.load))
+                BarMark(x: .value("Tag", day.date, unit: .day), y: .value("Minuten", day.minutes))
                     .foregroundStyle(.green.gradient)
                     .cornerRadius(4)
             }
@@ -278,19 +311,45 @@ private struct BaselineCard: View {
     }
 }
 
-private struct StatusCard: View {
+/// Wochenbelastung in EINER Messgröße (Session-RPE → HF → Minuten, E28); andere Messgrößen nur als eigene Zahl darunter.
+private struct LoadCard: View {
+    let load: FootballLoad
+
+    var body: some View {
+        if let analysis = load.shown {
+            LoadStatus(analysis: analysis, basis: load.basis, supplementary: load.supplementaryText)
+        } else {
+            Card(title: "Wochenbelastung") {
+                Text("Noch keine Belastung erfasst.").font(.subheadline)
+                Text("Fußball-Hauptbelastung ist die Session-RPE: Bewerte nach jeder Einheit, wie anstrengend sie war (RPE × Minuten).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct LoadStatus: View {
     let analysis: LoadAnalysis
+    let basis: String?
+    let supplementary: String?
 
     private static let weekLabels = ["vor 3 Wo.", "vor 2 Wo.", "vor 1 Wo.", "7 Tage"]
 
     var body: some View {
-        Card(title: "Belastungsstatus") {
-            HStack(spacing: 12) {
-                Image(systemName: symbol)
-                    .font(.title)
-                    .foregroundStyle(color)
+        Card(title: "Wochenbelastung") {
+            HStack(alignment: .firstTextBaseline) {
+                Text(Format.load(analysis.acute))
+                    .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
                 VStack(alignment: .leading) {
-                    Text(analysis.status?.title ?? "Noch kein Status").font(.title2.bold())
+                    Text(analysis.metric.title).font(.headline)
+                    Text("letzte 7 Tage").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                VStack(alignment: .trailing) {
+                    Label(analysis.status?.title ?? "Noch kein Status", systemImage: symbol)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(color)
                     if analysis.isProvisional {
                         Text("vorläufig").font(.caption).foregroundStyle(.secondary)
                     }
@@ -298,12 +357,13 @@ private struct StatusCard: View {
             }
             Grid(alignment: .leading) {
                 GridRow {
-                    Stat(label: "Letzte 7 Tage", value: Format.load(analysis.acute), highlight: true)
+                    Stat(label: "Ø Woche", value: analysis.chronic > 0 ? Format.load(analysis.chronic) : "–")
                     Stat(label: "7 Tage davor", value: Format.load(analysis.previous))
                     Stat(label: "Veränderung", value: analysis.change.map { Int(($0 * 100).rounded()).formatted(.number.sign(strategy: .always())) + " %" } ?? "–")
                 }
             }
-            if analysis.acuteByType.count > 1 {
+            // Bei Trainingsminuten wären Läufe anderer Apps „Individuelles Training“ – irreführend, daher nur für RPE/HF.
+            if analysis.acuteByType.count > 1 && analysis.metric != .minutes {
                 Text("Davon " + SessionType.allCases.compactMap { type in
                     analysis.acuteByType[type].map { "\(type.title) \(Format.load($0))" }
                 }.joined(separator: " · "))
@@ -315,7 +375,7 @@ private struct StatusCard: View {
                 .foregroundStyle(.secondary)
             Chart {
                 ForEach(Array(analysis.weeklyLoads.enumerated()), id: \.offset) { index, load in
-                    BarMark(x: .value("Woche", Self.weekLabels[index]), y: .value("Belastung", load))
+                    BarMark(x: .value("Woche", Self.weekLabels[index]), y: .value(analysis.metric.title, load))
                         .foregroundStyle(index == 3 ? color.gradient : Color.gray.opacity(0.5).gradient)
                         .cornerRadius(4)
                 }
@@ -329,6 +389,12 @@ private struct StatusCard: View {
                 }
             }
             .frame(height: 120)
+            if let basis {
+                Text(basis).font(.caption).foregroundStyle(.secondary)
+            }
+            if let supplementary {
+                Text(supplementary).font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 

@@ -223,37 +223,12 @@ nonisolated struct Readiness {
 
     // MARK: Faktoren
 
-    /// Mindestanteil bewerteter Einheiten (28 Tage), damit Session-RPE statt HF-Belastung genutzt wird –
-    /// sonst ließe ein unbewertetes Spiel die Woche zu leicht aussehen.
-    static let minimumRatedShare = 0.8
-
-    /// Session-RPE, sonst HF-Belastung – eine Messgröße je Berechnung, nie gemischt. Spiel < 72 h senkt zusätzlich
-    /// (der 7-Tage-Quotient bildet die Zeit seit dem Spiel nicht ab).
-    /// Reihenfolge der Messgrößen (je Berechnung nur eine): Session-RPE (≥ 80 % bewertet) → HF → Trainingsminuten aller
-    /// Health-Workouts (damit PlayerPulse mit vorhandener Historie nicht bei null startet).
+    /// Hauptbelastung aus `FootballLoad` (Session-RPE → HF → Trainingsminuten, je Berechnung eine Messgröße).
+    /// Spiel < 72 h senkt zusätzlich (der 7-Tage-Quotient bildet die Zeit seit dem Spiel nicht ab).
     private static func load(_ trainings: [Training], _ ratings: [UUID: TrainingFeedback], _ matches: [MatchRecord],
                              _ history: [HistoricalWorkout], now: Date, calendar: Calendar) -> RecoveryFactor? {
-        let days = DayCounter(now: now, calendar: calendar)
-        let inWindow = { (date: Date) in days.age(date).map { $0 < LoadAnalysis.days } ?? false }
-        // Einheiten = Watch-Workouts + Spiele ohne Watch (verknüpfte Spiele stecken schon im Workout).
-        // Spiele ohne Watch; überlappt eine Watch-Aufzeichnung mit Aufwärmen…Abpfiff, ist es dasselbe Spiel und zählt nicht doppelt.
-        let manual = matches.filter { match in
-            let window = DateInterval(start: match.date.addingTimeInterval(-warmupBeforeKickoff), duration: warmupBeforeKickoff + manualMatchDuration)
-            return match.workoutID == nil && !trainings.contains { window.intersects(DateInterval(start: $0.date, duration: max(0, $0.duration))) }
-        }
-        let window = trainings.filter { inWindow($0.date) }
-        let manualWindow = manual.filter { inWindow($0.date) }
-        // Bewertet = ergibt einen gültigen Session-RPE-Wert (nicht nur: hat irgendeine Bewertung).
-        let rated = window.filter { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) != nil }.count
-            + manualWindow.filter { $0.sessionRPE != nil }.count
-        let sessions = window.count + manualWindow.count
-        let ratedShare = sessions == 0 ? 0 : Double(rated) / Double(sessions)
-        let sessionRPE = LoadAnalysis(sessionRPE: trainings, ratings: ratings, matches: manual, now: now, calendar: calendar)
-        let candidates = [
-            ratedShare >= minimumRatedShare ? sessionRPE : nil,
-            LoadAnalysis(trainings, now: now, calendar: calendar),
-            history.isEmpty ? nil : LoadAnalysis(entries: history.map(LoadEntry.minutes), metric: .minutes, now: now, calendar: calendar),
-        ].compactMap { $0 }
+        let football = FootballLoad(trainings: trainings, ratings: ratings, matches: matches, history: history, now: now, calendar: calendar)
+        let manual = football.manualMatches
         // Watch-Spiele ab Ende, Spiele ohne Watch ab Anstoß (Ende unbekannt – nichts erfinden).
         let matchEnds = trainings.filter { $0.type == .match || $0.type == .friendly }.map { $0.date.addingTimeInterval($0.duration) }
             // Gerade erst angepfiffen/eingetragen: Spielende liegt rechnerisch in der Zukunft → ab jetzt zählen.
@@ -263,7 +238,7 @@ nonisolated struct Readiness {
             .filter { $0 >= 0 }
             .min()
         let matchNote = "Spiel vor weniger als 24 h – Erholungsphase"
-        guard let analysis = candidates.first(where: { $0.status != nil }) else {
+        guard let analysis = football.primary else {
             // Ohne Belastungshistorie zählt nur ein frisches Spiel: der Tag danach ist nie „gute Bereitschaft“.
             guard let hours = lastMatch, hours < 24 else { return nil }
             return RecoveryFactor(kind: .load, score: 75, rating: .attention,
@@ -280,7 +255,11 @@ nonisolated struct Readiness {
             score -= hours < 24 ? 25 : hours < 48 ? 15 : 5
             detail += " · Spiel vor \(Int(hours)) h"
         }
-        detail += analysis.metric == .minutes ? " · alle Workouts aus Apple Health" : " · nur PlayerPulse-Einheiten"
+        switch analysis.metric {
+        case .minutes: detail += " · alle Workouts aus Apple Health"
+        case .heartRate: detail += " · nur PlayerPulse-Einheiten"
+        case .sessionRPE: break // alle Fußballeinheiten: PlayerPulse, Spiele ohne Uhr, andere Apps
+        }
         score = min(max(score, 0), 100)
         // Tag nach dem Spiel: nie „gute“ Bereitschaft für die nächste Fußballbelastung – auffällig, damit der Deckel greift.
         // Ist die Belastung selbst schon hoch (Kurve < 60), bleibt der Standardhinweis „Hohe Belastung erkannt“.
