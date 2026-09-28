@@ -3,6 +3,7 @@ import SwiftUI
 
 struct DashboardView: View {
     let store: TrainingStore
+    let recovery: RecoveryStore
 
     var body: some View {
         NavigationStack {
@@ -10,6 +11,7 @@ struct DashboardView: View {
                 ScrollView {
                     let week = WeekSummary(store.trainings)
                     VStack(spacing: 16) {
+                        ReadinessCard(trainings: store.trainings, ratings: FeedbackStore.shared.feedback, health: recovery.data)
                         StatusCard(analysis: LoadAnalysis(store.trainings))
                         if let last = store.trainings.first {
                             LastTrainingCard(training: last)
@@ -106,6 +108,79 @@ private struct WeekCard: View {
                 }
             }
             .frame(height: 140)
+        }
+    }
+}
+
+private struct ReadinessCard: View {
+    let trainings: [Training]
+    let ratings: [UUID: TrainingFeedback]
+    let health: RecoveryData
+
+    var body: some View {
+        let today = Readiness(trainings: trainings, ratings: ratings, health: health)
+        // Trend: dieselbe Rechnung für die letzten 7 Tage, jeweils nur mit den Daten bis zu diesem Tag.
+        let trend = Readiness.trend((0..<7).map { offset in
+            Readiness(trainings: trainings, ratings: ratings, health: health,
+                      now: Calendar.current.date(byAdding: .day, value: -offset, to: .now)!).score
+        })
+        Card(title: "Bereitschaft") {
+            if let score = today.score, let status = today.status {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(score)")
+                        .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
+                    Text("/100").foregroundStyle(.secondary)
+                    Spacer()
+                    Label(status.title, systemImage: "circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Self.color(status))
+                }
+                Text(today.headline).font(.subheadline)
+                ForEach(today.factors, id: \.kind) { factor in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(factor.title)
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(factor.summary).foregroundStyle(Self.color(factor.rating))
+                            Text(factor.detail).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.subheadline)
+                }
+                Text("Trend: \(trend?.title ?? "–") · Basis: \(today.factors.count) von \(RecoveryFactor.Kind.allCases.count) Faktoren"
+                     + (today.missing.isEmpty ? "" : " (ohne \(today.missing.map(\.title).joined(separator: ", ")))"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Noch zu wenig Daten für eine Einschätzung.").font(.subheadline)
+                Text("Es fehlen: \(today.missing.map(\.title).joined(separator: ", ")). Schlaf, Ruhepuls und HRV misst die Apple Watch; bewertete Einheiten ergänzen die Belastung.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let vo2max = health.vo2max {
+                Text("Cardio-Fitness (VO₂max): \(vo2max.value.formatted(.number.precision(.fractionLength(1)))) ml/kg·min")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Text("Einschätzung zur Trainingssteuerung – keine medizinische Aussage.")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private static func color(_ status: Readiness.Status) -> Color {
+        switch status {
+        case .good: .green
+        case .moderate: .yellow
+        case .low: .orange
+        }
+    }
+
+    private static func color(_ rating: RecoveryFactor.Rating) -> Color {
+        switch rating {
+        case .good: .green
+        case .normal: .yellow
+        case .attention: .orange
         }
     }
 }

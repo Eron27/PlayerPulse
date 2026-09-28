@@ -1,6 +1,6 @@
 # PlayerPulse – Architektur
 
-Stand: Phase 3.9 (2026-09-28). Kurz gehalten: Was wo liegt, warum, und welche Regeln Erweiterungen einhalten müssen.
+Stand: Phase 4 (2026-09-28). Kurz gehalten: Was wo liegt, warum, und welche Regeln Erweiterungen einhalten müssen.
 
 ## Datenschichten
 
@@ -43,8 +43,9 @@ Dadurch funktionieren Bewertungen und spätere Felder auch für Workouts, die Pl
 | E16 | Jede Analyse nutzt **einen** HFmax. Sobald das Profil einen HFmax hat, rechnet das iPhone die HF-Belastung im Analysefenster komplett aus den HF-Samples neu; gespeicherte Momentaufnahmen und Neuberechnung werden nie gemischt. | Ergänzt E11, keine Migration. |
 | E17 | Spieldaten in `SessionDetails` (eigene Datei, nur iPhone schreibt) statt im RPE-Datensatz. Tore eigene/Gegner speichern statt „Ergebnis“. Belag gehört zum Platz, nicht zur Einheit; Profil-Position ist nur Standard, die tatsächliche steht pro Einheit. | Ein Schreiber → keine Konflikte, kein Feld-für-Feld-Merge; Sieg/Niederlage ableitbar, umgekehrt nicht. |
 | E18 | Tägliche Wellness mit Schlüssel `"yyyy-MM-dd"` (lokales Datum), eine Nacht zählt zum Aufwachtag. Profil speichert nur `maxHR?`, `position?`, `preferredFoot?` – Geburtsdatum/Geschlecht kommen aus Health. | Zeitzonenwechsel verschieben sonst Tage; keine doppelte Wahrheit. |
+| E19 | **Bereitschaft (Readiness)** 0–100 = gewichtetes Mittel der *verfügbaren* Faktoren: Belastung 35, Schlaf 25, Ruhepuls 15, HRV 15, Empfinden 10 (`Readiness.weights`). Fehlende Faktoren fallen weg (Gewichte neu verteilt), nie „schlecht“; Score erst ab 40 % Abdeckung (≥ 2 Faktoren). Ein auffälliger Faktor begrenzt auf 74 („Mittlere Bereitschaft“). Belastung: Session-RPE nur bei ≥ 80 % bewerteten Einheiten (28 T), sonst HF; Spiel < 24 h → auffällig, −25 / −15 / −5 bis 72 h. Empfinden vergleicht nur Trainings untereinander. Health-Werte: Unplausibles verworfen, Schlaf aus mehreren Quellen vereinigt, Nacht zählt zum Aufwachtag (18-Uhr-Grenze). VO₂max nur Anzeige. Nur PlayerPulse-Einheiten (externe Läufe fehlen, E12). | Sportwissenschaftlich geprüft (Agent 3, Phase 4); jede Regel ist eine benannte Konstante in `Recovery.swift`. Keine medizinische Aussage. |
 
-**Vor Phase 4 auf dem Gerät prüfen:** Kommen bei gesenktem Handgelenk / Display aus weiter Routenpunkte (sonst
+**Auf dem Gerät prüfen:** Kommen bei gesenktem Handgelenk / Display aus weiter Routenpunkte (sonst
 `allowsBackgroundLocationUpdates` + Hintergrundmodus `location`)? Behalten zurückgelesene Routenpunkte `speed`/`speedAccuracy`
 (Doppler-Geschwindigkeit ist die Grundlage für Sprints)? Übersteht die Route einen App-Absturz? Schreibt Apple
 `heartRateRecoveryOneMinute` auch für PlayerPulse-Workouts? Akku bei 90 min mit GPS.
@@ -64,6 +65,7 @@ Dadurch funktionieren Bewertungen und spätere Felder auch für Workouts, die Pl
 ## Später (bewusst nicht gebaut)
 
 Dashboard auf Session-RPE umstellen (akute Woche dann aus dem chronischen Wert nehmen), `SessionDetails`-Eingabe,
-Spielerprofil, Platzsystem, Sprint-/Matchanalyse aus der Route, Recovery (Scope `.recovery` + tägliche Wellness),
+Spielerprofil, Platzsystem, Sprint-/Matchanalyse aus der Route, Wellness (ersetzt „Empfinden“, Gewichte dann 30/20/15/15/20),
+HRV nur aus Schlafmessungen, bevorzugte Quelle je Health-Typ, Einsatzminuten skalieren den Spiel-Abzug, Beschwerden nur als Hinweis,
 Performance Age (Kern: VO₂max vs. Normen – nur mit Outdoor-Läufen verfügbar; dazu Ruhepuls-Trend; Speed/HF-Erholung nur
 als persönlicher Trend), Pause/Halbzeit auf der Watch, externe Workouts, Export/Import der eigenen Daten (ShareLink).

@@ -1,0 +1,361 @@
+import Foundation
+
+/// Ein Wert pro Kalendertag (date = Tagesbeginn).
+nonisolated struct DayValue: Equatable {
+    let date: Date
+    let value: Double
+}
+
+/// Erholungsdaten aus Apple Health, bereits bereinigt. Fehlendes bleibt leer – nie geschätzt.
+nonisolated struct RecoveryData {
+    var sleepHours: [DayValue] = []
+    var restingHR: [DayValue] = []
+    var hrv: [DayValue] = []
+    /// Nur Anzeige: Cardio-Fitness ändert sich langsam und sagt nichts über die heutige Bereitschaft.
+    var vo2max: DayValue?
+}
+
+/// Bereinigung roher Health-Werte: Unplausibles verwerfen statt korrigieren, Mehrfachquellen nicht doppelt zählen.
+nonisolated enum HealthCleaning {
+    static let restingHRRange = 30.0...120
+    static let hrvRange = 5.0...250
+    static let vo2maxRange = 15.0...90
+    static let maxSleepHours = 16.0
+
+    /// Schlaf pro Aufwachtag: überlappende Intervalle (z. B. Watch + Schlaf-App) vereinigen, dann dem Aufwachtag zuordnen.
+    /// Tagesgrenze 18 Uhr: Schlaf, der ab 18 Uhr endet, zählt zur folgenden Nacht (kurzes Aufwachen vor Mitternacht).
+    static func sleepNights(_ asleep: [DateInterval], calendar: Calendar) -> [DayValue] {
+        var merged: [DateInterval] = []
+        for interval in asleep.sorted(by: { $0.start < $1.start }) {
+            if let last = merged.last, interval.start <= last.end {
+                merged[merged.count - 1] = DateInterval(start: last.start, end: max(last.end, interval.end))
+            } else {
+                merged.append(interval)
+            }
+        }
+        var hours: [Date: Double] = [:]
+        for interval in merged {
+            hours[calendar.startOfDay(for: interval.end.addingTimeInterval(6 * 3600)), default: 0] += interval.duration / 3600
+        }
+        return hours.filter { $0.value > 0 && $0.value <= maxSleepHours }
+            .map { DayValue(date: $0.key, value: $0.value) }
+            .sorted { $0.date < $1.date }
+    }
+
+    /// Mittel pro Kalendertag; Werte außerhalb `valid` (inkl. NaN) werden verworfen.
+    static func dailyMeans(_ samples: [(date: Date, value: Double)], valid: ClosedRange<Double>, calendar: Calendar) -> [DayValue] {
+        var sums: [Date: (sum: Double, count: Int)] = [:]
+        for sample in samples where valid.contains(sample.value) {
+            let day = calendar.startOfDay(for: sample.date)
+            sums[day, default: (0, 0)].sum += sample.value
+            sums[day, default: (0, 0)].count += 1
+        }
+        return sums.map { DayValue(date: $0.key, value: $0.value.sum / Double($0.value.count)) }
+            .sorted { $0.date < $1.date }
+    }
+}
+
+/// Ein einzeln nachvollziehbarer Faktor der Bereitschaft.
+nonisolated struct RecoveryFactor: Equatable {
+    enum Kind: CaseIterable {
+        case load, sleep, restingHR, hrv, feel
+
+        var title: String {
+            switch self {
+            case .load: "Belastung"
+            case .sleep: "Schlaf"
+            case .restingHR: "Ruhepuls"
+            case .hrv: "HRV"
+            case .feel: "Empfinden"
+            }
+        }
+    }
+
+    enum Rating {
+        case good, normal, attention
+    }
+
+    let kind: Kind
+    /// 0–100.
+    let score: Double
+    let rating: Rating
+    let detail: String
+    /// Eigener Hinweis statt des Standardtexts der Art (z. B. nach einem Spiel).
+    var note: String?
+
+    var title: String { kind.title }
+
+    /// Einordnung in Worten – bewusst zurückhaltend.
+    var summary: String {
+        if kind == .load, note != nil { return "nach Spiel" } // Quotient normal, auffällig nur wegen des Spiels
+        return switch (kind, rating) {
+        case (.load, .good): "im Rahmen"
+        case (.load, .normal): "erhöht"
+        case (.load, .attention): "hoch"
+        case (.sleep, .good): "gut"
+        case (.sleep, .normal): "etwas kurz"
+        case (.sleep, .attention): "kurz"
+        case (.restingHR, .good), (.hrv, .good): "stabil"
+        case (.restingHR, .normal): "leicht erhöht"
+        case (.restingHR, .attention): "erhöht"
+        case (.hrv, .normal): "leicht niedriger"
+        case (.hrv, .attention): "niedriger"
+        case (.feel, .good): "wie gewohnt"
+        case (.feel, .normal): "etwas härter"
+        case (.feel, .attention): "deutlich härter"
+        }
+    }
+
+    /// Hinweis, wenn der Faktor auffällig ist.
+    var hint: String {
+        if let note { return note }
+        return switch kind {
+        case .load: "Hohe Belastung erkannt"
+        case .sleep: "Schlaf unter deinem Durchschnitt"
+        case .restingHR: "Ruhepuls über deinem Durchschnitt"
+        case .hrv: "HRV unter deinem Durchschnitt"
+        case .feel: "Einheiten fühlten sich härter an als sonst"
+        }
+    }
+}
+
+/// „Wie bereit bin ich für meine nächste Fußballbelastung?“ – Score 0–100 aus den VERFÜGBAREN Faktoren.
+/// Fehlende Daten lassen einen Faktor wegfallen (Gewichte werden neu verteilt), sie zählen nie als schlecht.
+/// Trainingssteuerung, keine medizinische Aussage.
+nonisolated struct Readiness {
+    enum Status {
+        case good, moderate, low
+
+        var title: String {
+            switch self {
+            case .good: "Gute Bereitschaft"
+            case .moderate: "Mittlere Bereitschaft"
+            case .low: "Niedrige Bereitschaft"
+            }
+        }
+    }
+
+    enum Trend {
+        case rising, falling, stable
+
+        var title: String {
+            switch self {
+            case .rising: "steigend"
+            case .falling: "fallend"
+            case .stable: "stabil"
+            }
+        }
+    }
+
+    /// Gewichte in Prozent (Summe 100).
+    static let weights: [RecoveryFactor.Kind: Int] = [.load: 35, .sleep: 25, .restingHR: 15, .hrv: 15, .feel: 10]
+    /// Unter diesem Anteil verfügbarer Gewichte gibt es keinen Score – ein Faktor allein reicht nie
+    /// (z. B. Belastung + ein weiterer Faktor oder Schlaf + Ruhepuls; Ruhepuls + HRV allein reichen nicht).
+    static let minimumCoverage = 40
+    /// Ein auffälliger Faktor begrenzt auf „Mittlere Bereitschaft“ – ein Ausreißer verschwindet nicht im Mittel.
+    static let attentionCap = 74
+
+    /// Nur verfügbare Faktoren, in fester Reihenfolge.
+    let factors: [RecoveryFactor]
+    /// Summe der Gewichte verfügbarer Faktoren (0–100).
+    let coverage: Int
+    let score: Int?
+
+    init(trainings: [Training], ratings: [UUID: TrainingFeedback], health: RecoveryData,
+         now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
+        let days = DayCounter(now: now, calendar: calendar)
+        factors = [
+            Self.load(trainings, ratings, now: now, calendar: calendar),
+            Self.sleep(health.sleepHours, days),
+            Self.restingHR(health.restingHR, days),
+            Self.hrv(health.hrv, days),
+            Self.feel(trainings, ratings, days),
+        ].compactMap { $0 }
+        coverage = factors.reduce(0) { $0 + Self.weights[$1.kind, default: 0] }
+        if coverage >= Self.minimumCoverage {
+            let weighted = factors.reduce(0.0) { $0 + $1.score * Double(Self.weights[$1.kind, default: 0]) }
+            let mean = Int((weighted / Double(coverage)).rounded())
+            score = factors.contains { $0.rating == .attention } ? min(mean, Self.attentionCap) : mean
+        } else {
+            score = nil
+        }
+    }
+
+    var status: Status? {
+        score.map { $0 >= 75 ? .good : $0 >= 50 ? .moderate : .low }
+    }
+
+    /// Faktoren ohne Daten – für den Hinweis, was noch fehlt.
+    var missing: [RecoveryFactor.Kind] {
+        RecoveryFactor.Kind.allCases.filter { kind in !factors.contains { $0.kind == kind } }
+    }
+
+    var headline: String {
+        if let worst = factors.filter({ $0.rating == .attention }).min(by: { $0.score < $1.score }) {
+            return worst.hint
+        }
+        let slight = factors.filter { $0.rating == .normal }.map(\.title)
+        return slight.isEmpty ? "Alle Faktoren im gewohnten Bereich" : "Leicht abweichend: \(slight.joined(separator: ", "))"
+    }
+
+    /// Index 0 = heute. Heute gegen das Mittel der bis zu 3 vorherigen verfügbaren Werte.
+    static func trend(_ scores: [Int?]) -> Trend? {
+        guard let today = scores.first ?? nil else { return nil }
+        let previous = Array(scores.dropFirst().compactMap { $0 }.prefix(3))
+        guard !previous.isEmpty else { return nil }
+        let difference = Double(today) - Double(previous.reduce(0, +)) / Double(previous.count)
+        return difference >= 5 ? .rising : difference <= -5 ? .falling : .stable
+    }
+
+    // MARK: Faktoren
+
+    /// Mindestanteil bewerteter Einheiten (28 Tage), damit Session-RPE statt HF-Belastung genutzt wird –
+    /// sonst ließe ein unbewertetes Spiel die Woche zu leicht aussehen.
+    static let minimumRatedShare = 0.8
+
+    /// Session-RPE, sonst HF-Belastung – eine Messgröße je Berechnung, nie gemischt. Spiel < 72 h senkt zusätzlich
+    /// (der 7-Tage-Quotient bildet die Zeit seit dem Spiel nicht ab).
+    private static func load(_ trainings: [Training], _ ratings: [UUID: TrainingFeedback], now: Date, calendar: Calendar) -> RecoveryFactor? {
+        let days = DayCounter(now: now, calendar: calendar)
+        let window = trainings.filter { days.age($0.date).map { $0 < LoadAnalysis.days } ?? false }
+        // Bewertet = ergibt einen gültigen Session-RPE-Wert (nicht nur: hat irgendeine Bewertung).
+        let rated = window.filter { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) != nil }.count
+        let ratedShare = window.isEmpty ? 0 : Double(rated) / Double(window.count)
+        let sessionRPE = LoadAnalysis(sessionRPE: trainings, ratings: ratings, now: now, calendar: calendar)
+        let analysis = ratedShare >= minimumRatedShare && sessionRPE.status != nil ? sessionRPE : LoadAnalysis(trainings, now: now, calendar: calendar)
+        let lastMatch = trainings
+            .filter { $0.type == .match || $0.type == .friendly }
+            .map { now.timeIntervalSince($0.date.addingTimeInterval($0.duration)) / 3600 }
+            .filter { $0 >= 0 }
+            .min()
+        let matchNote = "Spiel vor weniger als 24 h – Erholungsphase"
+        guard analysis.status != nil else {
+            // Ohne Belastungshistorie zählt nur ein frisches Spiel: der Tag danach ist nie „gute Bereitschaft“.
+            guard let hours = lastMatch, hours < 24 else { return nil }
+            return RecoveryFactor(kind: .load, score: 75, rating: .attention,
+                                  detail: "Spiel vor \(Int(hours)) h · noch keine Belastungshistorie", note: matchNote)
+        }
+        let percent = Double(analysis.percent ?? 0)
+        // Gekoppelter Quotient: 130 % entsprechen ungekoppelt schon ~145 % – deshalb fällt die Kurve ab 110 % steil.
+        let curve = piecewise(percent, [(110, 100), (130, 60), (160, 20)])
+        var score = curve
+        var detail = analysis.percent == nil
+            ? "keine Belastung in 4 Wochen"
+            : "\(Int(percent)) % deines Wochenschnitts (\(analysis.metric == .sessionRPE ? "Session-RPE" : "Herzfrequenz"))"
+        if let hours = lastMatch, hours < 72 {
+            score -= hours < 24 ? 25 : hours < 48 ? 15 : 5
+            detail += " · Spiel vor \(Int(hours)) h"
+        }
+        detail += " · nur PlayerPulse-Einheiten"
+        score = min(max(score, 0), 100)
+        // Tag nach dem Spiel: nie „gute“ Bereitschaft für die nächste Fußballbelastung – auffällig, damit der Deckel greift.
+        // Ist die Belastung selbst schon hoch (Kurve < 60), bleibt der Standardhinweis „Hohe Belastung erkannt“.
+        if let hours = lastMatch, hours < 24 {
+            return RecoveryFactor(kind: .load, score: score, rating: .attention, detail: detail, note: curve >= 60 ? matchNote : nil)
+        }
+        return RecoveryFactor(kind: .load, score: score, rating: rating(score, good: 80, normal: 60), detail: detail)
+    }
+
+    private static func sleep(_ nights: [DayValue], _ days: DayCounter) -> RecoveryFactor? {
+        guard let (last, age) = days.latest(nights, within: 0...1) else { return nil }
+        let baseline = days.values(nights, in: (age + 1)...(age + 28))
+        let average = baseline.count >= 5 ? mean(baseline) : nil
+        let target = min(max(average ?? 8, 7), 9)
+        // Untergrenze 30 wie Ruhepuls/HRV: eine unvollständig aufgezeichnete Nacht (Akku leer) sähe sonst wie Schlafmangel aus.
+        let score = max(30, min(1, last / target) * 100)
+        let detail = "\(decimal(last)) h" + (average.map { " · Ø \(decimal($0)) h" } ?? "") + (age == 1 ? " (Nacht auf gestern)" : "")
+        // Ohne eigenen Schnitt (< 5 Nächte) gilt der 8-h-Richtwert – dann nicht „unter deinem Durchschnitt“ behaupten.
+        return RecoveryFactor(kind: .sleep, score: score, rating: rating(score, good: 95, normal: 80), detail: detail,
+                              note: average == nil ? "Kurze Nacht" : nil)
+    }
+
+    private static func restingHR(_ values: [DayValue], _ days: DayCounter) -> RecoveryFactor? {
+        guard let (last, age) = days.latest(values, within: 0...1) else { return nil }
+        let baseline = days.values(values, in: (age + 1)...(age + 28))
+        guard baseline.count >= 7 else { return nil }
+        let average = mean(baseline)
+        let delta = last - average
+        let score = piecewise(delta, [(2, 100), (10, 30)])
+        let rating: RecoveryFactor.Rating = delta <= 2 ? .good : delta <= 5 ? .normal : .attention
+        return RecoveryFactor(kind: .restingHR, score: score, rating: rating, detail: "\(Int(last.rounded())) bpm · Ø \(Int(average.rounded()))")
+    }
+
+    private static func hrv(_ values: [DayValue], _ days: DayCounter) -> RecoveryFactor? {
+        let recent = days.values(values, in: 0...2)
+        let baseline = days.values(values, in: 3...30)
+        // SDNN-Einzelmessungen streuen stark (Tageszeit, Aktivität) – deshalb mind. 2 aktuelle Werte und tolerante Stufen.
+        guard recent.count >= 2, baseline.count >= 7 else { return nil }
+        let current = mean(recent)
+        let average = mean(baseline)
+        let ratio = current / average
+        // Über 1 − ratio: 0,90 → 100, 0,65 → 30.
+        let score = piecewise(1 - ratio, [(0.10, 100), (0.35, 30)])
+        let rating: RecoveryFactor.Rating = ratio >= 0.90 ? .good : ratio >= 0.80 ? .normal : .attention
+        return RecoveryFactor(kind: .hrv, score: score, rating: rating, detail: "\(Int(current.rounded())) ms · Ø \(Int(average.rounded()))")
+    }
+
+    private static func feel(_ trainings: [Training], _ ratings: [UUID: TrainingFeedback], _ days: DayCounter) -> RecoveryFactor? {
+        // Nur Trainings untereinander vergleichen: Spiele haben immer höhere RPE und stecken schon in der Belastung.
+        let rated = trainings.filter { $0.type == .training }.compactMap { training in
+            ratings[training.id].flatMap { rating in days.age(training.date).map { (age: $0, rpe: Double(rating.rpe)) } }
+        }
+        let recent = rated.filter { (0...6).contains($0.age) }.map(\.rpe)
+        let baseline = rated.filter { (7...34).contains($0.age) }.map(\.rpe)
+        guard recent.count >= 2, baseline.count >= 4 else { return nil }
+        let difference = mean(recent) - mean(baseline)
+        let score = piecewise(difference, [(0.5, 100), (3, 40)])
+        let rating: RecoveryFactor.Rating = difference <= 0.5 ? .good : difference <= 1.5 ? .normal : .attention
+        return RecoveryFactor(kind: .feel, score: score, rating: rating, detail: "Ø RPE \(decimal(mean(recent))) · sonst \(decimal(mean(baseline)))")
+    }
+
+    // MARK: Hilfen
+
+    /// Stückweise linear über aufsteigende Stützstellen (x, y): links vom ersten y₀, rechts vom letzten yₙ.
+    private static func piecewise(_ x: Double, _ points: [(x: Double, y: Double)]) -> Double {
+        guard let first = points.first, let last = points.last else { return 0 }
+        if x <= first.x { return first.y }
+        for (a, b) in zip(points, points.dropFirst()) where x <= b.x {
+            return a.y + (x - a.x) / (b.x - a.x) * (b.y - a.y)
+        }
+        return last.y
+    }
+
+    private static func rating(_ score: Double, good: Double, normal: Double) -> RecoveryFactor.Rating {
+        score >= good ? .good : score >= normal ? .normal : .attention
+    }
+
+    private static func mean(_ values: [Double]) -> Double {
+        values.reduce(0, +) / Double(values.count)
+    }
+
+    private static func decimal(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(1)))
+    }
+}
+
+/// Tagesabstand wie in LoadAnalysis (12-Uhr-Normalisierung, DST-sicher). 0 = heute.
+private nonisolated struct DayCounter {
+    let today: Date
+    let calendar: Calendar
+
+    init(now: Date, calendar: Calendar) {
+        self.calendar = calendar
+        today = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: now)!
+    }
+
+    func age(_ date: Date) -> Int? {
+        let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date)!
+        return calendar.dateComponents([.day], from: noon, to: today).day.flatMap { $0 >= 0 ? $0 : nil }
+    }
+
+    /// Nicht-endliche Werte (NaN, ∞) werden hier zentral verworfen – egal, woher RecoveryData stammt.
+    func values(_ days: [DayValue], in range: ClosedRange<Int>) -> [Double] {
+        days.filter { $0.value.isFinite && (age($0.date).map(range.contains) ?? false) }.map(\.value)
+    }
+
+    /// Jüngster Wert mit Alter in `range` samt Alter.
+    func latest(_ days: [DayValue], within range: ClosedRange<Int>) -> (Double, Int)? {
+        days.filter { $0.value.isFinite }.compactMap { day in age(day.date).flatMap { range.contains($0) ? (day.value, $0) : nil } }
+            .min { $0.1 < $1.1 }
+    }
+}

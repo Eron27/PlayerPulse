@@ -2,12 +2,13 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var store = TrainingStore()
+    @State private var recovery = RecoveryStore()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView {
             Tab("Übersicht", systemImage: "gauge.with.dots.needle.67percent") {
-                DashboardView(store: store)
+                DashboardView(store: store, recovery: recovery)
             }
             Tab("Historie", systemImage: "list.bullet") {
                 HistoryView(store: store)
@@ -20,6 +21,7 @@ struct ContentView: View {
         .task(id: scenePhase == .background) {
             guard scenePhase != .background else { return }
             FeedbackStore.shared.flush()
+            await recovery.load() // fragt einmalig alle iPhone-Rechte an, danach läuft die Trainingsabfrage ohne Dialog
             await store.observe()
         }
     }

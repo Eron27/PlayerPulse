@@ -28,7 +28,7 @@ nonisolated enum HealthAccess {
         return Scope(share: share, read: Set<HKObjectType>(share).union([HKCharacteristicType(.dateOfBirth)]))
     }()
 
-    /// Vorbereitet für Recovery/Profil/Performance Age (Phase 4) – bewusst noch NICHT angefragt, später nur am iPhone.
+    /// Erholung (Phase 4) – nur am iPhone angefragt, als Teil von `phone`.
     static let recovery = Scope(share: [], read: [
         HKCategoryType(.sleepAnalysis),
         HKQuantityType(.restingHeartRate),
@@ -37,6 +37,9 @@ nonisolated enum HealthAccess {
         HKQuantityType(.heartRateRecoveryOneMinute),
         HKCharacteristicType(.biologicalSex),
     ])
+
+    /// Alles, was das iPhone nutzt (Training + Erholung) – in einem einzigen Dialog.
+    static let phone = Scope(share: training.share, read: training.read.union(recovery.read))
 
     /// Fragt nur, solange HealthKit noch Typen ohne Entscheidung kennt – sonst kein Request, kein Dialog.
     static func requestIfNeeded(_ store: HKHealthStore, scope: Scope = training) async throws {

@@ -71,4 +71,5 @@ nonisolated enum Log {
     static let sync = Logger(subsystem: "com.eronalija.PlayerPulse", category: "sync")
     static let storage = Logger(subsystem: "com.eronalija.PlayerPulse", category: "storage")
     static let route = Logger(subsystem: "com.eronalija.PlayerPulse", category: "route")
+    static let health = Logger(subsystem: "com.eronalija.PlayerPulse", category: "health")
 }

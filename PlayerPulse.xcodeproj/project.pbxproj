@@ -655,7 +655,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = PlayerPulse;
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "PlayerPulse liest Trainings, Herzfrequenz, Distanz, Kalorien, Laufwege (GPS) und Geburtsdatum, um Historie und Trainingsbelastung zu berechnen.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "PlayerPulse liest Trainings, Herzfrequenz, Distanz, Kalorien, Laufwege (GPS) und Geburtsdatum für Historie und Trainingsbelastung sowie Schlaf, Ruhepuls, HRV und Cardio-Fitness, um deine Bereitschaft einzuschätzen. Fehlende Daten werden nie geschätzt.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "PlayerPulse speichert deine Trainingseinheiten inklusive Laufweg (GPS) in Apple Health.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -693,7 +693,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = PlayerPulse;
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "PlayerPulse liest Trainings, Herzfrequenz, Distanz, Kalorien, Laufwege (GPS) und Geburtsdatum, um Historie und Trainingsbelastung zu berechnen.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "PlayerPulse liest Trainings, Herzfrequenz, Distanz, Kalorien, Laufwege (GPS) und Geburtsdatum für Historie und Trainingsbelastung sowie Schlaf, Ruhepuls, HRV und Cardio-Fitness, um deine Bereitschaft einzuschätzen. Fehlende Daten werden nie geschätzt.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "PlayerPulse speichert deine Trainingseinheiten inklusive Laufweg (GPS) in Apple Health.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
