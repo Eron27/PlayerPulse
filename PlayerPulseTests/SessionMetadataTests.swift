@@ -10,7 +10,7 @@ struct SessionMetadataTests {
     private typealias Key = PlayerPulseMetadata
 
     private static let full = SessionMetadata(
-        type: .match, load: 287.5, opponent: "FC Musterstadt", position: "Linksverteidiger", notes: "Knie zwickt\nnach 60 min", rpe: 8
+        type: .match, load: 287.5, opponent: "FC Musterstadt", position: "Linksverteidiger", notes: "Knie zwickt\nnach 60 min"
     )
 
     /// Wie aus HealthKit: Werte kommen als NSString/NSNumber zurück, nicht als Swift-Typen.
@@ -26,7 +26,6 @@ struct SessionMetadataTests {
         #expect(Key.opponent == "PlayerPulseOpponent")
         #expect(Key.position == "PlayerPulsePosition")
         #expect(Key.notes == "PlayerPulseNotes")
-        #expect(Key.rpe == "PlayerPulseRPE")
     }
 
     /// Rohwerte stehen in Apple Health: nur anhängen, nie umbenennen.
@@ -44,8 +43,8 @@ struct SessionMetadataTests {
     /// Phase 1–3 schrieb nur Titel und Belastung; alle Einheiten damals waren Trainings.
     @Test func readsWorkoutsFromPhase1to3AsTraining() {
         let old: [String: Any] = ["PlayerPulseTitle": "Dienstagstraining", "PlayerPulseLoad": NSNumber(value: 312.0)]
-        #expect(SessionMetadata(healthKit: old) == SessionMetadata(type: .training, load: 312, opponent: nil, position: nil, notes: nil, rpe: nil))
-        #expect(SessionMetadata(healthKit: nil) == SessionMetadata(type: .training, load: 0, opponent: nil, position: nil, notes: nil, rpe: nil))
+        #expect(SessionMetadata(healthKit: old) == SessionMetadata(type: .training, load: 312, opponent: nil, position: nil, notes: nil))
+        #expect(SessionMetadata(healthKit: nil) == SessionMetadata(type: .training, load: 0, opponent: nil, position: nil, notes: nil))
         #expect(SessionMetadata(healthKit: [:]) == SessionMetadata(healthKit: nil))
     }
 
@@ -67,21 +66,6 @@ struct SessionMetadataTests {
         // Fremde oder kaputte Werte dürfen die Anzeige nicht zum Absturz bringen (Int(NaN) / Int(1e300) trappen).
         for broken in [Double.nan, .infinity, -.infinity, 1e300, -5] {
             #expect(SessionMetadata(healthKit: [Key.load: NSNumber(value: broken)]).load == 0, "gelesen \(broken)")
-        }
-    }
-
-    @Test func rpeIsOnlyValidFromOneToTen() {
-        let read: [(value: Any, rpe: Int?)] = [
-            (NSNumber(value: 1), 1), (NSNumber(value: 10), 10), (NSNumber(value: 7.0), 7),
-            (NSNumber(value: 0), nil), (NSNumber(value: 11), nil), (NSNumber(value: -3), nil), (NSNumber(value: 7.5), nil), ("7", nil),
-        ]
-        for (value, rpe) in read {
-            #expect(SessionMetadata(healthKit: [Key.rpe: value]).rpe == rpe, "gelesen \(value)")
-        }
-
-        let written: [(rpe: Int, stored: Int?)] = [(0, nil), (1, 1), (10, 10), (11, nil)]
-        for (rpe, stored) in written {
-            #expect(SessionMetadata(rpe: rpe).healthKitMetadata[Key.rpe] as? Int == stored, "geschrieben \(rpe)")
         }
     }
 
@@ -123,7 +107,7 @@ struct SessionMetadataTests {
     /// HealthKit nimmt nur NSString/NSNumber (sonst Fehler beim Speichern auf der Watch) – also nur String, Int, Double.
     @Test func allFieldsSurviveRoundTripAsHealthKitValues() throws {
         let encoded = Self.full.healthKitMetadata
-        #expect(encoded.count == 6)
+        #expect(encoded.count == 5)
         for (key, value) in encoded {
             let valueType = type(of: value)
             #expect(valueType == String.self || valueType == Int.self || valueType == Double.self, "\(key): \(valueType)")

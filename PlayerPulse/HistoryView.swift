@@ -7,7 +7,7 @@ struct HistoryView: View {
         NavigationStack {
             TrainingsContainer(store: store) {
                 List(store.trainings) { training in
-                    TrainingRow(training: training)
+                    TrainingRow(training: training, rpe: FeedbackStore.shared.feedback[training.id]?.rpe)
                 }
             }
             .navigationTitle("Historie")
@@ -17,6 +17,8 @@ struct HistoryView: View {
 
 private struct TrainingRow: View {
     let training: Training
+    /// Eigene Einschätzung; fehlt bei älteren oder nicht bewerteten Einheiten.
+    let rpe: Int?
 
     var body: some View {
         HStack {
@@ -40,6 +42,14 @@ private struct TrainingRow: View {
                 Text("Belastung")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                if let rpe {
+                    Text("\(rpe)/10")
+                        .font(.headline.monospacedDigit())
+                        .padding(.top, 4)
+                    Text("Einschätzung")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.vertical, 4)

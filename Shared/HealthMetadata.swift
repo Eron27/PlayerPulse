@@ -8,7 +8,6 @@ nonisolated enum PlayerPulseMetadata {
     static let opponent = "PlayerPulseOpponent"
     static let position = "PlayerPulsePosition"
     static let notes = "PlayerPulseNotes"
-    static let rpe = "PlayerPulseRPE"
 }
 
 /// Ein gemeinsamer Satz Health-Rechte für Watch und iPhone: Wer zuerst fragt, deckt beide Geräte ab.

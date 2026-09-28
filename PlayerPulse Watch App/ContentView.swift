@@ -9,6 +9,7 @@ struct ContentView: View {
             switch manager.phase {
             case .idle, .starting: StartView()
             case .running: LiveView()
+            case .rating: RatingView()
             case .summary(let summary): SummaryView(summary: summary)
             }
         }
@@ -76,6 +77,46 @@ private struct LiveView: View {
     }
 }
 
+private struct RatingView: View {
+    private let manager = WorkoutManager.shared
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                Text("Wie anstrengend war diese Einheit?")
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                Text("1 sehr leicht · 10 maximal")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                LazyVGrid(columns: columns, spacing: 6) {
+                    ForEach(Array(TrainingFeedback.rpeRange), id: \.self) { value in
+                        Button("\(value)") { manager.rate(value) }
+                            .font(.system(.title2, design: .rounded).bold().monospacedDigit())
+                            .buttonStyle(.bordered)
+                            .tint(Self.color(for: value))
+                    }
+                }
+                Button("Überspringen") { manager.rate(nil) }
+                    .font(.footnote)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+            }
+        }
+    }
+
+    private static func color(for value: Int) -> Color {
+        switch value {
+        case ...3: .green
+        case ...6: .yellow
+        case ...8: .orange
+        default: .red
+        }
+    }
+}
+
 private struct SummaryView: View {
     let summary: WorkoutManager.Summary
 
@@ -89,6 +130,9 @@ private struct SummaryView: View {
                 LabeledContent("Ø HF", value: Format.bpm(summary.averageHR))
                 LabeledContent("Kalorien", value: "\(Int(summary.energy)) kcal")
                 LabeledContent("Belastung", value: Format.load(summary.load))
+                if let rpe = summary.rpe {
+                    LabeledContent("Eigene Einschätzung", value: "\(rpe)/10")
+                }
             }
             Button("Fertig") { WorkoutManager.shared.reset() }
         }

@@ -14,6 +14,8 @@ struct DashboardView: View {
                         if let last = store.trainings.first {
                             LastTrainingCard(training: last)
                         }
+                        // Nur Bewertungen, deren Workout noch in Apple Health existiert.
+                        FeedbackCard(summary: FeedbackSummary(store.trainings.compactMap { FeedbackStore.shared.feedback[$0.id] }))
                         WeekCard(week: week)
                     }
                     .padding()
@@ -46,6 +48,36 @@ private struct LastTrainingCard: View {
                     Stat(label: "Max HF", value: Format.bpm(training.maxHR))
                     Stat(label: "Belastung", value: Format.load(training.load), highlight: true)
                 }
+            }
+        }
+    }
+}
+
+private struct FeedbackCard: View {
+    let summary: FeedbackSummary
+
+    var body: some View {
+        Card(title: "Eigene Einschätzung") {
+            if let average = summary.average {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(average.formatted(.number.precision(.fractionLength(1))))
+                        .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
+                    Text("Ø RPE · \(summary.recent.count) \(summary.recent.count == 1 ? "Bewertung" : "Bewertungen") in 28 Tagen")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Chart(summary.recent) { entry in
+                    LineMark(x: .value("Datum", entry.date), y: .value("RPE", entry.rpe))
+                        .foregroundStyle(.orange)
+                    PointMark(x: .value("Datum", entry.date), y: .value("RPE", entry.rpe))
+                        .foregroundStyle(.orange)
+                }
+                .chartYScale(domain: 1...10)
+                .frame(height: 120)
+            } else {
+                Text("Noch keine Bewertungen. Nach dem Training fragt die Uhr: „Wie anstrengend war diese Einheit?“")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
         }
     }

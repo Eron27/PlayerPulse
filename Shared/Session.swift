@@ -1,7 +1,7 @@
 import Foundation
 
 /// Trainingsart. Die Rohwerte stehen in Apple Health und dürfen sich nie ändern.
-nonisolated enum SessionType: String, CaseIterable, Identifiable {
+nonisolated enum SessionType: String, CaseIterable, Identifiable, Codable {
     case training, match, friendly, individual
 
     var id: String { rawValue }
@@ -26,19 +26,16 @@ nonisolated enum SessionType: String, CaseIterable, Identifiable {
 }
 
 /// Alles, was PlayerPulse zusätzlich zu den HealthKit-Werten am Workout speichert – der einzige Lese-/Schreibweg dafür.
-/// Gegner, Position, Notizen und RPE sind vorbereitet, werden aber noch nirgends erfasst.
+/// Gegner, Position und Notizen sind vorbereitet, werden aber noch nirgends erfasst. RPE: siehe TrainingFeedback.
 nonisolated struct SessionMetadata: Equatable {
     var type: SessionType = .training
     var load: Double = 0
     var opponent: String?
     var position: String?
     var notes: String?
-    /// Subjektive Anstrengung 1–10.
-    var rpe: Int?
 }
 
 nonisolated extension SessionMetadata {
-    static let rpeRange = 1...10
     /// Plausible Belastung; alles andere (NaN, ∞, fremde Riesenwerte) würde beim Runden auf Int abstürzen.
     static let loadRange = 0.0...100_000
 
@@ -51,8 +48,7 @@ nonisolated extension SessionMetadata {
             load: (metadata[PlayerPulseMetadata.load] as? NSNumber).map(\.doubleValue).flatMap { Self.loadRange.contains($0) ? $0 : nil } ?? 0,
             opponent: Self.text(metadata[PlayerPulseMetadata.opponent]),
             position: Self.text(metadata[PlayerPulseMetadata.position]),
-            notes: Self.text(metadata[PlayerPulseMetadata.notes]),
-            rpe: Self.validRPE(metadata[PlayerPulseMetadata.rpe] as? Int)
+            notes: Self.text(metadata[PlayerPulseMetadata.notes])
         )
     }
 
@@ -62,16 +58,11 @@ nonisolated extension SessionMetadata {
         metadata[PlayerPulseMetadata.opponent] = Self.text(opponent)
         metadata[PlayerPulseMetadata.position] = Self.text(position)
         metadata[PlayerPulseMetadata.notes] = Self.text(notes)
-        metadata[PlayerPulseMetadata.rpe] = Self.validRPE(rpe)
         return metadata
     }
 
     private static func text(_ value: Any?) -> String? {
         guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         return text
-    }
-
-    private static func validRPE(_ value: Int?) -> Int? {
-        value.flatMap { rpeRange.contains($0) ? $0 : nil }
     }
 }

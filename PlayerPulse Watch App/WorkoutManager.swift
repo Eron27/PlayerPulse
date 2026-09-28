@@ -1,5 +1,6 @@
 import HealthKit
 import Observation
+import WatchConnectivity
 
 @Observable
 final class WorkoutManager: NSObject {
@@ -7,10 +8,15 @@ final class WorkoutManager: NSObject {
 
     enum Phase {
         case idle, starting, running
+        /// Workout ist gespeichert, jetzt fragt die Uhr nach der eigenen Einschätzung (RPE).
+        case rating(Summary)
         case summary(Summary)
     }
 
     struct Summary {
+        /// HealthKit-UUID des gespeicherten Workouts – Verbindung zur RPE-Bewertung.
+        let workoutID: UUID?
+        let startDate: Date
         let type: SessionType
         let duration: TimeInterval
         let distance: Double // m
@@ -18,6 +24,7 @@ final class WorkoutManager: NSObject {
         let averageHR: Double?
         let maxHR: Double?
         let load: Double
+        var rpe: Int?
 
         var averageSpeed: Double { duration > 0 ? distance / duration * 3.6 : 0 } // km/h
     }
@@ -73,6 +80,18 @@ final class WorkoutManager: NSObject {
         phase = .idle
     }
 
+    /// Bewertung (oder Überspringen mit nil) → ans iPhone schicken → Zusammenfassung.
+    /// transferUserInfo wird vom System gepuffert und auch nach Beenden der App zugestellt.
+    func rate(_ rpe: Int?) {
+        guard case .rating(var summary) = phase else { return }
+        if let rpe, let workoutID = summary.workoutID,
+           let feedback = TrainingFeedback(workoutID: workoutID, rpe: rpe, date: summary.startDate, type: summary.type) {
+            WCSession.default.transferUserInfo(feedback.userInfo)
+            summary.rpe = rpe
+        }
+        phase = .summary(summary)
+    }
+
     /// Wird nach einem Absturz der App mitten im Training vom System aufgerufen.
     func recover() async {
         do {
@@ -124,9 +143,11 @@ final class WorkoutManager: NSObject {
                 load = TrainingLoad.edwards(samples, maxHR: maxHR)
             }
             try await builder.addMetadata(SessionMetadata(type: sessionType, load: load.rounded()).healthKitMetadata)
-            _ = try await builder.finishWorkout()
+            let workout = try await builder.finishWorkout()
             let hr = builder.statistics(for: HKQuantityType(.heartRate))
-            phase = .summary(Summary(
+            let summary = Summary(
+                workoutID: workout?.uuid,
+                startDate: builder.startDate ?? date,
                 type: sessionType,
                 duration: builder.elapsedTime,
                 distance: distance,
@@ -134,7 +155,9 @@ final class WorkoutManager: NSObject {
                 averageHR: hr?.averageQuantity()?.doubleValue(for: .bpm),
                 maxHR: hr?.maximumQuantity()?.doubleValue(for: .bpm),
                 load: load.rounded()
-            ))
+            )
+            // Ohne Workout-ID ließe sich eine Bewertung nicht zuordnen – dann direkt zur Zusammenfassung.
+            phase = summary.workoutID == nil ? .summary(summary) : .rating(summary)
         } catch {
             errorMessage = "Training konnte nicht gespeichert werden: \(error.localizedDescription)"
             phase = .idle

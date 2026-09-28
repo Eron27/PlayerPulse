@@ -8,6 +8,7 @@
 import HealthKit
 import SwiftUI
 import UIKit
+import WatchConnectivity
 
 @main
 struct PlayerPulseApp: App {
@@ -20,12 +21,34 @@ struct PlayerPulseApp: App {
     }
 }
 
-final class AppDelegate: NSObject, UIApplicationDelegate {
+final class AppDelegate: NSObject, UIApplicationDelegate, WCSessionDelegate {
     private let healthStore = HKHealthStore()
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Früh aktivieren: Erst dann liefert das System wartende Bewertungen von der Watch aus.
+        if WCSession.isSupported() {
+            WCSession.default.delegate = self
+            WCSession.default.activate()
+        }
+        return true
+    }
 
     /// Leitet watchOS eine Health-Anfrage der Watch-App ans iPhone weiter, muss die iPhone-App sie abschließen –
     /// sonst bleibt sie offen und die Watch fragt bei jedem Trainingsstart erneut.
     func applicationShouldRequestHealthAuthorization(_ application: UIApplication) {
         healthStore.handleAuthorizationForExtension { _, _ in }
+    }
+
+    /// RPE-Bewertung von der Watch – zugestellt, sobald die App läuft, auch wenn sie beim Senden geschlossen war.
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+        guard let feedback = TrainingFeedback(userInfo: userInfo) else { return }
+        Task { @MainActor in FeedbackStore.shared.save(feedback) }
+    }
+
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {}
+    nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
+    /// Wechsel auf eine andere Uhr: neu aktivieren, damit deren Übertragungen ankommen.
+    nonisolated func sessionDidDeactivate(_ session: WCSession) {
+        session.activate()
     }
 }
