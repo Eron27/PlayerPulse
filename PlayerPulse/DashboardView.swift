@@ -10,11 +10,11 @@ struct DashboardView: View {
                 ScrollView {
                     let week = WeekSummary(store.trainings)
                     VStack(spacing: 16) {
+                        StatusCard(analysis: LoadAnalysis(store.trainings))
                         if let last = store.trainings.first {
                             LastTrainingCard(training: last)
                         }
                         WeekCard(week: week)
-                        LoadCard(week: week)
                     }
                     .padding()
                 }
@@ -78,20 +78,68 @@ private struct WeekCard: View {
     }
 }
 
-private struct LoadCard: View {
-    let week: WeekSummary
+private struct StatusCard: View {
+    let analysis: LoadAnalysis
+
+    private static let weekLabels = ["vor 3 Wo.", "vor 2 Wo.", "vor 1 Wo.", "7 Tage"]
 
     var body: some View {
-        Card(title: "Gesamtbelastung") {
-            HStack(alignment: .firstTextBaseline) {
-                Text(Format.load(week.load))
-                    .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(.green)
-                Text("diese Woche").foregroundStyle(.secondary)
+        Card(title: "Belastungsstatus") {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.title)
+                    .foregroundStyle(color)
+                VStack(alignment: .leading) {
+                    Text(analysis.status?.title ?? "Noch kein Status").font(.title2.bold())
+                    if analysis.isProvisional {
+                        Text("vorläufig").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
-            Text("Vorwoche: \(Format.load(week.previousLoad))")
+            Grid(alignment: .leading) {
+                GridRow {
+                    Stat(label: "Letzte 7 Tage", value: Format.load(analysis.acute), highlight: true)
+                    Stat(label: "7 Tage davor", value: Format.load(analysis.previous))
+                    Stat(label: "Veränderung", value: analysis.change.map { Int(($0 * 100).rounded()).formatted(.number.sign(strategy: .always())) + " %" } ?? "–")
+                }
+            }
+            Text(analysis.explanation)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            Chart {
+                ForEach(Array(analysis.weeklyLoads.enumerated()), id: \.offset) { index, load in
+                    BarMark(x: .value("Woche", Self.weekLabels[index]), y: .value("Belastung", load))
+                        .foregroundStyle(index == 3 ? color.gradient : Color.gray.opacity(0.5).gradient)
+                        .cornerRadius(4)
+                }
+                if analysis.chronic > 0 {
+                    RuleMark(y: .value("Wochenschnitt", analysis.chronic))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4]))
+                        .foregroundStyle(.secondary)
+                        .annotation(position: .top, alignment: .leading) {
+                            Text("Ø Woche").font(.caption2).foregroundStyle(.secondary)
+                        }
+                }
+            }
+            .frame(height: 120)
+        }
+    }
+
+    private var symbol: String {
+        switch analysis.status {
+        case .recovery: "leaf.fill"
+        case .normal: "checkmark.circle.fill"
+        case .high: "exclamationmark.triangle.fill"
+        case nil: "hourglass"
+        }
+    }
+
+    private var color: Color {
+        switch analysis.status {
+        case .recovery: .blue
+        case .normal: .green
+        case .high: .orange
+        case nil: .gray
         }
     }
 }

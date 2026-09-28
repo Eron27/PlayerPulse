@@ -27,8 +27,6 @@ struct WeekSummaryTests {
         let week = WeekSummary(trainings, now: now, calendar: calendar)
 
         #expect(week.sessions == 2)
-        #expect(week.load == 350)
-        #expect(week.previousLoad == 500)
         #expect(week.duration == 10800)
         #expect(week.distance == 16000)
         #expect(week.days.map(\.load) == [50, 300, 0, 0, 0, 0, 0])
@@ -37,7 +35,6 @@ struct WeekSummaryTests {
     @Test func emptyWeek() {
         let week = WeekSummary([], now: .now, calendar: calendar)
         #expect(week.sessions == 0)
-        #expect(week.load == 0)
         #expect(week.days.count == 7)
     }
 }

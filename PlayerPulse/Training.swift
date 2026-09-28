@@ -30,7 +30,7 @@ extension Training {
     }
 }
 
-/// Kennzahlen der laufenden Trainingswoche (Mo–So) plus Vorwochen-Belastung zum Vergleich.
+/// Kennzahlen der laufenden Kalenderwoche (Mo–So). Belastungsvergleich und Status: siehe LoadAnalysis.
 nonisolated struct WeekSummary {
     struct Day {
         let date: Date
@@ -40,21 +40,16 @@ nonisolated struct WeekSummary {
     let sessions: Int
     let duration: TimeInterval
     let distance: Double
-    let load: Double
-    let previousLoad: Double
     let days: [Day]
 
     init(_ trainings: [Training], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
         let start = calendar.dateInterval(of: .weekOfYear, for: now)!.start
         let end = calendar.date(byAdding: .weekOfYear, value: 1, to: start)!
-        let previousStart = calendar.date(byAdding: .weekOfYear, value: -1, to: start)!
         let current = trainings.filter { $0.date >= start && $0.date < end }
 
         sessions = current.count
         duration = current.sum(\.duration)
         distance = current.sum(\.distance)
-        load = current.sum(\.load)
-        previousLoad = trainings.filter { $0.date >= previousStart && $0.date < start }.sum(\.load)
         days = (0..<7).map { offset in
             let day = calendar.date(byAdding: .day, value: offset, to: start)!
             return Day(date: day, load: current.filter { calendar.isDate($0.date, inSameDayAs: day) }.sum(\.load))
