@@ -1,0 +1,46 @@
+import HealthKit
+import Observation
+
+@Observable
+final class TrainingStore {
+    /// Neueste zuerst.
+    private(set) var trainings: [Training] = []
+    private(set) var isLoaded = false
+    private(set) var errorMessage: String?
+
+    private let healthStore = HKHealthStore()
+
+    /// Liest alle PlayerPulse-Fußballeinheiten aus Apple Health und bleibt danach aktiv:
+    /// neue Workouts (z. B. frisch von der Watch synchronisiert) und Löschungen kommen automatisch an.
+    func observe() async {
+        guard HKHealthStore.isHealthDataAvailable() else {
+            errorMessage = "Apple Health ist auf diesem Gerät nicht verfügbar."
+            return
+        }
+        errorMessage = nil
+        do {
+            try await healthStore.requestAuthorization(toShare: [], read: [
+                HKObjectType.workoutType(),
+                HKQuantityType(.heartRate),
+                HKQuantityType(.activeEnergyBurned),
+                HKQuantityType(.distanceWalkingRunning),
+            ])
+            let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+                HKQuery.predicateForWorkouts(with: .soccer),
+                HKQuery.predicateForObjects(withMetadataKey: PlayerPulseMetadata.load),
+            ])
+            let query = HKAnchoredObjectQueryDescriptor(predicates: [.workout(predicate)], anchor: nil)
+            var byID: [UUID: Training] = [:]
+            for try await result in query.results(for: healthStore) {
+                for workout in result.addedSamples { byID[workout.uuid] = Training(workout) }
+                for deleted in result.deletedObjects { byID[deleted.uuid] = nil }
+                trainings = byID.values.sorted { $0.date > $1.date }
+                isLoaded = true
+            }
+        } catch {
+            // Abgebrochen heißt: App ging in den Hintergrund, observe() startet beim nächsten Aktivieren neu.
+            // Ein verspäteter Fehler des alten Tasks darf die Anzeige des neuen nicht blockieren.
+            if !Task.isCancelled { errorMessage = error.localizedDescription }
+        }
+    }
+}

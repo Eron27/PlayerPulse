@@ -100,6 +100,11 @@
 			path = "PlayerPulse Watch AppUITests";
 			sourceTree = "<group>";
 		};
+		98260E1A3069DF7000E991E9 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -140,6 +145,7 @@
 			isa = PBXGroup;
 			children = (
 				98260DBB3069DF6E00E991E9 /* PlayerPulse */,
+				98260E1A3069DF7000E991E9 /* Shared */,
 				98260DC93069DF7000E991E9 /* PlayerPulseTests */,
 				98260DD33069DF7000E991E9 /* PlayerPulseUITests */,
 				98260DDE3069DF7000E991E9 /* PlayerPulse Watch App */,
@@ -181,6 +187,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				98260DBB3069DF6E00E991E9 /* PlayerPulse */,
+				98260E1A3069DF7000E991E9 /* Shared */,
 			);
 			name = PlayerPulse;
 			productName = PlayerPulse;
@@ -241,6 +248,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				98260DDE3069DF7000E991E9 /* PlayerPulse Watch App */,
+				98260E1A3069DF7000E991E9 /* Shared */,
 			);
 			name = "PlayerPulse Watch App";
 			productName = "PlayerPulse Watch App";
@@ -638,12 +646,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/iOS.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = L384X3FNHF;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = PlayerPulse;
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "PlayerPulse liest deine Trainings aus Apple Health, um Historie und Belastung anzuzeigen.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -673,12 +683,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/iOS.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = L384X3FNHF;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = PlayerPulse;
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "PlayerPulse liest deine Trainings aus Apple Health, um Historie und Belastung anzuzeigen.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

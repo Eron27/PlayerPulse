@@ -22,11 +22,6 @@ final class WorkoutManager: NSObject {
         var averageSpeed: Double { duration > 0 ? distance / duration * 3.6 : 0 } // km/h
     }
 
-    enum MetadataKey {
-        static let title = "PlayerPulseTitle"
-        static let load = "PlayerPulseLoad"
-    }
-
     private(set) var phase = Phase.idle
     private(set) var heartRate: Double = 0
     private(set) var energy: Double = 0
@@ -58,6 +53,7 @@ final class WorkoutManager: NSObject {
             phase = .running
         } catch {
             errorMessage = error.localizedDescription
+            session?.end()
             session = nil
             builder = nil
             phase = .idle
@@ -106,13 +102,14 @@ final class WorkoutManager: NSObject {
     }
 
     private func age() -> Int? {
+        let calendar = Calendar(identifier: .gregorian)
         guard let components = try? healthStore.dateOfBirthComponents(),
-              let birth = Calendar.current.date(from: components) else { return nil }
-        return Calendar.current.dateComponents([.year], from: birth, to: .now).year
+              let birth = calendar.date(from: components) else { return nil }
+        return calendar.dateComponents([.year], from: birth, to: .now).year
     }
 
     private func record(_ sample: TrainingLoad.Sample?, energy: Double?, distance: Double?) {
-        // ponytail: nach recover() fehlen die HF-Werte vor dem Absturz → Belastung zu niedrig.
+        // Nur Live-Anzeige: pro Callback kommt nur der letzte HF-Wert an. Der finale Wert entsteht in finish(at:).
         if let sample, sample.date > (samples.last?.date ?? .distantPast) {
             samples.append(sample)
             heartRate = sample.bpm
@@ -126,8 +123,11 @@ final class WorkoutManager: NSObject {
         guard let builder else { return }
         do {
             try await builder.endCollection(at: date)
+            if let start = builder.startDate, let samples = await heartRateSamples(from: start, to: date), !samples.isEmpty {
+                load = TrainingLoad.edwards(samples, maxHR: maxHR)
+            }
             let title = Self.title(for: builder.startDate ?? date)
-            try await builder.addMetadata([MetadataKey.title: title, MetadataKey.load: load.rounded()])
+            try await builder.addMetadata([PlayerPulseMetadata.title: title, PlayerPulseMetadata.load: load.rounded()])
             _ = try await builder.finishWorkout()
             let hr = builder.statistics(for: HKQuantityType(.heartRate))
             phase = .summary(Summary(
@@ -147,13 +147,20 @@ final class WorkoutManager: NSObject {
         self.builder = nil
     }
 
+    /// Alle HF-Werte der Einheit aus Apple Health – vollständig auch nach gebündelten Callbacks oder recover().
+    private func heartRateSamples(from start: Date, to end: Date) async -> [TrainingLoad.Sample]? {
+        let query = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: HKQuantityType(.heartRate), predicate: HKQuery.predicateForSamples(withStart: start, end: end))],
+            sortDescriptors: [SortDescriptor(\.startDate)]
+        )
+        return try? await query.result(for: healthStore).map {
+            TrainingLoad.Sample(date: $0.startDate, bpm: $0.quantity.doubleValue(for: .bpm))
+        }
+    }
+
     static func title(for date: Date) -> String {
         date.formatted(Date.FormatStyle(locale: Locale(identifier: "de_DE")).weekday(.wide)) + "straining"
     }
-}
-
-extension HKUnit {
-    nonisolated static let bpm = HKUnit.count().unitDivided(by: .minute())
 }
 
 extension WorkoutManager: HKWorkoutSessionDelegate {

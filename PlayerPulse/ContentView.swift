@@ -1,21 +1,47 @@
-//
-//  ContentView.swift
-//  PlayerPulse
-//
-//  Created by Eron Alija on 28.09.26.
-//
-
 import SwiftUI
 
 struct ContentView: View {
+    @State private var store = TrainingStore()
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
-        VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
+        TabView {
+            Tab("Übersicht", systemImage: "gauge.with.dots.needle.67percent") {
+                DashboardView(store: store)
+            }
+            Tab("Historie", systemImage: "list.bullet") {
+                HistoryView(store: store)
+            }
         }
-        .padding()
+        .tint(.green)
+        .preferredColorScheme(.dark)
+        // Health-Daten sind bei gesperrtem iPhone nicht lesbar → Abfrage nach Rückkehr aus dem Hintergrund neu starten.
+        // Kurzes Inaktiv (Kontrollzentrum, Health-Dialog) startet sie bewusst nicht neu.
+        .task(id: scenePhase == .background) {
+            if scenePhase != .background { await store.observe() }
+        }
+    }
+}
+
+/// Zeigt Lade-, Fehler- oder Leerzustand – und den Inhalt erst, wenn Trainings da sind.
+struct TrainingsContainer<Content: View>: View {
+    let store: TrainingStore
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if let error = store.errorMessage {
+            ContentUnavailableView("Health nicht lesbar", systemImage: "exclamationmark.triangle", description: Text(error))
+        } else if !store.isLoaded {
+            ProgressView()
+        } else if store.trainings.isEmpty {
+            ContentUnavailableView(
+                "Noch keine Trainings",
+                systemImage: "soccerball",
+                description: Text("Starte ein Training mit „Fußball starten“ auf der Apple Watch. Bleibt die Liste leer, prüfe in der Health-App unter Apps › PlayerPulse den Lesezugriff.")
+            )
+        } else {
+            content
+        }
     }
 }
 

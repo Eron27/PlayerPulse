@@ -52,7 +52,7 @@ private struct LiveView: View {
                 }
                 Label("\(Int(manager.heartRate)) bpm", systemImage: "heart.fill")
                     .foregroundStyle(.red)
-                Text(kilometers(manager.distance))
+                Text(Format.km(manager.distance))
                 Text("\(Int(manager.energy)) kcal")
                 Text("Belastung \(Int(manager.load))")
                     .foregroundStyle(.green)
@@ -74,25 +74,17 @@ private struct SummaryView: View {
     var body: some View {
         List {
             Section(summary.title) {
-                LabeledContent("Dauer", value: "\(Int(summary.duration / 60)) min")
-                LabeledContent("Distanz", value: kilometers(summary.distance))
+                LabeledContent("Dauer", value: Format.minutes(summary.duration))
+                LabeledContent("Distanz", value: Format.km(summary.distance))
                 LabeledContent("Ø Tempo", value: summary.averageSpeed.formatted(.number.precision(.fractionLength(1))) + " km/h")
-                LabeledContent("Max HF", value: bpm(summary.maxHR))
-                LabeledContent("Ø HF", value: bpm(summary.averageHR))
+                LabeledContent("Max HF", value: Format.bpm(summary.maxHR))
+                LabeledContent("Ø HF", value: Format.bpm(summary.averageHR))
                 LabeledContent("Kalorien", value: "\(Int(summary.energy)) kcal")
-                LabeledContent("Belastung", value: "\(Int(summary.load))")
+                LabeledContent("Belastung", value: Format.load(summary.load))
             }
             Button("Fertig") { WorkoutManager.shared.reset() }
         }
     }
-
-    private func bpm(_ value: Double?) -> String {
-        value.map { "\(Int($0)) bpm" } ?? "–"
-    }
-}
-
-private func kilometers(_ meters: Double) -> String {
-    (meters / 1000).formatted(.number.precision(.fractionLength(2))) + " km"
 }
 
 private extension WorkoutManager.Phase {
