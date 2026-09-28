@@ -332,10 +332,10 @@
 				};
 			};
 			buildConfigurationList = 98260DB43069DF6D00E991E9 /* Build configuration list for PBXProject "PlayerPulse" */;
-			developmentRegion = en;
+			developmentRegion = de;
 			hasScannedForEncodings = 0;
 			knownRegions = (
-				en,
+				de,
 				Base,
 			);
 			mainGroup = 98260DB03069DF6D00E991E9;
