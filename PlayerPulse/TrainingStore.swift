@@ -9,6 +9,7 @@ final class TrainingStore {
     private(set) var errorMessage: String?
 
     private let healthStore = HKHealthStore()
+    private var authorization: Task<Void, Error>?
 
     /// Liest alle PlayerPulse-Fußballeinheiten aus Apple Health und bleibt danach aktiv:
     /// neue Workouts (z. B. frisch von der Watch synchronisiert) und Löschungen kommen automatisch an.
@@ -19,12 +20,7 @@ final class TrainingStore {
         }
         errorMessage = nil
         do {
-            try await healthStore.requestAuthorization(toShare: [], read: [
-                HKObjectType.workoutType(),
-                HKQuantityType(.heartRate),
-                HKQuantityType(.activeEnergyBurned),
-                HKQuantityType(.distanceWalkingRunning),
-            ])
+            try await authorize()
             let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
                 HKQuery.predicateForWorkouts(with: .soccer),
                 HKQuery.predicateForObjects(withMetadataKey: PlayerPulseMetadata.load),
@@ -41,6 +37,18 @@ final class TrainingStore {
             // Abgebrochen heißt: App ging in den Hintergrund, observe() startet beim nächsten Aktivieren neu.
             // Ein verspäteter Fehler des alten Tasks darf die Anzeige des neuen nicht blockieren.
             if !Task.isCancelled { errorMessage = error.localizedDescription }
+        }
+    }
+
+    /// Höchstens eine laufende Anfrage: Startet observe() neu, während der Dialog offen ist, wartet es auf dieselbe.
+    private func authorize() async throws {
+        let request = authorization ?? Task { try await HealthAccess.requestIfNeeded(healthStore) }
+        authorization = request
+        do {
+            try await request.value
+        } catch {
+            authorization = nil
+            throw error
         }
     }
 }

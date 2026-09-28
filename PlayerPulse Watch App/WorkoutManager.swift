@@ -40,7 +40,7 @@ final class WorkoutManager: NSObject {
         phase = .starting
         heartRate = 0; energy = 0; distance = 0; load = 0; samples = []
         do {
-            try await requestAuthorization()
+            try await HealthAccess.requestIfNeeded(healthStore)
             maxHR = TrainingLoad.maxHR(age: age())
             let configuration = HKWorkoutConfiguration()
             configuration.activityType = .soccer
@@ -87,18 +87,6 @@ final class WorkoutManager: NSObject {
         builder.delegate = self
         self.session = session
         self.builder = builder
-    }
-
-    private func requestAuthorization() async throws {
-        let quantities: Set<HKSampleType> = [
-            HKQuantityType(.heartRate),
-            HKQuantityType(.activeEnergyBurned),
-            HKQuantityType(.distanceWalkingRunning),
-        ]
-        try await healthStore.requestAuthorization(
-            toShare: quantities.union([HKObjectType.workoutType()]),
-            read: Set<HKObjectType>(quantities).union([HKCharacteristicType(.dateOfBirth)])
-        )
     }
 
     private func age() -> Int? {
