@@ -1,6 +1,5 @@
 import HealthKit
 import Observation
-import WatchConnectivity
 
 @Observable
 final class WorkoutManager: NSObject {
@@ -80,13 +79,12 @@ final class WorkoutManager: NSObject {
         phase = .idle
     }
 
-    /// Bewertung (oder Überspringen mit nil) → ans iPhone schicken → Zusammenfassung.
-    /// transferUserInfo wird vom System gepuffert und auch nach Beenden der App zugestellt.
+    /// Bewertung (oder Überspringen mit nil) → über den Ausgang ans iPhone → Zusammenfassung.
     func rate(_ rpe: Int?) {
         guard case .rating(var summary) = phase else { return }
         if let rpe, let workoutID = summary.workoutID,
            let feedback = TrainingFeedback(workoutID: workoutID, rpe: rpe, date: summary.startDate, type: summary.type) {
-            WCSession.default.transferUserInfo(feedback.userInfo)
+            FeedbackOutbox.shared.send(feedback)
             summary.rpe = rpe
         }
         phase = .summary(summary)

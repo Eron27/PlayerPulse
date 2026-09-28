@@ -38,6 +38,8 @@ private struct TrainingRow: View {
                 .font(.footnote.monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                RatingMenu(training: training, current: rpe)
+                    .padding(.top, 2)
             }
             Spacer()
             VStack(alignment: .trailing) {
@@ -47,16 +49,49 @@ private struct TrainingRow: View {
                 Text("Belastung")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                if let rpe {
-                    Text("\(rpe)/10")
-                        .font(.headline.monospacedDigit())
-                        .padding(.top, 4)
-                    Text("Einschätzung")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// Nachtragen oder Ändern der eigenen Einschätzung. Speichert als iPhone-Bewertung mit neuem Zeitstempel –
+/// dadurch gewinnt sie gegen spätere Duplikate der älteren Watch-Bewertung.
+private struct RatingMenu: View {
+    let training: Training
+    let current: Int?
+
+    private static let anchors = [1: "sehr leicht", 3: "moderat", 5: "schwer", 7: "sehr schwer", 10: "maximal"]
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(current.map { "Eigene Einschätzung \($0)/10" } ?? "Keine Einschätzung vorhanden")
+                .font(.footnote)
+                .foregroundStyle(current == nil ? .secondary : .primary)
+            Menu(current == nil ? "Bewerten" : "Ändern") {
+                ForEach(TrainingFeedback.rpeRange.reversed(), id: \.self) { value in
+                    Button {
+                        rate(value)
+                    } label: {
+                        if value == current {
+                            Label(title(value), systemImage: "checkmark")
+                        } else {
+                            Text(title(value))
+                        }
+                    }
+                }
+            }
+            .font(.footnote.bold())
+        }
+    }
+
+    private func title(_ value: Int) -> String {
+        Self.anchors[value].map { "\(value) – \($0)" } ?? "\(value)"
+    }
+
+    private func rate(_ value: Int) {
+        // Gleichen Wert erneut gewählt: nichts ändern – sonst würde aus der zeitnahen Watch-Bewertung eine späte iPhone-Bewertung.
+        guard value != current, let feedback = TrainingFeedback(workoutID: training.id, rpe: value, date: training.date, type: training.type, source: .phone) else { return }
+        FeedbackStore.shared.save(feedback)
     }
 }

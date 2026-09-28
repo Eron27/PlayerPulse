@@ -18,7 +18,9 @@ struct ContentView: View {
         // Health-Daten sind bei gesperrtem iPhone nicht lesbar → Abfrage nach Rückkehr aus dem Hintergrund neu starten.
         // Kurzes Inaktiv (Kontrollzentrum, Health-Dialog) startet sie bewusst nicht neu.
         .task(id: scenePhase == .background) {
-            if scenePhase != .background { await store.observe() }
+            guard scenePhase != .background else { return }
+            FeedbackStore.shared.flush()
+            await store.observe()
         }
     }
 }

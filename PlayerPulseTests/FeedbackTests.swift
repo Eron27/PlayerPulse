@@ -6,8 +6,10 @@ private let referenceDate = Date(timeIntervalSinceReferenceDate: 815_000_000)
 
 private extension TrainingFeedback {
     /// Nur gültige Werte: Ein Test soll am Ergebnis scheitern, nicht am Aufbau.
-    static func make(_ rpe: Int, id: UUID = UUID(), date: Date = referenceDate, type: SessionType = .training) throws -> TrainingFeedback {
-        try #require(TrainingFeedback(workoutID: id, rpe: rpe, date: date, type: type))
+    /// Ohne `ratedAt` bewertet zum Start der Einheit – so sieht eine Watch-Bewertung aus Phase 3.6 nach dem Laden aus.
+    static func make(_ rpe: Int, id: UUID = UUID(), date: Date = referenceDate, type: SessionType = .training,
+                     ratedAt: Date? = nil, source: Source = .watch) throws -> TrainingFeedback {
+        try #require(TrainingFeedback(workoutID: id, rpe: rpe, date: date, type: type, ratedAt: ratedAt ?? date, source: source))
     }
 }
 
@@ -27,25 +29,56 @@ struct TrainingFeedbackTests {
             #expect(TrainingFeedback(workoutID: UUID(), rpe: rpe, date: referenceDate, type: .training)?.rpe == rpe, "\(rpe)")
         }
         for rpe in [0, 11, -1] {
-            #expect(TrainingFeedback(workoutID: UUID(), rpe: rpe, date: referenceDate, type: .training) == nil, "\(rpe)")
+            #expect(TrainingFeedback(workoutID: UUID(), rpe: rpe, date: referenceDate, type: .training, source: .phone) == nil, "\(rpe)")
         }
     }
 
-    /// Schlüssel = Property-Namen, Datum als Sekunden seit 2001, Art als Rohwert. Umbenennen macht gespeicherte Bewertungen unlesbar.
+    /// So bewertet die Watch (WorkoutManager.rate): jetzt, auf der Watch.
+    @Test func newFeedbackIsRatedNowOnWatchByDefault() throws {
+        let before = Date.now
+        let feedback = try #require(TrainingFeedback(workoutID: UUID(), rpe: 6, date: referenceDate, type: .match))
+        #expect(feedback.source == .watch)
+        #expect((before...Date.now).contains(feedback.ratedAt))
+    }
+
+    /// Schlüssel = Property-Namen, Datum als Sekunden seit 2001, Art/Quelle als Rohwert. Umbenennen macht gespeicherte Bewertungen unlesbar.
     @Test func encodesStableJSONFormat() throws {
-        let feedback = try TrainingFeedback.make(8, id: Self.id, type: .match)
+        let feedback = try TrainingFeedback.make(8, id: Self.id, type: .match, ratedAt: referenceDate.addingTimeInterval(3600), source: .phone)
         let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(feedback)) as? [String: Any])
-        #expect(Set(json.keys) == ["workoutID", "rpe", "date", "type"])
+        #expect(Set(json.keys) == ["workoutID", "rpe", "date", "type", "ratedAt", "source"])
         #expect(json["workoutID"] as? String == Self.id.uuidString)
         #expect(json["rpe"] as? Int == 8)
         #expect(json["date"] as? Double == 815_000_000)
         #expect(json["type"] as? String == "match")
+        #expect(json["ratedAt"] as? Double == 815_003_600)
+        #expect(json["source"] as? String == "phone")
+
+        let watch = try JSONSerialization.jsonObject(with: JSONEncoder().encode(TrainingFeedback.make(8))) as? [String: Any]
+        #expect(watch?["source"] as? String == "watch")
     }
 
-    @Test func decodesJSONFromOtherAppVersions() throws {
-        #expect(try decode(#""rpe":8,"type":"friendly""#) == TrainingFeedback.make(8, id: Self.id, type: .friendly))
-        #expect(try decode(#""rpe":1,"type":"match""#).rpe == 1)
-        #expect(try decode(#""rpe":10,"type":"match""#).rpe == 10)
+    @Test func decodesCurrentJSON() throws {
+        let decoded = try decode(#""rpe":1,"type":"match","ratedAt":815003600,"source":"phone""#)
+        #expect(try decoded == TrainingFeedback.make(1, id: Self.id, type: .match, ratedAt: referenceDate.addingTimeInterval(3600), source: .phone))
+        #expect(try decode(#""rpe":10,"type":"friendly","ratedAt":815000000,"source":"watch""#).rpe == 10)
+    }
+
+    /// Phase 3.6 (Datei und Watch-Übertragung) kannte weder ratedAt noch source: bewertet zum Start der Einheit, auf der Watch.
+    @Test func decodesPhase36JSONAsWatchRatingAtSessionStart() throws {
+        let old = try decode(#""rpe":8,"type":"friendly""#)
+        #expect(try old == TrainingFeedback.make(8, id: Self.id, type: .friendly))
+        #expect(old.ratedAt == referenceDate)
+        #expect(old.source == .watch)
+    }
+
+    /// Unbekannte Quelle (z. B. künftiges iPad) → Watch; die Bewertung selbst und ihr Zeitpunkt bleiben erhalten.
+    @Test func unknownOrMissingSourceFallsBackToWatch() throws {
+        for source in ["", #","source":"tablet""#, #","source":"Phone""#, #","source":"""#, #","source":null"#, #","source":5"#] {
+            let decoded = try decode(#""rpe":8,"type":"match","ratedAt":815003600"# + source)
+            #expect(decoded.source == .watch, "\(source)")
+            #expect(decoded.rpe == 8, "\(source)")
+            #expect(decoded.ratedAt == referenceDate.addingTimeInterval(3600), "\(source)")
+        }
     }
 
     /// Die Invariante 1–10 gilt auch für Daten von außen (Datei, Watch).
@@ -54,6 +87,14 @@ struct TrainingFeedbackTests {
             #expect(throws: (any Error).self, "rpe \(rpe)") { try decode(#""rpe":\#(rpe),"type":"match""#) }
         }
         #expect(throws: (any Error).self) { try decode(#""type":"match""#) }
+    }
+
+    /// Ohne gültige Workout-ID lässt sich eine Bewertung keinem Training zuordnen → abgelehnt, nie mit erfundener ID übernommen.
+    @Test func decodingRejectsMissingOrInvalidWorkoutID() {
+        for id in ["", #""workoutID":"kaputt","#, #""workoutID":null,"#, #""workoutID":7,"#] {
+            let json = #"{\#(id)"rpe":8,"date":815000000,"type":"match","ratedAt":815000000,"source":"phone"}"#
+            #expect(throws: (any Error).self, "\(id)") { try JSONDecoder().decode(TrainingFeedback.self, from: Data(json.utf8)) }
+        }
     }
 
     /// Eine unbekannte Art (z. B. von einer neueren Watch-Version) wird Training – die Bewertung selbst bleibt erhalten.
@@ -66,19 +107,23 @@ struct TrainingFeedbackTests {
     }
 
     /// Über WatchConnectivity gehen nur Property-List-Typen. Watch und iPhone können unterschiedliche App-Versionen haben → Schlüssel fix.
-    @Test func userInfoRoundTripsEveryType() throws {
+    /// ratedAt = jetzt (mit Sekundenbruchteilen): Die Übertragung muss exakt sein, sonst erkennt das iPhone Duplikate nicht als identisch.
+    @Test func userInfoRoundTripsExactlyForEveryTypeAndSource() throws {
         for type in SessionType.allCases {
-            let feedback = try TrainingFeedback.make(7, type: type)
-            #expect(Array(feedback.userInfo.keys) == ["feedback"])
-            let plist = try PropertyListSerialization.data(fromPropertyList: feedback.userInfo, format: .binary, options: 0)
-            let transferred = try #require(try PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any])
-            #expect(TrainingFeedback(userInfo: transferred) == feedback, "\(type)")
+            for source in [TrainingFeedback.Source.watch, .phone] {
+                let feedback = try TrainingFeedback.make(7, type: type, ratedAt: .now, source: source)
+                #expect(Array(feedback.userInfo.keys) == ["feedback"])
+                let plist = try PropertyListSerialization.data(fromPropertyList: feedback.userInfo, format: .binary, options: 0)
+                let transferred = try #require(try PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any])
+                #expect(TrainingFeedback(userInfo: transferred) == feedback, "\(type) \(source)")
+            }
         }
     }
 
     @Test func userInfoRejectsMissingOrBrokenPayload() throws {
         let valid = try #require(TrainingFeedback.make(7).userInfo["feedback"] as? Data)
         let invalidRPE = Data(#"{"workoutID":"\#(Self.id.uuidString)","rpe":11,"date":815000000,"type":"match"}"#.utf8)
+        let noWorkoutID = Data(#"{"rpe":7,"date":815000000,"type":"match","ratedAt":815000000,"source":"watch"}"#.utf8)
         let broken: [[String: Any]] = [
             [:],
             ["Feedback": valid],
@@ -87,6 +132,7 @@ struct TrainingFeedbackTests {
             ["feedback": Data()],
             ["feedback": Data("kaputt".utf8)],
             ["feedback": invalidRPE],
+            ["feedback": noWorkoutID],
         ]
         for userInfo in broken {
             #expect(TrainingFeedback(userInfo: userInfo) == nil, "\(userInfo)")
@@ -101,6 +147,8 @@ final class FeedbackStoreTests {
     private var fileURL: URL { directory.appending(path: "feedback.json") }
     private var corruptURL: URL { directory.appending(path: "feedback.corrupt.json") }
     private let corruptBytes = Data(#"[{"workoutID":"kaputt"#.utf8)
+    /// Änderungsdatum, das ein erneutes Schreiben der Datei sichtbar macht.
+    private let backdated = Date(timeIntervalSince1970: 1_000_000_000)
 
     deinit {
         try? FileManager.default.removeItem(at: directory)
@@ -111,6 +159,18 @@ final class FeedbackStoreTests {
         try data.write(to: fileURL)
     }
 
+    private func setFile(_ attributes: [FileAttributeKey: Any]) throws {
+        try FileManager.default.setAttributes(attributes, ofItemAtPath: fileURL.path)
+    }
+
+    private func fileModificationDate() throws -> Date? {
+        try FileManager.default.attributesOfItem(atPath: fileURL.path)[.modificationDate] as? Date
+    }
+
+    private func fileEntryCount() throws -> Int? {
+        (try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [[String: Any]])?.count
+    }
+
     @Test func missingFileMeansEmpty() {
         #expect(FeedbackStore(fileURL: fileURL).feedback.isEmpty)
     }
@@ -118,7 +178,8 @@ final class FeedbackStoreTests {
     /// Datei = JSON-Array; eine neue Store-Instanz (= App-Neustart) sieht dieselben Daten.
     @Test func savedFeedbackSurvivesRelaunch() throws {
         let first = try TrainingFeedback.make(4, type: .match)
-        let second = try TrainingFeedback.make(9, date: referenceDate.addingTimeInterval(86_400), type: .individual)
+        let second = try TrainingFeedback.make(9, date: referenceDate.addingTimeInterval(86_400), type: .individual,
+                                               ratedAt: referenceDate.addingTimeInterval(90_000), source: .phone)
         let store = FeedbackStore(fileURL: fileURL)
         store.save(first)
         store.save(second)
@@ -126,8 +187,7 @@ final class FeedbackStoreTests {
         let expected = [first.workoutID: first, second.workoutID: second]
         #expect(store.feedback == expected)
         #expect(FeedbackStore(fileURL: fileURL).feedback == expected)
-        let file = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [[String: Any]]
-        #expect(file?.count == 2)
+        #expect(try fileEntryCount() == 2)
     }
 
     @Test func readsArrayFileFromEarlierVersion() throws {
@@ -136,20 +196,88 @@ final class FeedbackStoreTests {
         let store = FeedbackStore(fileURL: fileURL)
         #expect(try store.feedback[a] == TrainingFeedback.make(3, id: a, type: .match))
         #expect(try store.feedback[b] == TrainingFeedback.make(9, id: b, date: referenceDate.addingTimeInterval(86_400)))
+        #expect(store.feedback[b]?.ratedAt == referenceDate.addingTimeInterval(86_400))
+        #expect(store.feedback[b]?.source == .watch)
         #expect(store.feedback.count == 2)
     }
 
-    @Test func reratingSameWorkoutOverwrites() throws {
-        let id = UUID()
+    /// Trainings ohne Bewertung (vor Phase 3.6 oder übersprungen) haben keinen Eintrag – die Historie zeigt „Keine Einschätzung vorhanden“.
+    @Test func trainingWithoutFeedbackHasNoEntry() throws {
         let store = FeedbackStore(fileURL: fileURL)
-        store.save(try .make(5, id: id))
-        store.save(try .make(8, id: id))
+        store.save(try .make(6))
+        let old = Training(id: UUID(), date: referenceDate, duration: 5400, distance: 8000, energy: 700, averageHR: 150, maxHR: 180, session: SessionMetadata(load: 300))
+        #expect(store.feedback[old.id] == nil)
+    }
 
-        #expect(store.feedback.count == 1)
-        #expect(store.feedback[id]?.rpe == 8)
-        let reloaded = FeedbackStore(fileURL: fileURL)
-        #expect(reloaded.feedback.count == 1)
-        #expect(reloaded.feedback[id]?.rpe == 8)
+    @Test func trainingWithFeedbackHasExactlyThatEntry() throws {
+        let entry = try TrainingFeedback.make(6)
+        let store = FeedbackStore(fileURL: fileURL)
+        #expect(store.save(entry))
+        #expect(store.feedback == [entry.workoutID: entry])
+    }
+
+    /// Nachträglich am iPhone bewertet: Einheit von gestern, Bewertung heute.
+    @Test func lateRatingFromPhoneIsStored() throws {
+        let entry = try TrainingFeedback.make(7, ratedAt: referenceDate.addingTimeInterval(86_400), source: .phone)
+        #expect(FeedbackStore(fileURL: fileURL).save(entry))
+        #expect(FeedbackStore(fileURL: fileURL).feedback == [entry.workoutID: entry])
+    }
+
+    /// Ausdrückliche Änderung (neuere Bewertung) ersetzt die Watch-Bewertung – ein Eintrag, kein Duplikat.
+    @Test func newerRatingReplacesOlderOne() throws {
+        let id = UUID()
+        let watch = try TrainingFeedback.make(5, id: id)
+        let changed = try TrainingFeedback.make(8, id: id, ratedAt: referenceDate.addingTimeInterval(3600), source: .phone)
+        let store = FeedbackStore(fileURL: fileURL)
+        store.save(watch)
+        #expect(store.save(changed))
+
+        #expect(store.feedback == [id: changed])
+        #expect(FeedbackStore(fileURL: fileURL).feedback == [id: changed])
+        #expect(try fileEntryCount() == 1)
+    }
+
+    /// Verspätete Watch-Übertragung nach einer iPhone-Änderung: Die ältere Bewertung darf die Änderung nicht zurückdrehen.
+    @Test func staleRatingIsIgnored() throws {
+        let id = UUID()
+        let changed = try TrainingFeedback.make(8, id: id, ratedAt: referenceDate.addingTimeInterval(3600), source: .phone)
+        let lateWatch = try TrainingFeedback.make(5, id: id)
+        let store = FeedbackStore(fileURL: fileURL)
+        store.save(changed)
+        try setFile([.modificationDate: backdated])
+
+        #expect(!store.save(lateWatch))
+        #expect(!FeedbackStore(fileURL: fileURL).save(lateWatch)) // auch nach einem Neustart
+        #expect(store.feedback == [id: changed])
+        #expect(try fileModificationDate() == backdated)
+        #expect(FeedbackStore(fileURL: fileURL).feedback == [id: changed])
+    }
+
+    /// Regel „gleich alt, aber anders → überschreiben“: Nur echte Duplikate werden verworfen.
+    @Test func sameRatedAtWithDifferentRPEOverwrites() throws {
+        let id = UUID()
+        let first = try TrainingFeedback.make(5, id: id)
+        let second = try TrainingFeedback.make(6, id: id)
+        let store = FeedbackStore(fileURL: fileURL)
+        store.save(first)
+        #expect(store.save(second))
+        #expect(FeedbackStore(fileURL: fileURL).feedback == [id: second])
+    }
+
+    /// Doppelte Übertragung (WatchConnectivity stellt mindestens einmal zu): nichts ändern, Datei nicht neu schreiben.
+    @Test func duplicateDeliveryChangesNothing() throws {
+        let entry = try TrainingFeedback.make(6, ratedAt: .now)
+        let redelivered = try #require(TrainingFeedback(userInfo: entry.userInfo))
+        let store = FeedbackStore(fileURL: fileURL)
+        #expect(store.save(entry))
+        let bytes = try Data(contentsOf: fileURL)
+        try setFile([.modificationDate: backdated])
+
+        #expect(!store.save(redelivered))
+        #expect(!FeedbackStore(fileURL: fileURL).save(redelivered)) // erneut zugestellt nach Neustart
+        #expect(try Data(contentsOf: fileURL) == bytes)
+        #expect(try fileModificationDate() == backdated)
+        #expect(FeedbackStore(fileURL: fileURL).feedback == [entry.workoutID: entry])
     }
 
     /// Schlüssel ist die Workout-ID, nicht der Tag: Zwei Einheiten an einem Tag sind zwei Bewertungen.
@@ -157,20 +285,96 @@ final class FeedbackStoreTests {
         let morning = try TrainingFeedback.make(3)
         let evening = try TrainingFeedback.make(7, date: referenceDate.addingTimeInterval(8 * 3600))
         let store = FeedbackStore(fileURL: fileURL)
-        store.save(morning)
-        store.save(evening)
+        #expect(store.save(morning))
+        #expect(store.save(evening))
 
         let expected = [morning.workoutID: morning, evening.workoutID: evening]
         #expect(store.feedback == expected)
         #expect(FeedbackStore(fileURL: fileURL).feedback == expected)
     }
 
-    /// Trainings ohne Bewertung (vor Phase 3.6 oder übersprungen) haben keinen Eintrag – die Historie zeigt dann nichts an.
-    @Test func trainingWithoutFeedbackHasNoEntry() throws {
+    /// Datei vorhanden, aber (noch) nicht lesbar, z. B. vor dem ersten Entsperren: nie überschreiben.
+    /// Sobald sie wieder lesbar ist, führt das nächste save Datei und Speicher nach der Konfliktregel zusammen.
+    @Test func unreadableFileIsLeftUntouchedAndMergedOnceReadable() throws {
+        let later = referenceDate.addingTimeInterval(3600)
+        let changedInFile = try TrainingFeedback.make(8, ratedAt: later, source: .phone)
+        let onlyInFile = try TrainingFeedback.make(4)
+        let olderInFile = try TrainingFeedback.make(3)
+        let original = FeedbackStore(fileURL: fileURL)
+        for entry in [changedInFile, onlyInFile, olderInFile] { original.save(entry) }
+        let bytes = try Data(contentsOf: fileURL)
+
+        try setFile([.posixPermissions: 0o000])
+        defer { try? setFile([.posixPermissions: 0o644]) }
+        let store = FeedbackStore(fileURL: fileURL)
+        #expect(store.feedback.isEmpty)
+        let lateWatch = try TrainingFeedback.make(5, id: changedInFile.workoutID)                            // älter als die Datei
+        let newerThanFile = try TrainingFeedback.make(9, id: olderInFile.workoutID, ratedAt: later, source: .phone) // neuer als die Datei
+        store.save(lateWatch)
+        store.save(newerThanFile)
+        #expect(store.feedback[newerThanFile.workoutID] == newerThanFile) // die Anzeige zeigt die Eingabe sofort
+        try setFile([.posixPermissions: 0o644])
+        #expect(try Data(contentsOf: fileURL) == bytes)
+
+        let fresh = try TrainingFeedback.make(6)
+        #expect(store.save(fresh))
+        let expected = [
+            changedInFile.workoutID: changedInFile,
+            onlyInFile.workoutID: onlyInFile,
+            newerThanFile.workoutID: newerThanFile,
+            fresh.workoutID: fresh,
+        ]
+        #expect(store.feedback == expected)
+        #expect(FeedbackStore(fileURL: fileURL).feedback == expected)
+    }
+
+    /// Spec „erst wenn lesbar, wird geschrieben“: Was während der Sperre gespeichert wurde, muss beim ersten save nach der
+    /// Sperre auf die Platte – auch wenn dieses save selbst nichts ändert (z. B. erneut zugestelltes Duplikat).
+    /// Sonst liegt die Bewertung nur im Speicher, obwohl die Watch sie schon als zugestellt abgehakt hat.
+    @Test func ratingSavedWhileLockedIsWrittenByNextSaveEvenIfThatIsADuplicate() throws {
+        let inFile = try TrainingFeedback.make(4)
+        FeedbackStore(fileURL: fileURL).save(inFile)
+
+        try setFile([.posixPermissions: 0o000])
+        defer { try? setFile([.posixPermissions: 0o644]) }
+        let store = FeedbackStore(fileURL: fileURL)
+        let whileLocked = try TrainingFeedback.make(7)
+        store.save(whileLocked)
+        try setFile([.posixPermissions: 0o644])
+
+        store.save(inFile) // Duplikat – ändert nichts, liest die Datei aber wieder ein
+        #expect(FeedbackStore(fileURL: fileURL).feedback == [inFile.workoutID: inFile, whileLocked.workoutID: whileLocked])
+    }
+
+    /// Beim Öffnen der App (flush): Was während der Sperre gespeichert wurde, landet zusammengeführt auf der Platte –
+    /// aber erst, wenn die Datei wieder lesbar ist.
+    @Test func flushWritesRatingsSavedWhileLockedOnceReadable() throws {
+        let inFile = try TrainingFeedback.make(4)
+        FeedbackStore(fileURL: fileURL).save(inFile)
+        let bytes = try Data(contentsOf: fileURL)
+
+        try setFile([.posixPermissions: 0o000])
+        defer { try? setFile([.posixPermissions: 0o644]) }
+        let store = FeedbackStore(fileURL: fileURL)
+        let whileLocked = try TrainingFeedback.make(7)
+        store.save(whileLocked)
+        store.flush() // noch gesperrt
+        try setFile([.posixPermissions: 0o644])
+        #expect(try Data(contentsOf: fileURL) == bytes)
+
+        store.flush()
+        let expected = [inFile.workoutID: inFile, whileLocked.workoutID: whileLocked]
+        #expect(store.feedback == expected)
+        #expect(FeedbackStore(fileURL: fileURL).feedback == expected)
+    }
+
+    /// Nichts ausstehend: flush bei jedem Öffnen der App schreibt die Datei nicht neu.
+    @Test func flushWithoutUnsavedChangesLeavesFileAlone() throws {
         let store = FeedbackStore(fileURL: fileURL)
         store.save(try .make(6))
-        let old = Training(id: UUID(), date: referenceDate, duration: 5400, distance: 8000, energy: 700, averageHR: 150, maxHR: 180, session: SessionMetadata(load: 300))
-        #expect(store.feedback[old.id] == nil)
+        try setFile([.modificationDate: backdated])
+        store.flush()
+        #expect(try fileModificationDate() == backdated)
     }
 
     /// Kaputte Datei wird nicht überschrieben, sondern beiseitegelegt – Daten bleiben für eine spätere Rettung erhalten.
@@ -205,12 +409,17 @@ final class FeedbackStoreTests {
         #expect(backups.contains(second))
     }
 
-    /// Ein ungültiger Eintrag macht das ganze Array ungültig – kein stilles Verwerfen einzelner Bewertungen.
-    @Test func invalidRPEInFileMarksWholeFileCorrupt() throws {
-        let bytes = Data(#"[{"workoutID":"\#(UUID())","rpe":7,"date":815000000,"type":"match"},{"workoutID":"\#(UUID())","rpe":11,"date":815000000,"type":"match"}]"#.utf8)
-        try write(bytes)
-        #expect(FeedbackStore(fileURL: fileURL).feedback.isEmpty)
-        #expect(try Data(contentsOf: corruptURL) == bytes)
+    /// Ein ungültiger Eintrag (RPE außerhalb, fehlende Workout-ID) macht das ganze Array ungültig – kein stilles Verwerfen einzelner Bewertungen.
+    @Test func invalidEntryInFileMarksWholeFileCorrupt() throws {
+        let valid = #"{"workoutID":"\#(UUID())","rpe":7,"date":815000000,"type":"match"}"#
+        for invalid in [#"{"workoutID":"\#(UUID())","rpe":11,"date":815000000,"type":"match"}"#,
+                        #"{"rpe":7,"date":815000000,"type":"match","ratedAt":815000000,"source":"phone"}"#] {
+            try? FileManager.default.removeItem(at: corruptURL)
+            let bytes = Data("[\(valid),\(invalid)]".utf8)
+            try write(bytes)
+            #expect(FeedbackStore(fileURL: fileURL).feedback.isEmpty, "\(invalid)")
+            #expect(try Data(contentsOf: corruptURL) == bytes, "\(invalid)")
+        }
     }
 }
 

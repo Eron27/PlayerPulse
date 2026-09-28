@@ -5,6 +5,7 @@
 //  Created by Eron Alija on 28.09.26.
 //
 
+import OSLog
 import SwiftUI
 import WatchConnectivity
 import WatchKit
@@ -12,10 +13,15 @@ import WatchKit
 @main
 struct PlayerPulse_Watch_AppApp: App {
     @WKApplicationDelegateAdaptor private var appDelegate: AppDelegate
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             ContentView()
+        }
+        // Gescheiterte Übertragungen beim nächsten Öffnen erneut versuchen – ohne Endlosschleife bei Dauerfehlern.
+        .onChange(of: scenePhase) {
+            if scenePhase == .active { FeedbackOutbox.shared.resendPending() }
         }
     }
 }
@@ -31,11 +37,17 @@ final class AppDelegate: NSObject, WKApplicationDelegate, WCSessionDelegate {
         Task { await WorkoutManager.shared.recover() }
     }
 
-    nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {}
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
+        if let error {
+            Log.sync.error("WatchConnectivity-Aktivierung fehlgeschlagen: \(error.localizedDescription, privacy: .public)")
+        }
+        guard activationState == .activated else { return }
+        Task { @MainActor in FeedbackOutbox.shared.resendPending() }
+    }
 
-    /// Sonst gingen gescheiterte RPE-Übertragungen still verloren.
-    // ponytail: nur geloggt; erneut senden erst, wenn das auf dem Gerät tatsächlich vorkommt.
     nonisolated func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer, error: Error?) {
-        if let error { print("RPE-Übertragung fehlgeschlagen: \(error)") }
+        // Als Sendable-Wert über die Actor-Grenze, dann wieder als userInfo bestätigen.
+        guard let sent = TrainingFeedback(userInfo: userInfoTransfer.userInfo) else { return }
+        Task { @MainActor in FeedbackOutbox.shared.confirm(sent.userInfo, error: error) }
     }
 }
