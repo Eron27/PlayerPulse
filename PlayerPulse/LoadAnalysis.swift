@@ -3,6 +3,16 @@ import Foundation
 /// Messgrößen nie mischen: HF-Belastung (~250 für 90 min) und Session-RPE (8 × 90 = 720) haben verschiedene Skalen.
 nonisolated enum LoadMetric: Equatable {
     case heartRate, sessionRPE
+    /// Trainingsminuten aller Workouts aus Apple Health – Volumen ohne Intensität, für die Zeit vor PlayerPulse.
+    case minutes
+
+    var title: String {
+        switch self {
+        case .heartRate: "Herzfrequenz"
+        case .sessionRPE: "Session-RPE"
+        case .minutes: "Trainingsminuten"
+        }
+    }
 }
 
 /// Ein Belastungswert einer Einheit – trägt seine Messgröße, damit eine Analyse nur gleichartige Werte verrechnet.
@@ -17,6 +27,11 @@ nonisolated extension LoadEntry {
     /// Objektiv: HF-basierte Belastung (Edwards-TRIMP) von der Watch; nil ohne HF-Messung.
     static func trimp(_ training: Training) -> LoadEntry? {
         training.load.map { LoadEntry(date: training.date, load: $0, type: training.type, metric: .heartRate) }
+    }
+
+    /// Volumen: Minuten eines Workouts aus der Health-Historie (alle Sportarten; Nicht-Fußball als individuelle Einheit).
+    static func minutes(_ workout: HistoricalWorkout) -> LoadEntry {
+        LoadEntry(date: workout.start, load: workout.duration / 60, type: workout.sport == .football ? .training : .individual, metric: .minutes)
     }
 
     /// Subjektiv: Session-RPE (Foster) = RPE × Minuten; nil ohne gültige Bewertung.

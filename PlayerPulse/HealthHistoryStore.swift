@@ -1,0 +1,124 @@
+import HealthKit
+import Observation
+import OSLog
+
+/// Liest die komplette verfügbare Apple-Health-Historie (nur iPhone): Workouts aller relevanten Sportarten, Schlaf, Ruhepuls,
+/// HRV, VO₂max, Trainingsminuten. Nur gelesen und im Speicher gehalten – nichts wird kopiert, nichts geschätzt.
+@Observable
+final class HealthHistoryStore {
+    private(set) var history = HealthHistory()
+    private(set) var isLoaded = false
+
+    /// ponytail: lädt bei jedem Aktivieren (höchstens stündlich, sofort bei Tageswechsel oder neuer Einheit) alles neu;
+    /// Anker-Abfragen bzw. zweistufiges Laden, wenn das bei langer Historie messbar langsam wird.
+    static let reloadInterval: TimeInterval = 3600
+
+    @ObservationIgnored private var loadedAt: Date?
+    private let healthStore = HKHealthStore()
+
+    /// Ein Dialog für alles, was das iPhone nutzt – vor allen Abfragen, damit parallele Abfragen nicht doppelt fragen.
+    func authorize() async {
+        guard HKHealthStore.isHealthDataAvailable() else { return }
+        do {
+            try await HealthAccess.requestIfNeeded(healthStore, scope: HealthAccess.phone)
+        } catch {
+            Log.health.error("Health-Freigabe fehlgeschlagen: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func load(force: Bool = false) async {
+        if !force, let loadedAt, Calendar.current.isDateInToday(loadedAt), Date.now.timeIntervalSince(loadedAt) < Self.reloadInterval { return }
+        guard HKHealthStore.isHealthDataAvailable() else { return }
+        do {
+            try await HealthAccess.requestIfNeeded(healthStore, scope: HealthAccess.phone)
+            let calendar = Calendar(identifier: .iso8601)
+
+            let sleep = try await HKSampleQueryDescriptor(
+                predicates: [.categorySample(type: HKCategoryType(.sleepAnalysis))], sortDescriptors: []
+            ).result(for: healthStore)
+                .filter { HKCategoryValueSleepAnalysis(rawValue: $0.value).map(HKCategoryValueSleepAnalysis.allAsleepValues.contains) ?? false }
+                .map { SourcedInterval(interval: DateInterval(start: $0.startDate, end: max($0.startDate, $0.endDate)), isWatch: Self.isWatch($0)) }
+            let workouts = try await HKSampleQueryDescriptor(predicates: [.workout()], sortDescriptors: [])
+                .result(for: healthStore)
+                .compactMap(Self.historical)
+
+            history = HealthHistory(
+                workouts: WorkoutDeduplication.deduplicated(workouts),
+                sleepHours: HealthCleaning.sleepNights(sourced: sleep, calendar: calendar),
+                restingHR: HealthCleaning.dailyMeans(sourced: try await quantities(.restingHeartRate, unit: .bpm),
+                                                     valid: HealthCleaning.restingHRRange, calendar: calendar),
+                hrv: HealthCleaning.dailyMeans(sourced: try await quantities(.heartRateVariabilitySDNN, unit: .secondUnit(with: .milli)),
+                                               valid: HealthCleaning.hrvRange, calendar: calendar),
+                vo2max: HealthCleaning.dailyMeans(sourced: try await quantities(.vo2Max, unit: HKUnit(from: "ml/kg*min")),
+                                                  valid: HealthCleaning.vo2maxRange, calendar: calendar),
+                exerciseMinutes: try await dailySums(.appleExerciseTime, unit: .minute(), calendar: calendar)
+            )
+            loadedAt = .now
+        } catch {
+            Log.health.error("Health-Historie nicht lesbar: \(error.localizedDescription, privacy: .public)")
+        }
+        isLoaded = true
+    }
+
+    /// Apple Watch als Quelle – wird bei mehreren Quellen bevorzugt.
+    nonisolated static func isWatch(_ sample: HKSample) -> Bool {
+        sample.sourceRevision.productType?.hasPrefix("Watch") == true || sample.device?.model == "Watch"
+    }
+
+    /// Relevante Sportarten; alles andere (Gehen, Yoga, Mind & Body …) zählt nicht als Training.
+    nonisolated static func kind(_ type: HKWorkoutActivityType) -> (HistoricalWorkout.Sport, String)? {
+        switch type {
+        case .soccer: (.football, "Fußball")
+        case .running: (.running, "Laufen")
+        case .cycling: (.other, "Radfahren")
+        case .highIntensityIntervalTraining: (.other, "HIIT")
+        case .functionalStrengthTraining, .traditionalStrengthTraining: (.other, "Krafttraining")
+        case .crossTraining, .mixedCardio: (.other, "Ausdauertraining")
+        case .swimming: (.other, "Schwimmen")
+        case .rowing: (.other, "Rudern")
+        case .elliptical: (.other, "Crosstrainer")
+        case .hiking: (.other, "Wandern")
+        case .tennis, .squash, .badminton, .basketball, .handball, .volleyball, .hockey: (.other, "Ballsport")
+        default: nil
+        }
+    }
+
+    nonisolated static func historical(_ workout: HKWorkout) -> HistoricalWorkout? {
+        guard let (sport, name) = kind(workout.workoutActivityType) else { return nil }
+        let metadata = workout.metadata ?? [:]
+        let indoor = metadata[HKMetadataKeyIndoorWorkout] as? Bool ?? false
+        let isPlayerPulse = metadata[PlayerPulseMetadata.sessionType] != nil || metadata[PlayerPulseMetadata.load] != nil
+        let distance = [HKQuantityType(.distanceWalkingRunning), HKQuantityType(.distanceCycling), HKQuantityType(.distanceSwimming)]
+            .lazy.compactMap { workout.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .meter()) }.first
+        return HistoricalWorkout(
+            id: workout.uuid,
+            start: workout.startDate,
+            duration: workout.duration,
+            sport: sport,
+            activityName: sport == .running && indoor ? "Laufen (drinnen)" : name,
+            isIndoor: indoor,
+            distance: distance,
+            energy: workout.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie()),
+            source: isPlayerPulse ? .playerPulse : isWatch(workout) ? .appleWatch : .other
+        )
+    }
+
+    private func quantities(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit) async throws -> [SourcedValue] {
+        try await HKSampleQueryDescriptor(predicates: [.quantitySample(type: HKQuantityType(identifier))], sortDescriptors: [])
+            .result(for: healthStore)
+            .map { SourcedValue(date: $0.startDate, value: $0.quantity.doubleValue(for: unit), isWatch: Self.isWatch($0)) }
+    }
+
+    /// Tagessummen; Health führt die Quellen dabei nach seiner eigenen Priorität zusammen (Watch vor iPhone).
+    private func dailySums(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit, calendar: Calendar) async throws -> [DayValue] {
+        let collection = try await HKStatisticsCollectionQueryDescriptor(
+            predicate: .quantitySample(type: HKQuantityType(identifier)),
+            options: .cumulativeSum,
+            anchorDate: calendar.startOfDay(for: .now),
+            intervalComponents: DateComponents(day: 1)
+        ).result(for: healthStore)
+        return collection.statistics().compactMap { statistics in
+            statistics.sumQuantity().map { DayValue(date: calendar.startOfDay(for: statistics.startDate), value: $0.doubleValue(for: unit)) }
+        }.filter { $0.value > 0 && $0.value <= 24 * 60 }
+    }
+}

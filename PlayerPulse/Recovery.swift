@@ -21,6 +21,8 @@ nonisolated enum HealthCleaning {
     static let hrvRange = 5.0...250
     static let vo2maxRange = 15.0...90
     static let maxSleepHours = 16.0
+    /// Tagesgrenze 18 Uhr: Schlaf, der ab 18 Uhr endet, zählt zur folgenden Nacht.
+    static let nightShift: TimeInterval = 6 * 3600
 
     /// Schlaf pro Aufwachtag: überlappende Intervalle (z. B. Watch + Schlaf-App) vereinigen, dann dem Aufwachtag zuordnen.
     /// Tagesgrenze 18 Uhr: Schlaf, der ab 18 Uhr endet, zählt zur folgenden Nacht (kurzes Aufwachen vor Mitternacht).
@@ -35,7 +37,7 @@ nonisolated enum HealthCleaning {
         }
         var hours: [Date: Double] = [:]
         for interval in merged {
-            hours[calendar.startOfDay(for: interval.end.addingTimeInterval(6 * 3600)), default: 0] += interval.duration / 3600
+            hours[calendar.startOfDay(for: interval.end.addingTimeInterval(nightShift)), default: 0] += interval.duration / 3600
         }
         return hours.filter { $0.value > 0 && $0.value <= maxSleepHours }
             .map { DayValue(date: $0.key, value: $0.value) }
@@ -172,11 +174,11 @@ nonisolated struct Readiness {
     let score: Int?
 
     init(trainings: [Training], ratings: [UUID: TrainingFeedback], health: RecoveryData,
-         wellness: [WellnessEntry] = [], matches: [MatchRecord] = [],
+         wellness: [WellnessEntry] = [], matches: [MatchRecord] = [], history: [HistoricalWorkout] = [],
          now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
         let days = DayCounter(now: now, calendar: calendar)
         factors = [
-            Self.load(trainings, ratings, matches, now: now, calendar: calendar),
+            Self.load(trainings, ratings, matches, history, now: now, calendar: calendar),
             Self.sleep(health.sleepHours, days),
             Self.restingHR(health.restingHR, days),
             Self.hrv(health.hrv, days),
@@ -227,8 +229,10 @@ nonisolated struct Readiness {
 
     /// Session-RPE, sonst HF-Belastung – eine Messgröße je Berechnung, nie gemischt. Spiel < 72 h senkt zusätzlich
     /// (der 7-Tage-Quotient bildet die Zeit seit dem Spiel nicht ab).
+    /// Reihenfolge der Messgrößen (je Berechnung nur eine): Session-RPE (≥ 80 % bewertet) → HF → Trainingsminuten aller
+    /// Health-Workouts (damit PlayerPulse mit vorhandener Historie nicht bei null startet).
     private static func load(_ trainings: [Training], _ ratings: [UUID: TrainingFeedback], _ matches: [MatchRecord],
-                             now: Date, calendar: Calendar) -> RecoveryFactor? {
+                             _ history: [HistoricalWorkout], now: Date, calendar: Calendar) -> RecoveryFactor? {
         let days = DayCounter(now: now, calendar: calendar)
         let inWindow = { (date: Date) in days.age(date).map { $0 < LoadAnalysis.days } ?? false }
         // Einheiten = Watch-Workouts + Spiele ohne Watch (verknüpfte Spiele stecken schon im Workout).
@@ -245,7 +249,11 @@ nonisolated struct Readiness {
         let sessions = window.count + manualWindow.count
         let ratedShare = sessions == 0 ? 0 : Double(rated) / Double(sessions)
         let sessionRPE = LoadAnalysis(sessionRPE: trainings, ratings: ratings, matches: manual, now: now, calendar: calendar)
-        let analysis = ratedShare >= minimumRatedShare && sessionRPE.status != nil ? sessionRPE : LoadAnalysis(trainings, now: now, calendar: calendar)
+        let candidates = [
+            ratedShare >= minimumRatedShare ? sessionRPE : nil,
+            LoadAnalysis(trainings, now: now, calendar: calendar),
+            history.isEmpty ? nil : LoadAnalysis(entries: history.map(LoadEntry.minutes), metric: .minutes, now: now, calendar: calendar),
+        ].compactMap { $0 }
         // Watch-Spiele ab Ende, Spiele ohne Watch ab Anstoß (Ende unbekannt – nichts erfinden).
         let matchEnds = trainings.filter { $0.type == .match || $0.type == .friendly }.map { $0.date.addingTimeInterval($0.duration) }
             // Gerade erst angepfiffen/eingetragen: Spielende liegt rechnerisch in der Zukunft → ab jetzt zählen.
@@ -255,7 +263,7 @@ nonisolated struct Readiness {
             .filter { $0 >= 0 }
             .min()
         let matchNote = "Spiel vor weniger als 24 h – Erholungsphase"
-        guard analysis.status != nil else {
+        guard let analysis = candidates.first(where: { $0.status != nil }) else {
             // Ohne Belastungshistorie zählt nur ein frisches Spiel: der Tag danach ist nie „gute Bereitschaft“.
             guard let hours = lastMatch, hours < 24 else { return nil }
             return RecoveryFactor(kind: .load, score: 75, rating: .attention,
@@ -267,12 +275,12 @@ nonisolated struct Readiness {
         var score = curve
         var detail = analysis.percent == nil
             ? "keine Belastung in 4 Wochen"
-            : "\(Int(percent)) % deines Wochenschnitts (\(analysis.metric == .sessionRPE ? "Session-RPE" : "Herzfrequenz"))"
+            : "\(Int(percent)) % deines Wochenschnitts (\(analysis.metric.title))"
         if let hours = lastMatch, hours < 72 {
             score -= hours < 24 ? 25 : hours < 48 ? 15 : 5
             detail += " · Spiel vor \(Int(hours)) h"
         }
-        detail += " · nur PlayerPulse-Einheiten"
+        detail += analysis.metric == .minutes ? " · alle Workouts aus Apple Health" : " · nur PlayerPulse-Einheiten"
         score = min(max(score, 0), 100)
         // Tag nach dem Spiel: nie „gute“ Bereitschaft für die nächste Fußballbelastung – auffällig, damit der Deckel greift.
         // Ist die Belastung selbst schon hoch (Kurve < 60), bleibt der Standardhinweis „Hohe Belastung erkannt“.
@@ -289,7 +297,8 @@ nonisolated struct Readiness {
         let target = min(max(average ?? 8, 7), 9)
         // Untergrenze 30 wie Ruhepuls/HRV: eine unvollständig aufgezeichnete Nacht (Akku leer) sähe sonst wie Schlafmangel aus.
         let score = max(30, min(1, last / target) * 100)
-        let detail = "\(decimal(last)) h" + (average.map { " · Ø \(decimal($0)) h" } ?? "") + (age == 1 ? " (Nacht auf gestern)" : "")
+        let detail = "\(decimal(last)) h" + (average.map { " · \(relative(last, to: $0)) (Ø \(decimal($0)) h)" } ?? "")
+            + (age == 1 ? " · Nacht auf gestern" : "")
         // Ohne eigenen Schnitt (< 5 Nächte) gilt der 8-h-Richtwert – dann nicht „unter deinem Durchschnitt“ behaupten.
         return RecoveryFactor(kind: .sleep, score: score, rating: rating(score, good: 95, normal: 80), detail: detail,
                               note: average == nil ? "Kurze Nacht" : nil)
@@ -303,7 +312,11 @@ nonisolated struct Readiness {
         let delta = last - average
         let score = piecewise(delta, [(2, 100), (10, 30)])
         let rating: RecoveryFactor.Rating = delta <= 2 ? .good : delta <= 5 ? .normal : .attention
-        return RecoveryFactor(kind: .restingHR, score: score, rating: rating, detail: "\(Int(last.rounded())) bpm · Ø \(Int(average.rounded()))")
+        // Aus den angezeigten (gerundeten) Werten, sonst stünde bei 55 gegen Ø 53 „3 über“.
+        let beats = Int(last.rounded()) - Int(average.rounded())
+        let comparison = beats == 0 ? "im Normalbereich" : "\(abs(beats)) \(beats > 0 ? "über" : "unter") deinem Normalwert"
+        return RecoveryFactor(kind: .restingHR, score: score, rating: rating,
+                              detail: "\(Int(last.rounded())) bpm · \(comparison) (Ø \(Int(average.rounded())))")
     }
 
     private static func hrv(_ values: [DayValue], _ days: DayCounter) -> RecoveryFactor? {
@@ -317,7 +330,8 @@ nonisolated struct Readiness {
         // Über 1 − ratio: 0,90 → 100, 0,65 → 30.
         let score = piecewise(1 - ratio, [(0.10, 100), (0.35, 30)])
         let rating: RecoveryFactor.Rating = ratio >= 0.90 ? .good : ratio >= 0.80 ? .normal : .attention
-        return RecoveryFactor(kind: .hrv, score: score, rating: rating, detail: "\(Int(current.rounded())) ms · Ø \(Int(average.rounded()))")
+        return RecoveryFactor(kind: .hrv, score: score, rating: rating,
+                              detail: "\(Int(current.rounded())) ms · \(relative(current, to: average)) (Ø \(Int(average.rounded())))")
     }
 
     /// Tägliche Wellness: heute, sonst gestern. Jede Frage gegen IHREN eigenen Schnitt (≥ 5 Werte) – Tagesmittel verschiedener
@@ -380,6 +394,14 @@ nonisolated struct Readiness {
             return a.y + (x - a.x) / (b.x - a.x) * (b.y - a.y)
         }
         return last.y
+    }
+
+    /// „15 % unter deinem üblichen Wert“ – bis ±5 % gilt als üblich.
+    static let usualTolerancePercent = 5
+
+    private static func relative(_ value: Double, to usual: Double) -> String {
+        let percent = Int(((value / usual - 1) * 100).rounded())
+        return abs(percent) <= usualTolerancePercent ? "im üblichen Bereich" : "\(abs(percent)) % \(percent < 0 ? "unter" : "über") deinem üblichen Wert"
     }
 
     private static func rating(_ score: Double, good: Double, normal: Double) -> RecoveryFactor.Rating {

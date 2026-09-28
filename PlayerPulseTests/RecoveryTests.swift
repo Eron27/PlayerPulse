@@ -55,8 +55,9 @@ private func rate(_ trainings: [Training], _ rpe: Int) -> [UUID: TrainingFeedbac
 private let steady = (0...34).map { training($0) }
 
 private func readiness(_ trainings: [Training] = [], ratings: [UUID: TrainingFeedback] = [:], health: RecoveryData = RecoveryData(),
-                       wellness: [WellnessEntry] = [], matches: [MatchRecord] = []) -> Readiness {
-    Readiness(trainings: trainings, ratings: ratings, health: health, wellness: wellness, matches: matches, now: now, calendar: berlin)
+                       wellness: [WellnessEntry] = [], matches: [MatchRecord] = [], history: [HistoricalWorkout] = []) -> Readiness {
+    Readiness(trainings: trainings, ratings: ratings, health: health, wellness: wellness, matches: matches, history: history,
+              now: now, calendar: berlin)
 }
 
 private func wellnessEntry(_ daysAgo: Int, _ values: [WellnessItem: Int]) -> WellnessEntry {
@@ -353,7 +354,7 @@ struct SleepFactorTests {
     @Test func lastNightFallsBackToYesterday() throws {
         let yesterday = try #require(sleep(series(1...28, 8)))
         #expect(yesterday.score == 100)
-        #expect(yesterday.detail.contains("(Nacht auf gestern)"))
+        #expect(yesterday.detail.contains("Nacht auf gestern"))
         let today = try #require(sleep(series(0...28, 8)))
         #expect(!today.detail.contains("gestern"))
     }
@@ -1021,5 +1022,159 @@ struct ManualMatchTests {
         let linked = rated.map { var m = $0; m.workoutID = UUID(); return m }
         #expect(try load(linked, trainings: window, ratings: tooFew).detail.contains("Herzfrequenz"))
         #expect(try load(linked.map { var m = $0; m.rpe = nil; return m }, trainings: window, ratings: enough).detail.contains("Session-RPE"))
+    }
+}
+
+// MARK: - Vergleich mit dem persönlichen Normalwert (Phase 5)
+
+struct PersonalComparisonTextTests {
+    private func sleep(_ last: Double, usual: Double, nights: ClosedRange<Int> = 1...28) -> RecoveryFactor? {
+        readiness(health: RecoveryData(sleepHours: series(nights, usual) + series([0], last))).factor(.sleep)
+    }
+
+    /// „6,4 h · 15 % unter deinem üblichen Wert (Ø 7,5 h)“ – Zahlen ohne Dezimaltrennzeichen geprüft (Gebietsschema).
+    @Test func sleepIsDescribedRelativeToPersonalAverage() throws {
+        let short = try #require(sleep(6.4, usual: 7.5))
+        #expect(short.detail.contains("15 % unter deinem üblichen Wert"))
+        #expect(short.detail.contains("(Ø 7"))
+        let long = try #require(sleep(8.5, usual: 7.5))
+        #expect(long.detail.contains("13 % über deinem üblichen Wert"))
+    }
+
+    /// Bis ±usualTolerancePercent heißt es „im üblichen Bereich“, knapp darüber gibt es die Prozentzahl.
+    @Test func smallSleepDifferencesAreUsual() throws {
+        let tolerance = Double(Readiness.usualTolerancePercent) / 100
+        #expect(try #require(sleep(8, usual: 8)).detail.contains("im üblichen Bereich"))
+        #expect(try #require(sleep(8 * (1 - tolerance), usual: 8)).detail.contains("im üblichen Bereich"))
+        #expect(try #require(sleep(8 * (1 + tolerance), usual: 8)).detail.contains("im üblichen Bereich"))
+        let beyond = try #require(sleep(8 * (1 - tolerance - 0.01), usual: 8))
+        #expect(beyond.detail.contains("\(Readiness.usualTolerancePercent + 1) % unter deinem üblichen Wert"))
+    }
+
+    /// Ohne eigenen Schnitt (zu wenige Nächte) kein Vergleich behaupten.
+    @Test func sleepWithoutBaselineHasNoComparison() throws {
+        let factor = try #require(sleep(6, usual: 8, nights: 1...4))
+        #expect(!factor.detail.contains("üblich") && !factor.detail.contains("Ø"))
+    }
+
+    private func restingHR(_ last: Double, usual: Double = 52) -> RecoveryFactor? {
+        readiness(health: RecoveryData(restingHR: series(1...28, usual) + series([0], last))).factor(.restingHR)
+    }
+
+    /// „55 bpm · 3 über deinem Normalwert (Ø 52)“ – in Schlägen, nicht in Prozent.
+    @Test func restingHRIsDescribedInBeats() throws {
+        let high = try #require(restingHR(55))
+        #expect(high.detail.contains("55 bpm"))
+        #expect(high.detail.contains("3 über deinem Normalwert"))
+        #expect(high.detail.contains("(Ø 52)"))
+        #expect(try #require(restingHR(49)).detail.contains("3 unter deinem Normalwert"))
+        let same = try #require(restingHR(52))
+        #expect(same.detail.contains("im Normalbereich") && !same.detail.contains("über") && !same.detail.contains("unter"))
+    }
+
+    /// Angezeigte Werte und Differenz passen zusammen (55 bpm, Ø 53 → „2 über“, nicht die ungerundete Differenz 2,8 → „3“).
+    @Test func restingHRDifferenceMatchesShownValues() throws {
+        let factor = try #require(restingHR(55.4, usual: 52.6))
+        #expect(factor.detail.contains("55 bpm") && factor.detail.contains("(Ø 53)"))
+        #expect(factor.detail.contains("2 über deinem Normalwert"))
+    }
+
+    private func hrv(_ current: Double, usual: Double = 61) -> RecoveryFactor? {
+        readiness(health: RecoveryData(hrv: series(3...30, usual) + series(0...2, current))).factor(.hrv)
+    }
+
+    /// „57 ms · 7 % unter deinem üblichen Wert (Ø 61)“.
+    @Test func hrvIsDescribedRelativeToPersonalAverage() throws {
+        let low = try #require(hrv(57))
+        #expect(low.detail.contains("57 ms"))
+        #expect(low.detail.contains("7 % unter deinem üblichen Wert"))
+        #expect(low.detail.contains("(Ø 61)"))
+        #expect(try #require(hrv(70)).detail.contains("15 % über deinem üblichen Wert"))
+        #expect(try #require(hrv(61)).detail.contains("im üblichen Bereich"))
+    }
+
+    /// Unvollständige Daten: ohne Basis kein Faktor – nie ein Vergleich gegen einen erfundenen Normalwert.
+    @Test func incompleteHeartDataGivesNoFactor() {
+        #expect(readiness(health: RecoveryData(restingHR: series(0...6, 50))).factor(.restingHR) == nil)
+        #expect(readiness(health: RecoveryData(hrv: series(0...2, 60) + series(3...8, 60))).factor(.hrv) == nil)
+    }
+}
+
+// MARK: - Belastung aus Trainingsminuten (Health-Historie, Phase 5)
+
+struct MinutesLoadFallbackTests {
+    private func historical(_ daysAgo: Int, minutes: Double = 60, hour: Int = 18, sport: HistoricalWorkout.Sport = .football,
+                            source: HistoricalWorkout.Source = .appleWatch) -> HistoricalWorkout {
+        HistoricalWorkout(start: day(daysAgo, hour), duration: minutes * 60, sport: sport, activityName: sport.title, source: source)!
+    }
+
+    /// Jeden Tag 60 min (alle Sportarten gemischt): Quotient 100 %.
+    private var steadyHistory: [HistoricalWorkout] {
+        (0...34).map { historical($0, sport: $0.isMultiple(of: 3) ? .running : .football) }
+    }
+
+    private func load(_ trainings: [Training] = [], ratings: [UUID: TrainingFeedback] = [:],
+                      history: [HistoricalWorkout]) -> RecoveryFactor? {
+        readiness(trainings, ratings: ratings, history: history).factor(.load)
+    }
+
+    /// Ohne PlayerPulse-Belastungshistorie: Minuten aller Health-Workouts, klar benannt.
+    @Test func historyMinutesFillMissingPlayerPulseLoad() throws {
+        let factor = try #require(load(history: steadyHistory))
+        #expect(factor.detail.contains("100 %"))
+        #expect(factor.detail.contains("(Trainingsminuten)"))
+        #expect(!factor.detail.contains("nur PlayerPulse-Einheiten"))
+        #expect(factor.rating == .good)
+    }
+
+    /// HF-Analyse mit Status hat Vorrang; Session-RPE (genug bewertet) vor HF. Die Historie ändert daran nichts.
+    @Test func playerPulseMetricsTakePrecedence() throws {
+        let heartRate = try #require(load(steady, history: steadyHistory))
+        #expect(heartRate.detail.contains("Herzfrequenz") && !heartRate.detail.contains("Trainingsminuten"))
+        let rpe = try #require(load(steady, ratings: rate(steady, 5), history: steadyHistory))
+        #expect(rpe.detail.contains("Session-RPE") && !rpe.detail.contains("Trainingsminuten"))
+        #expect(load(steady, history: steadyHistory) == load(steady, history: []))
+    }
+
+    /// Minuten nur, wenn diese Analyse selbst einen Status hat (≥ 2 Wochen Historie); sonst fehlt der Faktor.
+    @Test func minutesNeedOwnBaseline() {
+        #expect(load(history: []) == nil)
+        let short = (0..<(LoadAnalysis.minimumBaselineWeeks * 7 - 1)).map { historical($0) }
+        #expect(load(history: short) == nil)
+        let enough = (0..<(LoadAnalysis.minimumBaselineWeeks * 7)).map { historical($0) }
+        #expect(load(history: enough) != nil)
+    }
+
+    /// Nie gemischt: HF-Einheiten ohne eigenen Status fließen nicht in den Minuten-Quotienten ein.
+    @Test func minutesAreNeverMixedWithHeartRate() throws {
+        let recentHR = (0...9).map { training($0, load: 300) } // < 2 Wochen: HF-Analyse ohne Status
+        let factor = try #require(load(recentHR, history: steadyHistory))
+        #expect(factor.detail.contains("100 %") && factor.detail.contains("(Trainingsminuten)"))
+    }
+
+    /// Mehr Minuten als gewohnt senken wie jede andere Belastung.
+    @Test func moreMinutesThanUsualLowerScore() throws {
+        let heavy = (0...34).map { historical($0, minutes: $0 < 7 ? 120 : 60) }
+        let factor = try #require(load(history: heavy))
+        #expect(factor.detail.contains("(Trainingsminuten)"))
+        #expect(factor.score < 100)
+        #expect(factor.rating != .good)
+    }
+
+    /// Spielregel unverändert: ein Watch-Spiel vor < 24 h macht den Faktor auffällig, auch mit Minuten-Quotient.
+    @Test func matchRuleStillAppliesWithMinutes() throws {
+        let factor = try #require(load([session(endedHoursAgo: 12)], history: steadyHistory))
+        #expect(factor.rating == .attention)
+        #expect(factor.detail.contains("Spiel vor 12 h"))
+        #expect(factor.detail.contains("(Trainingsminuten)"))
+    }
+
+    /// Belastungseintrag eines Health-Workouts: Minuten, eigene Messgröße; Fußball als Training, anderes individuell.
+    @Test func minutesEntryOfHistoricalWorkout() {
+        let football = LoadEntry.minutes(historical(2, minutes: 95, source: .other))
+        #expect(football == LoadEntry(date: day(2, 18), load: 95, type: .training, metric: .minutes))
+        #expect(LoadEntry.minutes(historical(2, source: .playerPulse)).type == .training)
+        #expect(LoadEntry.minutes(historical(2, sport: .running)).type == .individual)
+        #expect(LoadEntry.minutes(historical(2, sport: .other)).type == .individual)
     }
 }

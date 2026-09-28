@@ -35,6 +35,7 @@ nonisolated enum HealthAccess {
         HKQuantityType(.heartRateVariabilitySDNN),
         HKQuantityType(.vo2Max),
         HKQuantityType(.heartRateRecoveryOneMinute),
+        HKQuantityType(.appleExerciseTime),
         HKCharacteristicType(.biologicalSex),
     ])
 

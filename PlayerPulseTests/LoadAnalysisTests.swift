@@ -294,9 +294,10 @@ struct LoadAnalysisTests {
         }
         let heartRate = entries(.heartRate, [(0, 100, .training), (13, 100, .training)])
         let sessionRPE = entries(.sessionRPE, [(1, 720, .match), (27, 480, .friendly), (40, 900, .training)])
-        let mixed = [sessionRPE[0], heartRate[0], sessionRPE[1], heartRate[1], sessionRPE[2]]
+        let minutes = entries(.minutes, [(2, 60, .individual), (20, 90, .training)])
+        let mixed = [sessionRPE[0], heartRate[0], minutes[0], sessionRPE[1], heartRate[1], sessionRPE[2], minutes[1]]
 
-        for (metric, alone) in [(LoadMetric.heartRate, heartRate), (.sessionRPE, sessionRPE)] {
+        for (metric, alone) in [(LoadMetric.heartRate, heartRate), (.sessionRPE, sessionRPE), (.minutes, minutes)] {
             let a = LoadAnalysis(entries: mixed, metric: metric, now: now, calendar: calendar)
             let b = LoadAnalysis(entries: alone, metric: metric, now: now, calendar: calendar)
             #expect(a.metric == metric)
@@ -321,6 +322,10 @@ struct LoadAnalysisTests {
         #expect(rpe.historyDays == 41)
         #expect(rpe.chronic == 300)
         #expect(rpe.status == .high)
+        let volume = LoadAnalysis(entries: mixed, metric: .minutes, now: now, calendar: calendar)
+        #expect(volume.weeklyLoads == [0, 90, 0, 60])
+        #expect(volume.acuteByType == [.individual: 60])
+        #expect(volume.historyDays == 21)
 
         #expect(LoadAnalysis(entries: heartRate, metric: .sessionRPE, now: now, calendar: calendar).historyDays == 0)
         #expect(LoadAnalysis([], now: now, calendar: calendar).metric == .heartRate)

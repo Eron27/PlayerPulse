@@ -2,13 +2,13 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var store = TrainingStore()
-    @State private var recovery = RecoveryStore()
+    @State private var health = HealthHistoryStore()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView {
             Tab("Übersicht", systemImage: "gauge.with.dots.needle.67percent") {
-                DashboardView(store: store, recovery: recovery)
+                DashboardView(store: store, health: health)
             }
             Tab("Historie", systemImage: "list.bullet") {
                 HistoryView(store: store)
@@ -16,6 +16,12 @@ struct ContentView: View {
         }
         .tint(.green)
         .preferredColorScheme(.dark)
+        // Neue Einheit (z. B. frisch von der Watch) → Historie sofort aktualisieren, nicht erst nach einer Stunde.
+        // Erstes Laden der Trainings (nil → ID) nicht: Das übernimmt der parallele Start-Load.
+        .onChange(of: store.trainings.first?.id) { old, _ in
+            guard old != nil else { return }
+            Task { await health.load(force: true) }
+        }
         // Health-Daten sind bei gesperrtem iPhone nicht lesbar → Abfrage nach Rückkehr aus dem Hintergrund neu starten.
         // Kurzes Inaktiv (Kontrollzentrum, Health-Dialog) startet sie bewusst nicht neu.
         .task(id: scenePhase == .background) {
@@ -23,8 +29,10 @@ struct ContentView: View {
             FeedbackStore.shared.flush()
             WellnessStore.shared.flush()
             MatchStore.shared.flush()
-            await recovery.load() // fragt einmalig alle iPhone-Rechte an, danach läuft die Trainingsabfrage ohne Dialog
+            await health.authorize() // einmal alle iPhone-Rechte, dann laden Historie und Trainings parallel
+            async let history: Void = health.load()
             await store.observe()
+            await history
         }
     }
 }

@@ -3,7 +3,7 @@ import SwiftUI
 
 struct DashboardView: View {
     let store: TrainingStore
-    let recovery: RecoveryStore
+    let health: HealthHistoryStore
 
     var body: some View {
         NavigationStack {
@@ -11,8 +11,11 @@ struct DashboardView: View {
                 ScrollView {
                     let week = WeekSummary(store.trainings)
                     VStack(spacing: 16) {
-                        ReadinessCard(trainings: store.trainings, ratings: FeedbackStore.shared.feedback, health: recovery.data,
-                                      wellness: Array(WellnessStore.shared.entries.values), matches: Array(MatchStore.shared.matches.values))
+                        let matches = Array(MatchStore.shared.matches.values)
+                        let recent = health.history.including(matches).recent()
+                        ReadinessCard(trainings: store.trainings, ratings: FeedbackStore.shared.feedback, health: recent.recovery,
+                                      wellness: Array(WellnessStore.shared.entries.values), matches: matches,
+                                      history: recent.workouts)
                         StatusCard(analysis: LoadAnalysis(store.trainings))
                         if let last = store.trainings.first {
                             LastTrainingCard(training: last)
@@ -20,6 +23,9 @@ struct DashboardView: View {
                         // Nur Bewertungen, deren Workout noch in Apple Health existiert.
                         FeedbackCard(summary: FeedbackSummary(store.trainings.compactMap { FeedbackStore.shared.feedback[$0.id] }))
                         WeekCard(week: week)
+                        if health.isLoaded {
+                            BaselineCard(history: health.history.including(Array(MatchStore.shared.matches.values)))
+                        }
                     }
                     .padding()
                 }
@@ -119,13 +125,14 @@ private struct ReadinessCard: View {
     let health: RecoveryData
     let wellness: [WellnessEntry]
     let matches: [MatchRecord]
+    let history: [HistoricalWorkout]
     @State private var showWellness = false
 
     var body: some View {
-        let today = Readiness(trainings: trainings, ratings: ratings, health: health, wellness: wellness, matches: matches)
+        let today = Readiness(trainings: trainings, ratings: ratings, health: health, wellness: wellness, matches: matches, history: history)
         // Trend: dieselbe Rechnung für die letzten 7 Tage, jeweils nur mit den Daten bis zu diesem Tag.
         let trend = Readiness.trend((0..<7).map { offset in
-            Readiness(trainings: trainings, ratings: ratings, health: health, wellness: wellness, matches: matches,
+            Readiness(trainings: trainings, ratings: ratings, health: health, wellness: wellness, matches: matches, history: history,
                       now: Calendar.current.date(byAdding: .day, value: -offset, to: .now)!).score
         })
         let todayKey = WellnessEntry.dayKey(.now, calendar: Calendar(identifier: .iso8601))
@@ -198,6 +205,76 @@ private struct ReadinessCard: View {
         case .normal: .yellow
         case .attention: .orange
         }
+    }
+}
+
+/// „Was ist für dich normal?“ – Basislinie aus der Apple-Health-Historie, filterbar nach Zeitraum.
+private struct BaselineCard: View {
+    let history: HealthHistory
+    @State private var window = BaselineWindow.days90
+
+    var body: some View {
+        let baseline = AthleteBaseline(history: history, window: window)
+        Card(title: "Dein Normalwert") {
+            Picker("Zeitraum", selection: $window) {
+                ForEach(BaselineWindow.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            if baseline.coveredDays == 0 {
+                Text("Noch keine Daten in Apple Health für diesen Zeitraum.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                if let comparison = WeekComparison.current(history: history) {
+                    Text(comparison.text).font(.subheadline.weight(.semibold))
+                }
+                Grid(alignment: .leading, verticalSpacing: 12) {
+                    GridRow {
+                        Stat(label: "Einheiten/Woche", value: baseline.sessionsPerWeek.map(Self.decimal) ?? "–")
+                        Stat(label: "Minuten/Woche", value: baseline.minutesPerWeek.map { "\(Int($0.rounded()))" } ?? "–")
+                        Stat(label: "Einheiten", value: "\(baseline.sessions)")
+                    }
+                    GridRow {
+                        Stat(label: "Schlaf", value: baseline.sleep.map { "\(Self.decimal($0.mean)) h" } ?? "–")
+                        Stat(label: "Ruhepuls", value: baseline.restingHR.map { "\(Int($0.mean.rounded())) bpm" } ?? "–")
+                        Stat(label: "HRV", value: baseline.hrv.map { "\(Int($0.mean.rounded())) ms" } ?? "–")
+                    }
+                }
+                Text(Self.details(baseline))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if baseline.months.count > 1 {
+                    Chart(baseline.months.suffix(12), id: \.month) { month in
+                        BarMark(x: .value("Monat", month.month, unit: .month), y: .value("Minuten", month.minutes))
+                            .foregroundStyle(.green.gradient)
+                            .cornerRadius(3)
+                    }
+                    .frame(height: 100)
+                }
+                Text("Basis: \(baseline.coveredDays) Tage Apple-Health-Daten · fehlende Tage zählen nicht")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    private nonisolated static func decimal(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(1)))
+    }
+
+    /// Üblicher Bereich, Sportarten und Fitness in einer Zeile – nur was vorhanden ist.
+    private static func details(_ baseline: AthleteBaseline) -> String {
+        var parts: [String] = []
+        if let sleep = baseline.sleep { parts.append("Schlaf üblich \(decimal(sleep.low))–\(decimal(sleep.high)) h") }
+        if let hr = baseline.restingHR { parts.append("Ruhepuls \(Int(hr.low.rounded()))–\(Int(hr.high.rounded()))") }
+        let sports = HistoricalWorkout.Sport.allCases.compactMap { sport in baseline.sessionsBySport[sport].map { "\(sport.title) \($0)" } }
+        if !sports.isEmpty { parts.append(sports.joined(separator: ", ")) }
+        if let vo2 = baseline.vo2maxLatest {
+            let change = baseline.vo2maxChange.map { " (\($0 >= 0 ? "+" : "−")\(decimal(abs($0))))" } ?? ""
+            parts.append("VO₂max \(decimal(vo2.value))\(change)")
+        }
+        if let active = baseline.exerciseMinutes { parts.append("Aktivität Ø \(Int(active.mean.rounded())) min an aktiven Tagen") }
+        return parts.joined(separator: " · ")
     }
 }
 
