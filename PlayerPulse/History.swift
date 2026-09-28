@@ -19,22 +19,12 @@ nonisolated struct HistoricalWorkout: Equatable, Identifiable {
         case playerPulse = 0, appleWatch = 1, other = 2
 
         static func < (lhs: Source, rhs: Source) -> Bool { lhs.rawValue < rhs.rawValue }
-
-        var title: String {
-            switch self {
-            case .playerPulse: "PlayerPulse"
-            case .appleWatch: "Apple Watch"
-            case .other: "andere App"
-            }
-        }
-
-        /// Aus Apple Health löschen darf PlayerPulse nur, was es selbst erstellt hat – alles andere nur ausblenden.
-        var canDelete: Bool { self == .playerPulse }
     }
 
     static let durationRange: ClosedRange<TimeInterval> = 5 * 60 ... 6 * 3600
     static let distanceRange = 0.0...100_000
     static let energyRange = 0.0...5000
+    static let heartRateRange = 30.0...250
 
     let id: UUID
     let start: Date
@@ -47,13 +37,16 @@ nonisolated struct HistoricalWorkout: Equatable, Identifiable {
     let distance: Double?
     /// kcal, nil wenn nicht gemessen oder unplausibel.
     let energy: Double?
+    /// bpm aus den Workout-Statistiken, nil wenn nicht gemessen oder unplausibel.
+    let averageHR: Double?
+    let maxHR: Double?
     let source: Source
 
     var end: Date { start.addingTimeInterval(duration) }
 
     /// nil bei unplausibler Dauer (Fehlstart, vergessenes Beenden); unplausible Distanz/Energie werden nil – nie korrigiert.
     init?(id: UUID = UUID(), start: Date, duration: TimeInterval, sport: Sport, activityName: String, isIndoor: Bool = false,
-          distance: Double? = nil, energy: Double? = nil, source: Source) {
+          distance: Double? = nil, energy: Double? = nil, averageHR: Double? = nil, maxHR: Double? = nil, source: Source) {
         guard duration.isFinite, Self.durationRange.contains(duration) else { return nil }
         self.id = id
         self.start = start
@@ -63,6 +56,8 @@ nonisolated struct HistoricalWorkout: Equatable, Identifiable {
         self.isIndoor = isIndoor
         self.distance = distance.flatMap { Self.distanceRange.contains($0) ? $0 : nil }
         self.energy = energy.flatMap { Self.energyRange.contains($0) ? $0 : nil }
+        self.averageHR = averageHR.flatMap { Self.heartRateRange.contains($0) ? $0 : nil }
+        self.maxHR = maxHR.flatMap { Self.heartRateRange.contains($0) ? $0 : nil }
         self.source = source
     }
 }
@@ -146,35 +141,8 @@ nonisolated struct HealthHistory {
         workouts.isEmpty && sleepHours.isEmpty && restingHR.isEmpty && hrv.isEmpty && vo2max.isEmpty && exerciseMinutes.isEmpty
     }
 
-    /// Ohne ausgeblendete Workouts – sie zählen in PlayerPulse nirgends, bleiben aber in Apple Health.
-    func excluding(_ hidden: Set<UUID>) -> HealthHistory {
-        guard !hidden.isEmpty else { return self }
-        var copy = self
-        copy.workouts = workouts.filter { !hidden.contains($0.id) }
-        return copy
-    }
-
-    /// Spiele ohne Watch (E20) als Workouts ergänzen – für Trainingsminuten und Basislinie. Nur mit Dauer inkl. Aufwärmen,
-    /// ab Anstoß (Aufwärmbeginn unbekannt). Dieselbe Regel wie die Bereitschaft: überschneidet ein Workout
-    /// Aufwärmen … Abpfiff, ist es dasselbe Spiel und das Workout zählt.
-    func including(_ matches: [MatchRecord]) -> HealthHistory {
-        let manual = matches.map(\.sanitized).filter { match in
-            let window = DateInterval(start: match.date.addingTimeInterval(-Readiness.warmupBeforeKickoff),
-                                      duration: Readiness.warmupBeforeKickoff + Readiness.manualMatchDuration)
-            return match.workoutID == nil && !workouts.contains { window.intersects(DateInterval(start: $0.start, end: $0.end)) }
-        }.compactMap { match in
-            match.sessionMinutes.flatMap {
-                HistoricalWorkout(id: match.id, start: match.date, duration: Double($0) * 60, sport: .football,
-                                  activityName: "Spiel (ohne Uhr)", source: .other)
-            }
-        }
-        var copy = self
-        copy.workouts = (workouts + manual).sorted { $0.start < $1.start }
-        return copy
-    }
-
-    /// Ausschnitt für die Bereitschaft (rechnet 8× pro Anzeige): Tageswerte der letzten `days` Tage, Workouts derselben Zeit
-    /// plus das älteste Workout überhaupt – so bleibt die Länge der Belastungshistorie (historyDays) unverändert.
+    /// Ausschnitt für die Bereitschaft (rechnet 8× pro Anzeige): nur die Tageswerte der letzten `days` Tage.
+    /// Workouts bleiben unberührt – Einheiten kommen als `ActivitySession` (E29).
     func recent(days: Int = 50, now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) -> HealthHistory {
         let cutoff = calendar.date(byAdding: .day, value: -days, to: calendar.startOfDay(for: now)) ?? now
         func trim(_ values: [DayValue]) -> [DayValue] { values.filter { $0.date >= cutoff } }
@@ -184,9 +152,6 @@ nonisolated struct HealthHistory {
         copy.hrv = trim(hrv)
         copy.exerciseMinutes = trim(exerciseMinutes)
         copy.vo2max = vo2max.last.map { [$0] } ?? []
-        let recentWorkouts = workouts.filter { $0.start >= cutoff }
-        let oldest = workouts.min { $0.start < $1.start }
-        copy.workouts = (oldest.map { recentWorkouts.contains($0) ? [] : [$0] } ?? []) + recentWorkouts
         return copy
     }
 }

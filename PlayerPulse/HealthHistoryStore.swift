@@ -92,6 +92,7 @@ final class HealthHistoryStore {
         guard let (sport, name) = kind(workout.workoutActivityType) else { return nil }
         let metadata = workout.metadata ?? [:]
         let indoor = metadata[HKMetadataKeyIndoorWorkout] as? Bool ?? false
+        let heartRate = workout.statistics(for: HKQuantityType(.heartRate))
         let distance = [HKQuantityType(.distanceWalkingRunning), HKQuantityType(.distanceCycling), HKQuantityType(.distanceSwimming)]
             .lazy.compactMap { workout.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .meter()) }.first
         return HistoricalWorkout(
@@ -103,6 +104,8 @@ final class HealthHistoryStore {
             isIndoor: indoor,
             distance: distance,
             energy: workout.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie()),
+            averageHR: heartRate?.averageQuantity()?.doubleValue(for: .bpm),
+            maxHR: heartRate?.maximumQuantity()?.doubleValue(for: .bpm),
             source: PlayerPulseMetadata.isPlayerPulse(metadata) ? .playerPulse : isWatch(workout) ? .appleWatch : .other
         )
     }

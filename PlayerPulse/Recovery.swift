@@ -173,17 +173,17 @@ nonisolated struct Readiness {
     let coverage: Int
     let score: Int?
 
-    init(trainings: [Training], ratings: [UUID: TrainingFeedback], health: RecoveryData,
-         wellness: [WellnessEntry] = [], matches: [MatchRecord] = [], history: [HistoricalWorkout] = [],
+    /// `sessions` aus `ActivitySession.merge` (jede Einheit genau einmal), `health` = Tagesreihen aus Apple Health.
+    init(sessions: [ActivitySession], health: RecoveryData, wellness: [WellnessEntry] = [],
          now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
         let days = DayCounter(now: now, calendar: calendar)
         factors = [
-            Self.load(trainings, ratings, matches, history, now: now, calendar: calendar),
+            Self.load(sessions, now: now, calendar: calendar),
             Self.sleep(health.sleepHours, days),
             Self.restingHR(health.restingHR, days),
             Self.hrv(health.hrv, days),
             Self.wellness(wellness, days, calendar: calendar),
-            Self.feel(trainings, ratings, days),
+            Self.feel(sessions, days),
         ].compactMap { $0 }
         coverage = factors.reduce(0) { $0 + Self.weights[$1.kind, default: 0] }
         if coverage >= Self.minimumCoverage {
@@ -225,14 +225,14 @@ nonisolated struct Readiness {
 
     /// Hauptbelastung aus `FootballLoad` (Session-RPE → HF → Trainingsminuten, je Berechnung eine Messgröße).
     /// Spiel < 72 h senkt zusätzlich (der 7-Tage-Quotient bildet die Zeit seit dem Spiel nicht ab).
-    private static func load(_ trainings: [Training], _ ratings: [UUID: TrainingFeedback], _ matches: [MatchRecord],
-                             _ history: [HistoricalWorkout], now: Date, calendar: Calendar) -> RecoveryFactor? {
-        let football = FootballLoad(trainings: trainings, ratings: ratings, matches: matches, history: history, now: now, calendar: calendar)
-        let manual = football.manualMatches
-        // Watch-Spiele ab Ende, Spiele ohne Watch ab Anstoß (Ende unbekannt – nichts erfinden).
-        let matchEnds = trainings.filter { $0.type == .match || $0.type == .friendly }.map { $0.date.addingTimeInterval($0.duration) }
+    private static func load(_ sessions: [ActivitySession], now: Date, calendar: Calendar) -> RecoveryFactor? {
+        let football = FootballLoad(sessions: sessions, now: now, calendar: calendar)
+        // Aufgezeichnete Spiele ab Ende, Spiele ohne Uhr ab Anstoß (Ende unbekannt – nichts erfinden). Nur Bank (0 min) zählt nicht.
+        let matchEnds = sessions.filter { $0.kind.isMatch && $0.football?.minutesPlayed != 0 }.compactMap { match -> Date? in
+            guard match.source == .manual else { return match.end }
             // Gerade erst angepfiffen/eingetragen: Spielende liegt rechnerisch in der Zukunft → ab jetzt zählen.
-            + manual.filter { $0.minutesPlayed != 0 && $0.date <= now }.map { min($0.date.addingTimeInterval(manualMatchDuration), now) }
+            return match.start <= now ? min(match.start.addingTimeInterval(manualMatchDuration), now) : nil
+        }
         let lastMatch = matchEnds
             .map { now.timeIntervalSince($0) / 3600 }
             .filter { $0 >= 0 }
@@ -349,10 +349,10 @@ nonisolated struct Readiness {
         return RecoveryFactor(kind: .wellness, score: score, rating: rating, detail: detail, note: note)
     }
 
-    private static func feel(_ trainings: [Training], _ ratings: [UUID: TrainingFeedback], _ days: DayCounter) -> RecoveryFactor? {
-        // Nur Trainings untereinander vergleichen: Spiele haben immer höhere RPE und stecken schon in der Belastung.
-        let rated = trainings.filter { $0.type == .training }.compactMap { training in
-            ratings[training.id].flatMap { rating in days.age(training.date).map { (age: $0, rpe: Double(rating.rpe)) } }
+    private static func feel(_ sessions: [ActivitySession], _ days: DayCounter) -> RecoveryFactor? {
+        // Nur Mannschaftstrainings untereinander vergleichen: Spiele haben immer höhere RPE und stecken schon in der Belastung.
+        let rated = sessions.filter { $0.kind == .teamTraining }.compactMap { session in
+            session.rating.flatMap { rating in days.age(session.start).map { (age: $0, rpe: Double(rating.rpe)) } }
         }
         let recent = rated.filter { (0...6).contains($0.age) }.map(\.rpe)
         let baseline = rated.filter { (7...34).contains($0.age) }.map(\.rpe)

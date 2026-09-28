@@ -277,7 +277,8 @@ struct LoadAnalysisTests {
     /// Session-RPE läuft durch dieselbe Analyse – nur nie gemischt mit HF-Belastung (andere Skala).
     @Test func sessionRPEEntriesAreAnalysedOnTheirOwnScale() {
         let rated = [(27, 8), (20, 8), (13, 8), (6, 8), (0, 8)].map { daysAgo, rpe in
-            LoadEntry.sessionRPE(training(daysAgo: daysAgo, load: nil), rpe: rpe)
+            let session = training(daysAgo: daysAgo, load: nil)
+            return ActivitySession(training: session, rating: .rating(session.id, rpe, date: session.date)).load(.sessionRPE)
         }
         let a = LoadAnalysis(entries: rated.compactMap { $0 }, metric: .sessionRPE, now: now, calendar: calendar)
         #expect(a.weeklyLoads == [720, 720, 720, 1440])
@@ -362,7 +363,8 @@ struct LoadAnalysisTests {
     }
 }
 
-/// LoadEntry ist die Brücke von einer Einheit zu genau EINER Messgröße.
+/// LoadEntry ist die Brücke von einer Einheit zu genau EINER Messgröße – seit 5.6 über `ActivitySession.load(_:)`,
+/// mit Quelle und Einheit (Quelle + Methode = metric).
 struct LoadEntryTests {
     private static let date = Date(timeIntervalSinceReferenceDate: 815_000_000)
 
@@ -371,40 +373,62 @@ struct LoadEntryTests {
                  session: SessionMetadata(type: type, load: load))
     }
 
+    private func session(_ training: Training, rpe: Int? = nil) -> ActivitySession {
+        var session = ActivitySession(training: training, rating: nil)
+        // Direkt gesetzt statt über TrainingFeedback: so lässt sich auch eine ungültige RPE (0, 11) prüfen.
+        session.rating = rpe.map { ActivitySession.Rating(rpe: $0, source: .watch) }
+        return session
+    }
+
     @Test func trimpTakesDateTypeAndLoadOfTheTraining() {
-        #expect(LoadEntry.trimp(training(load: 287.5, type: .match)) == LoadEntry(date: Self.date, load: 287.5, type: .match, metric: .heartRate))
+        let match = training(load: 287.5, type: .match)
+        #expect(session(match).load(.heartRate)
+            == LoadEntry(date: Self.date, load: 287.5, type: .match, metric: .heartRate, source: .playerPulse, sessionID: match.id))
     }
 
     /// Gemessene 0 ist ein Eintrag (zählt für die Historie), fehlende Messung keiner.
     @Test func trimpIsNilOnlyWithoutMeasurement() {
-        #expect(LoadEntry.trimp(training(load: 0))?.load == 0)
-        #expect(LoadEntry.trimp(training(load: nil)) == nil)
+        #expect(session(training(load: 0)).load(.heartRate)?.load == 0)
+        #expect(session(training(load: nil)).load(.heartRate) == nil)
     }
 
     /// Foster: RPE × Minuten, z. B. 8 × 90 = 720.
     @Test func sessionRPEIsRatingTimesDurationInMinutes() {
-        #expect(LoadEntry.sessionRPE(training(type: .friendly), rpe: 8) == LoadEntry(date: Self.date, load: 720, type: .friendly, metric: .sessionRPE))
-        #expect(LoadEntry.sessionRPE(training(minutes: 45.5), rpe: 6)?.load == 273)
+        let friendly = training(type: .friendly)
+        #expect(session(friendly, rpe: 8).load(.sessionRPE)
+            == LoadEntry(date: Self.date, load: 720, type: .friendly, metric: .sessionRPE, source: .playerPulse, sessionID: friendly.id))
+        #expect(session(training(minutes: 45.5), rpe: 6).load(.sessionRPE)?.load == 273)
     }
 
-    /// Übergebene Minuten ersetzen die Workout-Dauer: 60 statt 90 → 8 × 60. Welche Minuten fachlich gelten: ARCHITECTURE.md E6.
+    /// Spiel ohne Uhr: Minuten = eingegebene Dauer inkl. Aufwärmen (60), nicht die Einsatzminuten (90) → 8 × 60 (E6).
+    /// Früher `LoadEntry.sessionRPE(_:rpe:minutes:)`; seit 5.6 ist die Dauer der Einheit selbst die eingegebene Dauer.
     @Test func explicitMinutesOverrideTheDuration() {
-        #expect(LoadEntry.sessionRPE(training(type: .match), rpe: 8, minutes: 60) == LoadEntry(date: Self.date, load: 480, type: .match, metric: .sessionRPE))
+        let match = MatchRecord(date: Self.date, type: .match, minutesPlayed: 90, sessionMinutes: 60, rpe: 8)
+        #expect(ActivitySession(match: match).load(.sessionRPE)
+            == LoadEntry(date: Self.date, load: 480, type: .match, metric: .sessionRPE, source: .manual, sessionID: match.id))
     }
 
     @Test func sessionRPEAcceptsExactlyRatingsOneToTen() {
-        #expect(LoadEntry.sessionRPE(training(), rpe: 1)?.load == 90)
-        #expect(LoadEntry.sessionRPE(training(), rpe: 10)?.load == 900)
+        #expect(session(training(), rpe: 1).load(.sessionRPE)?.load == 90)
+        #expect(session(training(), rpe: 10).load(.sessionRPE)?.load == 900)
         for rpe in [nil, 0, 11, -1] as [Int?] {
-            #expect(LoadEntry.sessionRPE(training(), rpe: rpe) == nil, "\(String(describing: rpe))")
+            #expect(session(training(), rpe: rpe).load(.sessionRPE) == nil, "\(String(describing: rpe))")
         }
     }
 
-    /// 0 Minuten gespielt heißt: keine Belastung – nicht „dann eben die Dauer der Einheit“.
+    /// Ohne plausible Dauer (5 min … 6 h wie E23) keine Belastung – weder Session-RPE noch Minuten (nie 0, kein Absturz
+    /// bei NaN/∞). Die Grenzen selbst gelten noch.
     @Test func sessionRPEWithoutPositiveMinutesIsNil() {
-        for minutes in [0, -5, .nan, .infinity, 24 * 60 + 1] as [Double] {
-            #expect(LoadEntry.sessionRPE(training(), rpe: 8, minutes: minutes) == nil, "\(minutes)")
+        let range = HistoricalWorkout.durationRange
+        for minutes in [0, -5, .nan, .infinity, range.lowerBound / 60 - 0.1, range.upperBound / 60 + 0.1, 24 * 60 + 1] as [Double] {
+            let unusable = session(training(minutes: minutes), rpe: 8)
+            #expect(unusable.minutes == nil, "\(minutes)")
+            #expect(unusable.load(.sessionRPE) == nil, "\(minutes)")
+            #expect(unusable.load(.minutes) == nil, "\(minutes)")
         }
-        #expect(LoadEntry.sessionRPE(training(minutes: 0), rpe: 8) == nil)
+        for minutes in [range.lowerBound / 60, range.upperBound / 60] {
+            #expect(session(training(minutes: minutes), rpe: 8).load(.sessionRPE)?.load == 8 * minutes)
+            #expect(session(training(minutes: minutes)).load(.minutes)?.load == minutes)
+        }
     }
 }

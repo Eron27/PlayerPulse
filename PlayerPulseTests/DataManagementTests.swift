@@ -177,18 +177,20 @@ struct HealthWithoutPlayerPulseTests {
 
 // MARK: - Löschen / Ausblenden
 
+/// Seit 5.6 an `ActivitySession.Source` (E29).
 struct WorkoutSourceTests {
-    /// Löschen nur, was PlayerPulse selbst erstellt hat – alles andere nur ausblenden.
+    /// Aus Apple Health löschen nur, was PlayerPulse selbst erstellt hat – alles andere nur ausblenden.
+    /// Spiele ohne Uhr (manuell) löscht die Spiele-Liste im eigenen Speicher, nie über Health.
     @Test func onlyPlayerPulseWorkoutsCanBeDeleted() {
-        #expect(HistoricalWorkout.Source.playerPulse.canDelete)
-        #expect(!HistoricalWorkout.Source.appleWatch.canDelete)
-        #expect(!HistoricalWorkout.Source.other.canDelete)
+        #expect(ActivitySession.Source.playerPulse.canDelete)
+        #expect(!ActivitySession.Source.appleWatch.canDelete)
+        #expect(!ActivitySession.Source.otherApp.canDelete)
+        #expect(!ActivitySession.Source.manual.canDelete)
+        #expect(ActivitySession.Source.allCases.filter(\.canDelete) == [.playerPulse])
     }
 
     @Test func sourcesAreLabelled() {
-        #expect(HistoricalWorkout.Source.playerPulse.title == "PlayerPulse")
-        #expect(HistoricalWorkout.Source.appleWatch.title == "Apple Watch")
-        #expect(HistoricalWorkout.Source.other.title == "andere App")
+        #expect(ActivitySession.Source.allCases.map(\.title) == ["PlayerPulse", "Apple Watch", "andere App", "manuell"])
     }
 }
 
@@ -222,51 +224,56 @@ struct PlayerPulseOwnershipTests {
     }
 }
 
-struct HealthHistoryExcludingTests {
-    private func history() -> HealthHistory {
-        HealthHistory(workouts: [workout(3), workout(2, sport: .football), workout(1)], sleepHours: series(0...3, 8),
-                      restingHR: series(0...3, 50), hrv: series(0...3, 60), vo2max: series([5], 45), exerciseMinutes: series(0...3, 30))
-    }
+/// Ausblenden seit 5.6 im merge (`hidden`), statt `HealthHistory.excluding`.
+struct HiddenSessionTests {
+    private let full = [workout(3), workout(2, sport: .football), workout(1)]
 
-    /// Nur die Workouts werden gefiltert; Reihenfolge bleibt, Tageswerte bleiben unverändert.
+    /// Nur die ausgeblendete Einheit fällt weg; Reihenfolge der übrigen bleibt.
     @Test func excludesOnlyHiddenWorkouts() {
-        let full = history()
-        let hidden = full.workouts[1].id
-        let filtered = full.excluding([hidden])
-        #expect(filtered.workouts.map(\.id) == [full.workouts[0].id, full.workouts[2].id])
-        #expect(filtered.sleepHours == full.sleepHours && filtered.restingHR == full.restingHR && filtered.hrv == full.hrv)
-        #expect(filtered.vo2max == full.vo2max && filtered.exerciseMinutes == full.exerciseMinutes)
+        #expect(merged(history: full, hidden: [full[1].id]).map(\.id) == [full[0].id, full[2].id])
     }
 
     /// Leere Menge oder unbekannte IDs ändern nichts.
     @Test func emptyOrUnknownIdsChangeNothing() {
-        let full = history()
-        #expect(full.excluding([]).workouts == full.workouts)
-        #expect(full.excluding([UUID()]).workouts == full.workouts)
+        #expect(merged(history: full, hidden: []).map(\.id) == full.map(\.id))
+        #expect(merged(history: full, hidden: [UUID()]).map(\.id) == full.map(\.id))
     }
 
-    /// Ausgeblendet zählt nirgends: weder in der Minuten-Belastung noch in der Basislinie.
+    /// Ausgeblendet zählt nirgends: weder in der Minuten-Belastung noch in der Basislinie oder „Diese Woche“.
     @Test func hiddenWorkoutLeavesLoadAndBaseline() {
         let steady = (0...34).map { workout($0, minutes: 45) }
         let extra = workout(1, minutes: 300, sport: .other, source: .other) // z. B. fälschlich erfasste Radtour
-        let history = HealthHistory(workouts: (steady + [extra]).sorted { $0.start < $1.start })
-        let visible = history.excluding([extra.id])
+        let all = merged(history: steady + [extra])
+        let visible = merged(history: steady + [extra], hidden: [extra.id])
 
-        let load = { (h: HealthHistory) in FootballLoad(trainings: [], ratings: [:], matches: [], history: h.workouts, now: now, calendar: berlin) }
-        #expect(load(history).minutes?.acute == Double(7 * 45 + 300))
+        let load = { (s: [ActivitySession]) in FootballLoad(sessions: s, now: now, calendar: berlin) }
+        #expect(load(all).minutes?.acute == Double(7 * 45 + 300))
         #expect(load(visible).minutes?.acute == Double(7 * 45))
         #expect(load(visible).primary?.status == .normal)
 
-        let baseline = { (h: HealthHistory) in AthleteBaseline(history: h, window: .days30, now: now, calendar: berlin) }
-        #expect(baseline(history).sessions == 31)
+        let baseline = { (s: [ActivitySession]) in AthleteBaseline(sessions: s, health: HealthHistory(), window: .days30, now: now, calendar: berlin) }
+        #expect(baseline(all).sessions == 31)
         #expect(baseline(visible).sessions == 30)
+        #expect(WeekSummary(sessions: all, now: now, calendar: berlin).sessions == WeekSummary(sessions: visible, now: now, calendar: berlin).sessions + 1)
+    }
+
+    /// Eine ausgeblendete eigene Einheit fällt ebenso weg – auch aus HF- und Session-RPE-Belastung.
+    @Test func hiddenPlayerPulseSessionLeavesEveryMetric() {
+        let own = training(1)
+        let ratings = [own.id: TrainingFeedback.rating(own.id, 8, date: own.date)]
+        let visible = FootballLoad(sessions: merged([own], ratings: ratings), now: now, calendar: berlin)
+        #expect(visible.sessionRPE.acute == 720 && visible.heartRate.acute == 100 && visible.minutes?.acute == 90)
+        let hidden = FootballLoad(sessions: merged([own], ratings: ratings, hidden: [own.id]), now: now, calendar: berlin)
+        #expect(hidden.sessions == 0 && hidden.sessionRPE.historyDays == 0 && hidden.heartRate.historyDays == 0 && hidden.minutes == nil)
     }
 }
 
-/// Historie-Liste: PlayerPulse-Einheiten live aus den Trainings, alle anderen Health-Workouts aus der Historie – jede einmal.
+/// Historie-Liste (seit 5.6 aus `ActivitySession.merge`, `matches: []` wie in HistoryView): PlayerPulse-Einheiten live aus den
+/// Trainings, alle anderen Health-Workouts aus der Historie – jede einmal. Die Liste zeigt neueste zuerst (umgekehrt).
 struct HistoryEntryListTests {
-    private func list(_ trainings: [Training], _ history: [HistoricalWorkout], hidden: Set<UUID> = [], showHidden: Bool = false) -> [HistoryEntry] {
-        HistoryEntry.list(trainings: trainings, history: history, hidden: hidden, showHidden: showHidden)
+    private func list(_ trainings: [Training], _ history: [HistoricalWorkout], hidden: Set<UUID> = [], showHidden: Bool = false) -> [ActivitySession] {
+        // Wie HistoryView: Ausgeblendete nur mit „Ausgeblendete zeigen“ – sonst fallen sie im merge weg.
+        Array(merged(trainings, history: history, hidden: showHidden ? [] : hidden).reversed())
     }
 
     /// Dieselbe PlayerPulse-Einheit steht in Trainings UND Historie → ein Eintrag (aus den Trainings); fremde aus der Historie.
@@ -277,8 +284,8 @@ struct HistoryEntryListTests {
         let run = workout(3), other = workout(0, sport: .other, source: .other)
         let entries = list([own], [run, ownInHistory, other])
         #expect(entries.map(\.id) == [other.id, own.id, run.id])
-        #expect(entries.map(\.source) == [.other, .playerPulse, .appleWatch])
-        #expect(entries[1].training?.id == own.id && entries[1].workout == nil)
+        #expect(entries.map(\.source) == [.otherApp, .playerPulse, .appleWatch])
+        #expect(entries[1].workoutID == own.id && entries[1].title == own.type.title) // aus dem Training, nicht aus der Historie
     }
 
     /// PlayerPulse-Workout nur in der Historie (Trainings noch nicht geladen) → nicht doppelt als fremdes Workout.
@@ -300,7 +307,7 @@ struct HistoryEntryListTests {
         #expect(list([own], [run, ride], hidden: hidden).map(\.id) == [run.id])
         let all = list([own], [run, ride], hidden: hidden, showHidden: true)
         #expect(all.map(\.id) == [own.id, run.id, ride.id])
-        #expect(all.map(\.isHidden) == [true, false, true])
+        #expect(all.map { hidden.contains($0.id) } == [true, false, true])
     }
 }
 

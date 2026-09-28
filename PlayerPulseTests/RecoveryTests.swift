@@ -549,13 +549,16 @@ struct LoadFactorTests {
         #expect(try #require(load(window + older, ratings: tooFew)).detail.contains("HF-Belastung"))
     }
 
-    /// Keine Einheiten, Einheiten ohne HF und ohne Bewertung, zu kurze Historie → Faktor fehlt (nie 0).
-    @Test func missingLoadDataMeansNoFactor() {
+    /// Keine Einheiten, zu kurze Historie → Faktor fehlt (nie 0). Einheiten ohne HF und ohne Bewertung haben seit 5.6 (E29)
+    /// trotzdem ihre Dauer: dann tragen Trainingsminuten den Faktor – nie eine HF- oder Session-RPE-„0“.
+    @Test func missingLoadDataMeansNoFactor() throws {
         #expect(load([]) == nil)
-        #expect(load((0...34).map { training($0, load: nil) }) == nil)
         #expect(load((0...9).map { training($0) }) == nil)
+        let unmeasured = try #require(load((0...34).map { training($0, load: nil) }))
+        #expect(unmeasured.detail.contains("(Trainingsminuten)"))
+        #expect(!unmeasured.detail.contains("HF-Belastung") && !unmeasured.detail.contains("Session-RPE"))
         let r = readiness((0...34).map { training($0, load: nil) }, health: health(), wellness: wellness())
-        #expect(r.missing == [.load, .feel])
+        #expect(r.missing == [.feel])
         #expect(r.score == 100)
     }
 
@@ -975,11 +978,18 @@ struct ManualMatchTests {
         let kickoff = now.addingTimeInterval(-12 * 3600)
         let manual = MatchRecord(date: kickoff, minutesPlayed: 90, sessionMinutes: 100, rpe: 9)
         // 90-min-Aufzeichnungen: endet 1 min nach Beginn des Aufwärmens / startet am Anstoß / startet 1 min vor dem Abpfiff.
+        // Seit 5.6 wird die Aufzeichnung dadurch zum Spiel (Art aus dem Spiel-Formular) und übernimmt die Spiel-RPE, wenn sie
+        // selbst unbewertet ist: gleich wie dieselbe Aufzeichnung als bewertetes Spiel – ohne zweite Einheit.
         for offset in [-Readiness.warmupBeforeKickoff - 89 * 60, 0, Readiness.manualMatchDuration - 60] {
-            let watch = Training(id: UUID(), date: kickoff.addingTimeInterval(offset), duration: 90 * 60, distance: 0, energy: 0,
-                                 averageHR: nil, maxHR: nil, session: SessionMetadata(type: .training, load: nil))
+            func watch(_ type: SessionType) -> Training {
+                Training(id: UUID(), date: kickoff.addingTimeInterval(offset), duration: 90 * 60, distance: 0, energy: 0,
+                         averageHR: nil, maxHR: nil, session: SessionMetadata(type: type, load: nil))
+            }
+            let asTraining = watch(.training), asMatch = watch(.match)
             let ratings = rate(early, 5)
-            #expect(try load([manual], trainings: early + [watch], ratings: ratings) == load([], trainings: early + [watch], ratings: ratings), "\(offset)")
+            let ratedMatch = ratings.merging([asMatch.id: .rating(asMatch.id, 9, date: asMatch.date, source: .phone)]) { $1 }
+            #expect(try load([manual], trainings: early + [asTraining], ratings: ratings) == load([], trainings: early + [asMatch], ratings: ratedMatch), "\(offset)")
+            #expect(merged(early + [asTraining], ratings: ratings, matches: [manual]).count == early.count + 1, "\(offset)")
         }
         // Endet 1 min vor dem Aufwärmen → eigenständiges Training, kein Duplikat.
         let apart = Training(id: UUID(), date: kickoff.addingTimeInterval(-Readiness.warmupBeforeKickoff - 91 * 60), duration: 90 * 60, distance: 0,
@@ -995,8 +1005,12 @@ struct ManualMatchTests {
         let manual = try load([match(kickoffHoursAgo: 96, sessionMinutes: 120, rpe: 9)], ratings: ratings)
         #expect(manual.detail.contains("Session-RPE"))
         #expect(manual.score < without.score)
-        let linked = try load([match(kickoffHoursAgo: 96, sessionMinutes: 120, rpe: 9, workoutID: UUID())], ratings: ratings)
+        // Verknüpft mit einer bewerteten Aufzeichnung (Tag 4, > 72 h her): deren RPE gilt, keine zweite Einheit.
+        let linked = try load([match(kickoffHoursAgo: 96, sessionMinutes: 120, rpe: 9, workoutID: early[4].id)], ratings: ratings)
         #expect(linked == without)
+        // Aufzeichnung fehlt: seit 5.6 zählt das Spiel dann selbst – wie ein Spiel ohne Uhr.
+        let orphan = try load([match(kickoffHoursAgo: 96, sessionMinutes: 120, rpe: 9, workoutID: UUID())], ratings: ratings)
+        #expect(orphan == manual)
     }
 
     /// Bewertungsanteil: Spiele ohne Uhr zählen mit – unbewertet senken sie ihn, bewertet heben sie ihn.
@@ -1018,8 +1032,10 @@ struct ManualMatchTests {
         let k = (1...20).first { Double(needed - 1 + $0) / Double(window.count + $0) >= FootballLoad.minimumRatedShare }!
         let rated = (1...k).map { manual($0 * 2 - 1, rpe: 6) }
         #expect(try load(rated, trainings: window, ratings: tooFew).detail.contains("Session-RPE"))
-        // Verknüpfte Spiele zählen nicht zum Anteil (das Workout ist schon eine Einheit).
-        let linked = rated.map { var m = $0; m.workoutID = UUID(); return m }
+        // Verknüpfte Spiele zählen nicht zusätzlich zum Anteil (das Workout ist schon eine Einheit) – hier mit bereits bewerteten
+        // Aufzeichnungen verknüpft, deren eigene RPE gilt. (Unbewertete Aufzeichnung + Spiel-RPE: SessionMergeTests.)
+        let linked = rated.enumerated().map { var m = $1; m.workoutID = window[$0].id; return m }
+        #expect(k <= needed - 1)
         #expect(try load(linked, trainings: window, ratings: tooFew).detail.contains("HF-Belastung"))
         #expect(try load(linked.map { var m = $0; m.rpe = nil; return m }, trainings: window, ratings: enough).detail.contains("Session-RPE"))
     }
@@ -1147,11 +1163,18 @@ struct MinutesLoadFallbackTests {
         #expect(load(history: enough) != nil)
     }
 
-    /// Nie gemischt: HF-Einheiten ohne eigenen Status fließen nicht in den Minuten-Quotienten ein.
+    /// Nie gemischt: Die HF-Belastung (300) von Einheiten ohne eigenen HF-Status fließt nicht in den Minuten-Quotienten ein.
+    /// Seit 5.6 (E29) zählen aber ihre MINUTEN mit (90 pro Einheit), wie bei jeder Einheit mit Dauer.
     @Test func minutesAreNeverMixedWithHeartRate() throws {
         let recentHR = (0...9).map { training($0, load: 300) } // < 2 Wochen: HF-Analyse ohne Status
         let factor = try #require(load(recentHR, history: steadyHistory))
-        #expect(factor.detail.contains("100 %") && factor.detail.contains("(Trainingsminuten)"))
+        #expect(factor.detail.contains("(Trainingsminuten)"))
+        let minutes = try #require(FootballLoad(trainings: recentHR, ratings: [:], matches: [], history: steadyHistory,
+                                                now: now, calendar: berlin).minutes)
+        #expect(minutes.acute == Double(7 * (90 + 60)))
+        // 7-Tage-Blöcke: nur Minuten (Tage 0–9 je 150, sonst 60) – mit HF (300) gemischt wären die Summen anders.
+        #expect(minutes.weeklyLoads == [420, 420, Double(3 * 150 + 4 * 60), 1050])
+        #expect(factor.detail.contains("\(try #require(minutes.percent)) %"))
     }
 
     /// Mehr Minuten als gewohnt senken wie jede andere Belastung.
@@ -1171,12 +1194,13 @@ struct MinutesLoadFallbackTests {
         #expect(factor.detail.contains("(Trainingsminuten)"))
     }
 
-    /// Belastungseintrag eines Health-Workouts: Minuten, eigene Messgröße; Fußball als Training, anderes individuell.
+    /// Belastungseintrag eines Health-Workouts: Minuten, eigene Messgröße, mit Quelle; Fußball als Training, anderes individuell.
     @Test func minutesEntryOfHistoricalWorkout() {
-        let football = LoadEntry.minutes(historical(2, minutes: 95, source: .other))
-        #expect(football == LoadEntry(date: day(2, 18), load: 95, type: .training, metric: .minutes))
-        #expect(LoadEntry.minutes(historical(2, source: .playerPulse)).type == .training)
-        #expect(LoadEntry.minutes(historical(2, sport: .running)).type == .individual)
-        #expect(LoadEntry.minutes(historical(2, sport: .other)).type == .individual)
+        func minutes(_ workout: HistoricalWorkout) -> LoadEntry? { ActivitySession(workout: workout, rating: nil).load(.minutes) }
+        let workout = historical(2, minutes: 95, source: .other)
+        #expect(minutes(workout) == LoadEntry(date: day(2, 18), load: 95, type: .training, metric: .minutes, source: .otherApp, sessionID: workout.id))
+        #expect(minutes(historical(2))?.source == .appleWatch)
+        #expect(minutes(historical(2, sport: .running))?.type == .individual)
+        #expect(minutes(historical(2, sport: .other))?.type == .individual)
     }
 }

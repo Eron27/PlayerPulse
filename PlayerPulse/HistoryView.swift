@@ -1,26 +1,5 @@
 import SwiftUI
 
-/// Eine Zeile der Historie: PlayerPulse-Einheit (live aus TrainingStore) oder anderes Health-Workout.
-nonisolated struct HistoryEntry: Identifiable {
-    let id: UUID
-    let date: Date
-    let training: Training?
-    let workout: HistoricalWorkout?
-    let isHidden: Bool
-
-    var source: HistoricalWorkout.Source { training != nil ? .playerPulse : workout?.source ?? .other }
-
-    /// PlayerPulse-Einheiten aus `trainings`, andere Health-Workouts aus der (deduplizierten) Historie; Ausgeblendete nur
-    /// mit `showHidden`. Neueste zuerst.
-    static func list(trainings: [Training], history: [HistoricalWorkout], hidden: Set<UUID>, showHidden: Bool) -> [HistoryEntry] {
-        let own = Set(trainings.map(\.id))
-        let entries = trainings.map { HistoryEntry(id: $0.id, date: $0.date, training: $0, workout: nil, isHidden: hidden.contains($0.id)) }
-            + history.filter { $0.source != .playerPulse && !own.contains($0.id) }
-            .map { HistoryEntry(id: $0.id, date: $0.start, training: nil, workout: $0, isHidden: hidden.contains($0.id)) }
-        return entries.filter { showHidden || !$0.isHidden }.sorted { $0.date > $1.date }
-    }
-}
-
 struct HistoryView: View {
     let store: TrainingStore
     let health: HealthHistoryStore
@@ -32,12 +11,12 @@ struct HistoryView: View {
 
     /// Löschen immer erst nach Bestätigung.
     private enum PendingDeletion: Identifiable {
-        case training(Training)
+        case session(ActivitySession)
         case match(MatchRecord)
 
         var id: UUID {
             switch self {
-            case .training(let training): training.id
+            case .session(let session): session.id
             case .match(let match): match.id
             }
         }
@@ -45,8 +24,13 @@ struct HistoryView: View {
 
     var body: some View {
         let hidden = HiddenWorkouts.shared.hidden
-        let entries = HistoryEntry.list(trainings: store.trainings, history: health.history.workouts, hidden: hidden, showHidden: showHidden)
         let matches = MatchStore.shared.matches.values.sorted { $0.date > $1.date }
+        // Aufzeichnungen aller Quellen, verknüpft wie in der Übersicht (E29), neueste zuerst. Spiele ohne Uhr stehen darunter
+        // in ihrer eigenen, bearbeitbaren Liste.
+        let entries = ActivitySession.merge(trainings: store.trainings, workouts: health.history.workouts, matches: matches,
+                                            ratings: FeedbackStore.shared.feedback, hidden: showHidden ? [] : hidden)
+            .filter { $0.source != .manual }
+            .reversed()
         NavigationStack {
             DataContainer(store: store, health: health) {
                 if entries.isEmpty && matches.isEmpty {
@@ -58,10 +42,10 @@ struct HistoryView: View {
                 } else {
                     List {
                         Section {
-                            ForEach(entries) { entry in
-                                row(entry)
-                                    .opacity(entry.isHidden ? 0.5 : 1)
-                                    .swipeActions { actions(entry) }
+                            ForEach(entries) { session in
+                                SessionRow(session: session)
+                                    .opacity(hidden.contains(session.id) ? 0.5 : 1)
+                                    .swipeActions { actions(session, isHidden: hidden.contains(session.id)) }
                             }
                         } footer: {
                             Text("Löschen kann PlayerPulse nur eigene Einheiten. Workouts anderer Apps lassen sich ausblenden – sie bleiben in Apple Health.")
@@ -98,7 +82,7 @@ struct HistoryView: View {
                 Button("Löschen", role: .destructive) { delete(deletion) }
             } message: { deletion in
                 switch deletion {
-                case .training:
+                case .session:
                     Text("Workout und GPS-Route werden aus Apple Health gelöscht, deine Bewertung aus PlayerPulse. Herzfrequenz- und Energiewerte bleiben in Apple Health. Eine parallel aufgezeichnete Kopie (z. B. Workout-App) erscheint danach hier. Das lässt sich nicht rückgängig machen.")
                 case .match:
                     Text("Der Eintrag wird aus PlayerPulse gelöscht. Das lässt sich nicht rückgängig machen.")
@@ -113,31 +97,22 @@ struct HistoryView: View {
     }
 
     @ViewBuilder
-    private func row(_ entry: HistoryEntry) -> some View {
-        if let training = entry.training {
-            TrainingRow(training: training, rpe: FeedbackStore.shared.feedback[training.id]?.rpe)
-        } else if let workout = entry.workout {
-            WorkoutRow(workout: workout, rpe: FeedbackStore.shared.feedback[workout.id]?.rpe)
-        }
-    }
-
-    @ViewBuilder
-    private func actions(_ entry: HistoryEntry) -> some View {
-        if entry.isHidden {
-            Button("Einblenden") { HiddenWorkouts.shared.show(entry.id) }
+    private func actions(_ session: ActivitySession, isHidden: Bool) -> some View {
+        if isHidden {
+            Button("Einblenden") { HiddenWorkouts.shared.show(session.id) }
                 .tint(.green)
         } else {
-            if let training = entry.training, entry.source.canDelete {
-                Button("Löschen", role: .destructive) { pending = .training(training) }
+            if session.source.canDelete {
+                Button("Löschen", role: .destructive) { pending = .session(session) }
             }
-            Button("Ausblenden") { HiddenWorkouts.shared.hide(entry.id) }
+            Button("Ausblenden") { HiddenWorkouts.shared.hide(session.id) }
                 .tint(.gray)
         }
     }
 
     private func title(_ deletion: PendingDeletion?) -> String {
         switch deletion {
-        case .training(let training): "\(training.type.title) vom \(training.date.formatted(date: .abbreviated, time: .shortened)) löschen?"
+        case .session(let session): "\(session.title) vom \(session.start.formatted(date: .abbreviated, time: .shortened)) löschen?"
         case .match(let match): "Spiel vom \(match.date.formatted(date: .abbreviated, time: .shortened)) löschen?"
         case nil: ""
         }
@@ -147,10 +122,10 @@ struct HistoryView: View {
         switch deletion {
         case .match(let match):
             MatchStore.shared.delete(match.id)
-        case .training(let training):
+        case .session(let session):
             Task {
                 do {
-                    try await store.delete(training.id)
+                    try await store.delete(session.id)
                     await health.load(force: true)
                 } catch {
                     deletionError = "Apple Health hat das Löschen abgelehnt (\(error.localizedDescription)). Du kannst die Einheit in der Health-App löschen oder hier ausblenden."
@@ -160,39 +135,49 @@ struct HistoryView: View {
     }
 }
 
-/// Workout einer anderen Quelle (Apple Watch, andere App) – nur gelesen. Fußball lässt sich per RPE bewerten (E12),
-/// damit Session-RPE auch ohne PlayerPulse-Aufzeichnung die Hauptbelastung sein kann.
-private struct WorkoutRow: View {
-    let workout: HistoricalWorkout
-    let rpe: Int?
+/// Eine Aufzeichnung – PlayerPulse, Apple Watch oder andere App. Fußball lässt sich per RPE bewerten (E12), damit
+/// Session-RPE auch ohne PlayerPulse-Aufzeichnung die Hauptbelastung sein kann. Jede Zahl trägt ihre Quelle.
+private struct SessionRow: View {
+    let session: ActivitySession
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(workout.activityName).font(.headline)
-                SourceBadge(source: workout.source)
-                Spacer()
-                if let entry = LoadEntry.sessionRPE(workout, rpe: rpe) {
-                    VStack(alignment: .trailing) {
-                        Text(Format.load(entry.load)).font(.title3.bold().monospacedDigit()).foregroundStyle(.green)
-                        Text("Session-RPE").font(.caption2).foregroundStyle(.secondary)
-                    }
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Label(session.title, systemImage: session.kind.sessionType.symbol).font(.headline)
+                    SourceBadge(source: session.source)
+                }
+                Text(session.start.formatted(.dateTime.weekday(.wide).day().month().year().hour().minute()))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text([
+                    session.duration.map(Format.minutes),
+                    session.distance.map(Format.km),
+                    session.energy.map { "\(Int($0)) kcal" },
+                    session.heartRate?.average.map { "Ø \(Format.bpm($0))" },
+                ].compactMap { $0 }.joined(separator: " · "))
+                .font(.footnote.monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                if session.kind.isFootball {
+                    RatingMenu(id: session.id, date: session.start, type: session.kind.sessionType, current: session.rating?.rpe)
+                        .padding(.top, 2)
                 }
             }
-            Text(workout.start.formatted(.dateTime.weekday(.wide).day().month().year().hour().minute()))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Text([
-                Format.minutes(workout.duration),
-                workout.distance.map(Format.km),
-                workout.energy.map { "\(Int($0)) kcal" },
-            ].compactMap { $0 }.joined(separator: " · "))
-            .font(.footnote.monospacedDigit())
-            if workout.sport == .football {
-                RatingMenu(id: workout.id, date: workout.start, type: .training, current: rpe)
-                    .padding(.top, 2)
+            Spacer()
+            // Hauptzahl Session-RPE; ohne Bewertung bei PlayerPulse-Einheiten die HF-Belastung.
+            let sessionRPE = session.load(.sessionRPE)
+            if sessionRPE != nil || session.source == .playerPulse {
+                VStack(alignment: .trailing) {
+                    Text(Format.load(sessionRPE?.load ?? session.heartRate?.load))
+                        .font(.title3.bold().monospacedDigit())
+                        .foregroundStyle(sessionRPE == nil ? Color.secondary : Color.green)
+                    Text(sessionRPE == nil ? "HF-Belastung" : "Session-RPE")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.vertical, 4)
@@ -200,7 +185,7 @@ private struct WorkoutRow: View {
 }
 
 private struct SourceBadge: View {
-    let source: HistoricalWorkout.Source
+    let source: ActivitySession.Source
 
     var body: some View {
         Text(source.title)
@@ -230,56 +215,11 @@ private struct MatchRow: View {
                 .font(.footnote)
             }
             Spacer()
-            if let load = match.sessionRPE?.load {
+            if let load = ActivitySession(match: match).load(.sessionRPE)?.load {
                 VStack(alignment: .trailing) {
                     Text(Format.load(load)).font(.title3.bold().monospacedDigit()).foregroundStyle(.green)
                     Text("Session-RPE").font(.caption2).foregroundStyle(.secondary)
                 }
-            }
-        }
-        .padding(.vertical, 4)
-    }
-}
-
-private struct TrainingRow: View {
-    let training: Training
-    /// Eigene Einschätzung; fehlt bei älteren oder nicht bewerteten Einheiten.
-    let rpe: Int?
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Label(training.type.title, systemImage: training.type.symbol).font(.headline)
-                    SourceBadge(source: .playerPulse)
-                }
-                Text(training.date.formatted(.dateTime.weekday(.wide).day().month().year().hour().minute()))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Text([
-                    Format.minutes(training.duration),
-                    Format.km(training.distance),
-                    "\(Int(training.energy)) kcal",
-                    "Ø \(Format.bpm(training.averageHR))",
-                ].joined(separator: " · "))
-                .font(.footnote.monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                RatingMenu(id: training.id, date: training.date, type: training.type, current: rpe)
-                    .padding(.top, 2)
-            }
-            Spacer()
-            // Hauptzahl Session-RPE; ohne Bewertung die HF-Belastung – immer mit ihrer Quelle beschriftet.
-            let sessionRPE = LoadEntry.sessionRPE(training, rpe: rpe)
-            VStack(alignment: .trailing) {
-                Text(Format.load(sessionRPE?.load ?? training.load))
-                    .font(.title3.bold().monospacedDigit())
-                    .foregroundStyle(sessionRPE == nil ? Color.secondary : Color.green)
-                Text(sessionRPE == nil ? "HF-Belastung" : "Session-RPE")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 4)

@@ -33,7 +33,7 @@ extension Training {
     }
 }
 
-/// Umfang der laufenden Kalenderwoche (Mo–So) aus ALLEN Health-Workouts – funktioniert ohne PlayerPulse-Einheit.
+/// Umfang der laufenden Kalenderwoche (Mo–So) aus ALLEN Einheiten – funktioniert ohne PlayerPulse-Einheit.
 /// Pro Tag Minuten (neutraler Umfang, keine Belastung); Belastung und Status: siehe FootballLoad.
 nonisolated struct WeekSummary {
     struct Day {
@@ -47,17 +47,18 @@ nonisolated struct WeekSummary {
     let distance: Double
     let days: [Day]
 
-    init(workouts: [HistoricalWorkout], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
+    /// Zeit nur aus bekannter Dauer, Distanz nur aus gemessener – nie geschätzt.
+    init(sessions all: [ActivitySession], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
         let start = calendar.dateInterval(of: .weekOfYear, for: now)!.start
         let end = calendar.date(byAdding: .weekOfYear, value: 1, to: start)!
-        let current = workouts.filter { $0.start >= start && $0.start < end }
+        let current = all.filter { $0.start >= start && $0.start < end }
 
         sessions = current.count
-        duration = current.reduce(0) { $0 + $1.duration }
+        duration = current.compactMap(\.minutes).reduce(0, +) * 60
         distance = current.compactMap(\.distance).reduce(0, +)
         days = (0..<7).map { offset in
             let day = calendar.date(byAdding: .day, value: offset, to: start)!
-            return Day(date: day, minutes: current.filter { calendar.isDate($0.start, inSameDayAs: day) }.reduce(0) { $0 + $1.duration / 60 })
+            return Day(date: day, minutes: current.filter { calendar.isDate($0.start, inSameDayAs: day) }.compactMap(\.minutes).reduce(0, +))
         }
     }
 }

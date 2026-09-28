@@ -64,14 +64,16 @@ nonisolated struct AthleteBaseline {
     /// nil im 30-Tage-Fenster oder mit weniger als 2 Werten.
     let vo2maxChange: Double?
 
-    init(history: HealthHistory, window: BaselineWindow, now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
+    /// `sessions` = alle Einheiten (ActivitySession.merge), `health` = Tagesreihen aus Apple Health.
+    init(sessions all: [ActivitySession], health: HealthHistory, window: BaselineWindow,
+         now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
         let days = DayCounter(now: now, calendar: calendar)
         let inWindow = { (date: Date) -> Bool in
             guard let age = days.age(date) else { return false } // Zukunft zählt nie
             return window.days.map { age < $0 } ?? true
         }
-        let workouts = history.workouts.filter { inWindow($0.start) }
-        let series = [history.sleepHours, history.restingHR, history.hrv, history.exerciseMinutes, history.vo2max]
+        let workouts = all.filter { inWindow($0.start) }
+        let series = [health.sleepHours, health.restingHR, health.hrv, health.exerciseMinutes, health.vo2max]
             .map { $0.filter { inWindow($0.date) && $0.value.isFinite } }
         let oldest = (workouts.map(\.start) + series.flatMap { $0.map(\.date) }).compactMap(days.age).max()
 
@@ -80,14 +82,16 @@ nonisolated struct AthleteBaseline {
         trainingDays = workouts.compactMap { days.age($0.start) }.max().map { $0 + 1 } ?? 0
         sessions = workouts.count
         sessionsBySport = Dictionary(grouping: workouts, by: \.sport).mapValues(\.count)
-        let totalMinutes = workouts.reduce(0) { $0 + $1.duration / 60 }
+        // Minuten nur aus bekannter Dauer (Spiel ohne Uhr ohne Dauer zählt als Einheit, nicht als 0 Minuten).
+        let timed = workouts.compactMap(\.minutes)
+        let totalMinutes = timed.reduce(0, +)
         let weeks = Double(trainingDays) / 7
         let enoughHistory = trainingDays >= Self.minimumTrainingDays
         sessionsPerWeek = enoughHistory ? Double(sessions) / weeks : nil
         minutesPerWeek = enoughHistory ? totalMinutes / weeks : nil
-        averageSessionMinutes = sessions > 0 ? totalMinutes / Double(sessions) : nil
+        averageSessionMinutes = timed.isEmpty ? nil : totalMinutes / Double(timed.count)
         months = Dictionary(grouping: workouts) { calendar.dateInterval(of: .month, for: $0.start)?.start ?? $0.start }
-            .map { Month(month: $0.key, sessions: $0.value.count, minutes: $0.value.reduce(0) { $0 + $1.duration / 60 }) }
+            .map { Month(month: $0.key, sessions: $0.value.count, minutes: $0.value.compactMap(\.minutes).reduce(0, +)) }
             .sorted { $0.month < $1.month }
         sleep = Self.range(series[0])
         restingHR = Self.range(series[1])
@@ -132,12 +136,12 @@ nonisolated struct WeekComparison: Equatable {
 
     /// Trainingsminuten der letzten 7 Tage (alle Workouts) gegen die 90 Tage DAVOR – unabhängig vom gewählten Fenster,
     /// die aktuelle Woche verwässert ihren eigenen Vergleichswert nicht.
-    static func current(history: HealthHistory, now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) -> WeekComparison? {
+    static func current(sessions: [ActivitySession], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) -> WeekComparison? {
         guard let weekAgo = calendar.date(byAdding: .day, value: -7, to: now),
-              let usual = AthleteBaseline(history: history, window: .days90, now: weekAgo, calendar: calendar).minutesPerWeek,
+              let usual = AthleteBaseline(sessions: sessions, health: HealthHistory(), window: .days90, now: weekAgo, calendar: calendar).minutesPerWeek,
               usual > 0 else { return nil }
         let days = DayCounter(now: now, calendar: calendar)
-        let minutes = history.workouts.filter { days.age($0.start).map { $0 < 7 } ?? false }.reduce(0) { $0 + $1.duration / 60 }
+        let minutes = sessions.filter { days.age($0.start).map { $0 < 7 } ?? false }.compactMap(\.minutes).reduce(0, +)
         return WeekComparison(minutes: minutes, usual: usual)
     }
 

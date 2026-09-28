@@ -67,14 +67,17 @@ struct FootballLoadSelectionTests {
         #expect(load.shown?.metric == .sessionRPE)
     }
 
-    /// Ohne Bewertungen → HF (nur PlayerPulse-Einheiten), Session-RPE ist gar keine Kandidatin; ohne Historie keine Minuten.
+    /// Ohne Bewertungen → HF (nur PlayerPulse-Einheiten), Session-RPE ist gar keine Kandidatin.
+    /// Seit 5.6 (E29) zählen Minuten aus JEDER Einheit mit bekannter Dauer – auch aus PlayerPulse-Einheiten ohne Health-Historie;
+    /// nil nur ohne jede Einheit mit Dauer (z. B. nur Spiele ohne Uhr ohne Dauerangabe).
     @Test func withoutRatingsHeartRateIsPrimary() throws {
         let load = football(steady)
         #expect(load.ratedShare == 0)
-        #expect(load.minutes == nil)
-        #expect(load.candidates.map(\.metric) == [.heartRate])
+        #expect(load.minutes?.acute == Double(7 * 90))
+        #expect(load.candidates.map(\.metric) == [.heartRate, .minutes])
         #expect(try #require(load.primary).metric == .heartRate)
-        #expect(load.supplementary.isEmpty) // Session-RPE ohne Werte erscheint nicht als „0“
+        #expect(load.supplementary.map(\.metric) == [.minutes]) // Session-RPE ohne Werte erscheint nicht als „0“
+        #expect(football(matches: [manual(1, sessionMinutes: nil)]).minutes == nil)
     }
 
     /// HF ohne Status (zu kurz), Historie mit Status → Minuten sind Hauptbelastung, die kurze HF steht nur ergänzend da.
@@ -118,8 +121,9 @@ struct FootballLoadSelectionTests {
 struct FootballLoadManualMatchTests {
     /// Spiele ohne Uhr zählen als Einheiten – bewertet heben, unbewertet senken den Anteil.
     @Test func manualMatchesCountAsSessions() {
-        let load = football([training(5)], matches: [manual(1), manual(2, rpe: nil)])
-        #expect(load.manualMatches.count == 2)
+        let matches = [manual(1), manual(2, rpe: nil)]
+        #expect(Set(merged([training(5)], matches: matches).filter { $0.source == .manual }.map(\.id)) == Set(matches.map(\.id)))
+        let load = football([training(5)], matches: matches)
         #expect(load.sessions == 3)
         #expect(load.rated == 1)
     }
@@ -128,18 +132,28 @@ struct FootballLoadManualMatchTests {
     @Test func overlappingWatchRecordingIsNotCountedTwice() {
         let watch = Training(id: UUID(), date: day(2, 17), duration: 120 * 60, distance: 0, energy: 0, averageHR: nil, maxHR: nil,
                              session: SessionMetadata(type: .match, load: 300))
-        let load = football([watch], ratings: rate([watch], 8), matches: [manual(2, sessionMinutes: 100, rpe: 9)])
-        #expect(load.manualMatches.isEmpty)
+        let game = manual(2, sessionMinutes: 100, rpe: 9)
+        let sessions = merged([watch], ratings: rate([watch], 8), matches: [game])
+        #expect(sessions.map(\.id) == [watch.id] && sessions.first?.matchID == game.id)
+        let load = football([watch], ratings: rate([watch], 8), matches: [game])
         #expect(load.sessions == 1 && load.rated == 1)
         #expect(load.sessionRPE.acute == 8 * 120)
     }
 
-    /// Mit dem Workout verknüpft → das Workout zählt, der Datensatz nie zusätzlich.
+    /// Mit dem Workout verknüpft → das Workout zählt, der Datensatz nie zusätzlich. Die eigene Bewertung der Aufzeichnung (7)
+    /// gewinnt über die RPE aus dem Spiel-Formular (8) – Belastung = 7 × Dauer der Aufzeichnung.
+    /// Fehlt die verknüpfte Aufzeichnung (gelöscht, nicht synchronisiert), zählt das Spiel seit 5.6 selbst (Fensterregel/eigenständig).
     @Test func linkedMatchIsNotASession() {
-        let load = football([training(5)], matches: [manual(1, workoutID: UUID())])
-        #expect(load.manualMatches.isEmpty)
-        #expect(load.sessions == 1)
-        #expect(load.sessionRPE.acute == 0)
+        let own = training(5)
+        let linked = manual(1, workoutID: own.id)
+        #expect(merged([own], matches: [linked]).map(\.id) == [own.id])
+        let load = football([own], ratings: rate([own], 7), matches: [linked])
+        #expect(load.sessions == 1 && load.rated == 1)
+        #expect(load.sessionRPE.acute == Double(7 * 90)) // nicht 7 × 90 + 8 × 100
+
+        let orphan = manual(1, workoutID: UUID())
+        #expect(merged([own], matches: [orphan]).map(\.id) == [own.id, orphan.id])
+        #expect(football([own], matches: [orphan]).sessionRPE.acute == 8 * 100)
     }
 
     /// 28-Tage-Fenster für den Anteil: Tag 27 zählt, Tag 28 und künftige Einheiten nicht.
@@ -165,9 +179,13 @@ struct FootballLoadExternalTests {
     /// Session-RPE eines fremden Workouts: RPE × Workout-Dauer, als Training; ohne gültige Bewertung nil.
     @Test func sessionRPEEntryOfExternalWorkout() {
         let workout = external(2, minutes: 60)
-        #expect(LoadEntry.sessionRPE(workout, rpe: 6) == LoadEntry(date: workout.start, load: 360, type: .training, metric: .sessionRPE))
+        let rated = ActivitySession(workout: workout, rating: rateWorkouts([workout], 6)[workout.id])
+        #expect(rated.load(.sessionRPE)
+            == LoadEntry(date: workout.start, load: 360, type: .training, metric: .sessionRPE, source: .otherApp, sessionID: workout.id))
         for rpe in [nil, 0, 11] as [Int?] {
-            #expect(LoadEntry.sessionRPE(workout, rpe: rpe) == nil, "\(String(describing: rpe))")
+            var session = ActivitySession(workout: workout, rating: nil)
+            session.rating = rpe.map { ActivitySession.Rating(rpe: $0, source: .phone) }
+            #expect(session.load(.sessionRPE) == nil, "\(String(describing: rpe))")
         }
     }
 
@@ -198,19 +216,21 @@ struct FootballLoadExternalTests {
         #expect(try #require(load.shown).metric == .sessionRPE)
     }
 
-    /// Nur Fußball ist eine Fußballeinheit: ein bewerteter Lauf, eine PlayerPulse-Einheit in der Historie oder ein per
-    /// `including` ergänztes Spiel ohne Uhr zählen hier nicht (zusätzlich).
+    /// Nur Fußball ist eine Fußballeinheit: ein bewerteter Lauf oder die PlayerPulse-Einheit in der Historie zählen hier nicht
+    /// (zusätzlich); das Spiel ohne Uhr steht genau einmal da (früher per `including`, seit 5.6 im merge).
     @Test func onlyForeignFootballIsExternal() {
         let run = external(1, sport: .running)
         let ownTraining = training(2)
         let ownInHistory = HistoricalWorkout(id: ownTraining.id, start: ownTraining.date, duration: ownTraining.duration,
                                              sport: .football, activityName: "Fußball", source: .playerPulse)!
         let game = manual(3)
-        let history = HealthHistory(workouts: [run, ownInHistory]).including([game]).workouts
-        #expect(history.count == 3)
-        let load = football([ownTraining], ratings: rateWorkouts([run], 7), matches: [game], history: history)
+        let sessions = merged([ownTraining], ratings: rateWorkouts([run], 7), matches: [game], history: [run, ownInHistory])
+        #expect(sessions.map(\.id) == [game.id, ownTraining.id, run.id])
+        let load = football([ownTraining], ratings: rateWorkouts([run], 7), matches: [game], history: [run, ownInHistory])
         #expect(load.sessions == 2) // PlayerPulse-Einheit + Spiel ohne Uhr
         #expect(load.rated == 1)    // nur das Spiel
+        // Fußball-Belastung: der bewertete Lauf (7 × 60) darf nicht in die Session-RPE – sonst stiege sie, ohne dass der Lauf
+        // im Bewertungsanteil zählt.
         #expect(load.sessionRPE.acute == 800)
     }
 
@@ -218,8 +238,7 @@ struct FootballLoadExternalTests {
     @Test func matchWeekWithoutWatchFallsBackToMinutes() throws {
         let own = [training(2), training(5)]
         let games = [manual(1, rpe: nil), manual(4, rpe: nil)]
-        let history = HealthHistory(workouts: steadyHistory).including(games).workouts
-        let load = football(own, matches: games, history: history)
+        let load = football(own, matches: games, history: steadyHistory)
         #expect(load.sessions == 4 && load.measured == 2 && load.measuredShare == 0.5)
         #expect(!load.candidates.contains { $0.metric == .heartRate })
         #expect(try #require(load.primary).metric == .minutes)
@@ -266,13 +285,14 @@ struct FootballLoadExternalTests {
     }
 
     /// Spiel ohne Uhr + Aufzeichnung derselben Partie mit einer anderen App (z. B. Garmin → Health): Die Fensterregel (E20)
-    /// gilt auch gegen fremde Aufzeichnungen – dieselbe Partie zählt einmal (Aufzeichnung gewinnt, wie bei `including`).
+    /// gilt auch gegen fremde Aufzeichnungen – dieselbe Partie zählt einmal (Aufzeichnung gewinnt und wird seit 5.6 zum Spiel).
     @Test func manualMatchOverlappingForeignRecordingCountsOnce() {
         let game = manual(2, sessionMinutes: 100, rpe: 8)
         let recording = HistoricalWorkout(start: day(2, 17), duration: 120 * 60, sport: .football, activityName: "Fußball", source: .other)!
-        let history = HealthHistory(workouts: [recording]).including([game]).workouts
-        #expect(history.map(\.id) == [recording.id])
-        let load = football(ratings: rateWorkouts([recording], 8), matches: [game], history: history)
+        let sessions = merged(matches: [game], history: [recording])
+        #expect(sessions.map(\.id) == [recording.id])
+        #expect(sessions.first?.matchID == game.id && sessions.first?.kind == .match)
+        let load = football(ratings: rateWorkouts([recording], 8), matches: [game], history: [recording])
         #expect(load.sessions == 1)
         #expect(load.sessionRPE.acute == 8 * 120)
     }
@@ -291,16 +311,18 @@ struct FootballLoadDisplayTests {
         #expect(load.sessionRPE.metric == .sessionRPE && load.sessionRPE.acute == 630 + 760)
         #expect(load.heartRate.metric == .heartRate && load.heartRate.acute == 250)
         let minutes = try #require(load.minutes)
-        #expect(minutes.metric == .minutes && minutes.acute == 90 + 45)
+        // Minuten aller Einheiten mit Dauer: Training 90 + Lauf 45 + Spiel ohne Uhr 95 (E24, früher per `including`).
+        #expect(minutes.metric == .minutes && minutes.acute == 90 + 45 + 95)
     }
 
     /// Hauptwert Session-RPE, HF und Minuten nur ergänzend – jede Messgröße genau einmal.
+    /// Minuten seit 5.6 aus allen Einheiten: 7 × (90 PlayerPulse + 60 Lauf) = 1050 (früher nur die Historie: 420).
     @Test func supplementaryListsOtherMetricsOnce() throws {
         let load = football(steady, ratings: rate(steady, 5), history: steadyHistory)
         #expect(load.supplementary.map(\.metric) == [.heartRate, .minutes])
         let text = try #require(load.supplementaryText)
         #expect(text.contains("HF-Belastung 700"))
-        #expect(text.contains("Trainingsminuten 420 min"))
+        #expect(text.contains("Trainingsminuten 1050 min"))
         #expect(!text.contains("Session-RPE"))
     }
 
@@ -308,7 +330,7 @@ struct FootballLoadDisplayTests {
     @Test func incompleteSessionRPEIsMarked() throws {
         let load = football(steady, ratings: rate(steady.filter { $0.date >= day(6) }, 5))
         #expect(try #require(load.shown).metric == .heartRate)
-        #expect(load.supplementary.map(\.metric) == [.sessionRPE])
+        #expect(load.supplementary.map(\.metric) == [.sessionRPE, .minutes]) // Minuten seit 5.6 auch aus PlayerPulse-Einheiten
         #expect(try #require(load.supplementaryText).contains("Session-RPE 3150 (unvollständig)"))
     }
 

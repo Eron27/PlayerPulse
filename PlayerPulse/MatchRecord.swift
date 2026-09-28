@@ -19,6 +19,11 @@ nonisolated struct MatchRecord: Codable, Equatable, Identifiable {
     enum Result {
         case win, draw, loss
 
+        init?(teamGoals: Int?, goalsConceded: Int?) {
+            guard let teamGoals, let goalsConceded else { return nil }
+            self = teamGoals > goalsConceded ? .win : teamGoals == goalsConceded ? .draw : .loss
+        }
+
         var title: String {
             switch self {
             case .win: "Sieg"
@@ -107,8 +112,7 @@ nonisolated struct MatchRecord: Codable, Equatable, Identifiable {
     }
 
     var result: Result? {
-        guard let teamGoals, let goalsConceded else { return nil }
-        return teamGoals > goalsConceded ? .win : teamGoals == goalsConceded ? .draw : .loss
+        Result(teamGoals: teamGoals, goalsConceded: goalsConceded)
     }
 
     /// Unplausible Zahlen → nil, Texte getrimmt (leer → nil). So wird gespeichert.
@@ -130,13 +134,6 @@ nonisolated struct MatchRecord: Codable, Equatable, Identifiable {
         match.goalsConceded = within(goalsConceded, Self.scoreRange)
         match.rpe = within(rpe, TrainingFeedback.rpeRange)
         return match
-    }
-
-    /// Session-RPE nur ohne Watch-Workout (sonst zählt das Workout): RPE × Dauer inkl. Aufwärmen (E6).
-    var sessionRPE: LoadEntry? {
-        let match = sanitized
-        guard match.workoutID == nil, let rpe = match.rpe, let minutes = match.sessionMinutes else { return nil }
-        return LoadEntry(date: match.date, load: Double(rpe * minutes), type: match.type ?? .match, metric: .sessionRPE)
     }
 }
 

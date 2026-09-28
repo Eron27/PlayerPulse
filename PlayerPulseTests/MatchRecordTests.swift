@@ -21,6 +21,11 @@ private func analysis(_ matches: [MatchRecord], trainings: [Training] = [], rati
     LoadAnalysis(sessionRPE: trainings, ratings: ratings, matches: matches, now: now, calendar: berlin)
 }
 
+private extension MatchRecord {
+    /// Früher `MatchRecord.sessionRPE`; seit 5.6 die Session-RPE der Einheit „Spiel ohne Uhr“ (E29).
+    var sessionRPE: LoadEntry? { ActivitySession(match: self).load(.sessionRPE) }
+}
+
 // MARK: - Datensatz
 
 struct MatchRecordTests {
@@ -83,8 +88,9 @@ struct MatchRecordTests {
 
     /// Session-RPE = RPE × Dauer inkl. Aufwärmen, Datum = Anstoß, Art Spiel (bzw. Testspiel).
     @Test func sessionRPEIsRatingTimesSessionMinutes() throws {
-        let entry = try #require(MatchRecord(date: day(2), minutesPlayed: 90, sessionMinutes: 110, rpe: 8).sessionRPE)
-        #expect(entry == LoadEntry(date: day(2), load: 880, type: .match, metric: .sessionRPE))
+        let match = MatchRecord(date: day(2), minutesPlayed: 90, sessionMinutes: 110, rpe: 8)
+        let entry = try #require(match.sessionRPE)
+        #expect(entry == LoadEntry(date: day(2), load: 880, type: .match, metric: .sessionRPE, source: .manual, sessionID: match.id))
         #expect(MatchRecord(date: day(2), type: .friendly, sessionMinutes: 100, rpe: 6).sessionRPE?.type == .friendly)
         #expect(MatchRecord(date: day(2), type: .training, sessionMinutes: 100, rpe: 6).sessionRPE?.type == .match)
     }
@@ -118,9 +124,17 @@ struct MatchRecordTests {
         }
     }
 
-    /// Mit Watch aufgezeichnet (workoutID) → Belastung kommt vom Workout, der Datensatz liefert keine.
-    @Test func linkedMatchHasNoOwnLoad() {
-        #expect(MatchRecord(date: day(0), sessionMinutes: 100, rpe: 8, workoutID: UUID()).sessionRPE == nil)
+    /// Mit Watch aufgezeichnet (workoutID) → Belastung kommt vom Workout (Dauer 60 min, eigene RPE 6), der Datensatz liefert
+    /// keine eigene Einheit. Seit 5.6 im merge; die Spiel-RPE zählt nur, wenn die Aufzeichnung unbewertet ist.
+    @Test func linkedMatchHasNoOwnLoad() throws {
+        let watch = Training(id: UUID(), date: day(0, 14), duration: 60 * 60, distance: 0, energy: 0, averageHR: nil, maxHR: nil,
+                             session: SessionMetadata(type: .match, load: nil))
+        let match = MatchRecord(date: day(0), sessionMinutes: 100, rpe: 8, workoutID: watch.id)
+        let rated = merged([watch], ratings: [watch.id: .rating(watch.id, 6, date: watch.date)], matches: [match])
+        #expect(rated.map(\.id) == [watch.id])
+        #expect(rated.compactMap { $0.load(.sessionRPE)?.load } == [Double(6 * 60)])
+        let unrated = merged([watch], matches: [match])
+        #expect(unrated.compactMap { $0.load(.sessionRPE)?.load } == [Double(8 * 60)])
     }
 
     /// Was gespeichert wird (sanitized), ergibt dieselbe Belastung wie die Eingabe.
@@ -188,7 +202,8 @@ struct MatchLoadAnalysisTests {
         let linked = MatchRecord(date: day(0), sessionMinutes: 100, rpe: 8, workoutID: workout.id)
         #expect(analysis([linked], trainings: [workout], ratings: ratings).dailyLoads == analysis([], trainings: [workout], ratings: ratings).dailyLoads)
         #expect(analysis([linked], trainings: [workout], ratings: ratings).acute == 800)
-        #expect(analysis([linked]).historyDays == 0)
+        // Aufzeichnung fehlt (gelöscht, noch nicht synchronisiert): seit 5.6 zählt das Spiel dann selbst (Fensterregel/eigenständig).
+        #expect(analysis([linked]).acute == 800)
     }
 
     /// Zwei Spiele am selben Tag (z. B. Turnier) sind zwei Datensätze – beide zählen.

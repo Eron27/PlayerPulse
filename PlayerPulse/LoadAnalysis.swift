@@ -1,9 +1,9 @@
 import Foundation
 
 /// Messgrößen nie mischen: HF-Belastung (~250 für 90 min) und Session-RPE (8 × 90 = 720) haben verschiedene Skalen.
-nonisolated enum LoadMetric: Equatable {
-    case heartRate, sessionRPE
-    /// Trainingsminuten aller Workouts aus Apple Health – Volumen ohne Intensität, für die Zeit vor PlayerPulse.
+nonisolated enum LoadMetric: Equatable, CaseIterable {
+    case sessionRPE, heartRate
+    /// Trainingsminuten – Volumen ohne Intensität, für alle Workouts (auch aus der Zeit vor PlayerPulse).
     case minutes
 
     var title: String {
@@ -15,41 +15,15 @@ nonisolated enum LoadMetric: Equatable {
     }
 }
 
-/// Ein Belastungswert einer Einheit – trägt seine Messgröße, damit eine Analyse nur gleichartige Werte verrechnet.
+/// Ein Belastungswert einer Einheit – trägt Messgröße (= Berechnungsmethode) und Quelle, damit eine Analyse nur gleichartige
+/// Werte verrechnet und jeder Wert nachvollziehbar bleibt. Erzeugt über `ActivitySession.load(_:)`.
 nonisolated struct LoadEntry: Equatable {
     let date: Date
     let load: Double
     let type: SessionType
     let metric: LoadMetric
-}
-
-nonisolated extension LoadEntry {
-    /// Objektiv: HF-basierte Belastung (Edwards-TRIMP) von der Watch; nil ohne HF-Messung.
-    static func trimp(_ training: Training) -> LoadEntry? {
-        training.load.map { LoadEntry(date: training.date, load: $0, type: training.type, metric: .heartRate) }
-    }
-
-    /// Volumen: Minuten eines Workouts aus der Health-Historie (alle Sportarten; Nicht-Fußball als individuelle Einheit).
-    static func minutes(_ workout: HistoricalWorkout) -> LoadEntry {
-        LoadEntry(date: workout.start, load: workout.duration / 60, type: workout.sport == .football ? .training : .individual, metric: .minutes)
-    }
-
-    /// Subjektiv: Session-RPE (Foster) = RPE × Minuten; nil ohne gültige Bewertung.
-    /// Minuten = aktive Dauer der ganzen Einheit inkl. Aufwärmen (Standard: Workout-Dauer). `minutes` nur für Einheiten
-    /// ohne Uhr (eingegebene Dauer) – NICHT „Einsatzminuten“, die gehören zur Matchanalyse, nicht zur Belastung.
-    static func sessionRPE(_ training: Training, rpe: Int?, minutes: Double? = nil) -> LoadEntry? {
-        let minutes = minutes ?? training.duration / 60
-        // Plausibel: mehr als 0 bis 24 h. NaN/∞ oder Tippfehler würden sonst die Analyse beim Runden abstürzen lassen.
-        guard let rpe, TrainingFeedback.rpeRange.contains(rpe), minutes > 0, minutes <= 24 * 60 else { return nil }
-        return LoadEntry(date: training.date, load: Double(rpe) * minutes, type: training.type, metric: .sessionRPE)
-    }
-
-    /// Session-RPE für Fußball aus anderen Apps (z. B. Apple-Workout-App): RPE × Workout-Dauer; nil ohne gültige Bewertung.
-    static func sessionRPE(_ workout: HistoricalWorkout, rpe: Int?) -> LoadEntry? {
-        let minutes = workout.duration / 60
-        guard let rpe, TrainingFeedback.rpeRange.contains(rpe), minutes > 0, minutes <= 24 * 60 else { return nil }
-        return LoadEntry(date: workout.start, load: Double(rpe) * minutes, type: .training, metric: .sessionRPE)
-    }
+    var source: ActivitySession.Source?
+    var sessionID: UUID?
 }
 
 /// Belastungsstatus nach dem Acute:Chronic-Workload-Prinzip: Belastung der letzten 7 Tage (akut)
@@ -99,16 +73,9 @@ nonisolated struct LoadAnalysis {
     let change: Double?
     let status: Status?
 
-    /// Heutige Anzeige: HF-Belastung. Einheiten ohne HF-Messung zählen nicht (weder als 0 noch für die Historie).
-    init(_ trainings: [Training], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
-        self.init(entries: trainings.compactMap(LoadEntry.trimp), metric: .heartRate, now: now, calendar: calendar)
-    }
-
-    /// Session-RPE aus Watch-Einheiten + Spielen ohne Watch. Unbewertete Einheiten fehlen – eine Lücke, nie 0.
-    init(sessionRPE trainings: [Training], ratings: [UUID: TrainingFeedback], matches: [MatchRecord] = [],
-         now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
-        let entries = trainings.compactMap { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) } + matches.compactMap(\.sessionRPE)
-        self.init(entries: entries, metric: .sessionRPE, now: now, calendar: calendar)
+    /// Die Belastung der Einheiten in genau einer Messgröße. Einheiten ohne diese Messgröße fehlen – eine Lücke, nie 0.
+    init(sessions: [ActivitySession], metric: LoadMetric, now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
+        self.init(entries: sessions.compactMap { $0.load(metric) }, metric: metric, now: now, calendar: calendar)
     }
 
     /// Verrechnet ausschließlich Einträge der angegebenen Messgröße – andere werden ignoriert, nie vermischt.
@@ -190,9 +157,6 @@ nonisolated struct FootballLoad {
     /// die Hauptbelastung ist – sonst ließe ein unbewertetes Spiel oder ein Spiel ohne Uhr die Woche zu leicht aussehen.
     static let minimumRatedShare = 0.8
 
-    /// Spiele ohne Watch, die nicht schon als Watch-Aufzeichnung vorliegen: Überlappt eine Aufzeichnung mit
-    /// Aufwärmen … Abpfiff, ist es dasselbe Spiel und zählt nicht doppelt (E20).
-    let manualMatches: [MatchRecord]
     /// Fußballeinheiten der letzten 28 Tage (PlayerPulse, Spiele ohne Uhr, Fußball aus anderen Apps), davon mit gültiger
     /// Session-RPE bzw. mit HF-Belastung (nur PlayerPulse misst sie).
     let sessions: Int
@@ -200,39 +164,21 @@ nonisolated struct FootballLoad {
     let measured: Int
     let sessionRPE: LoadAnalysis
     let heartRate: LoadAnalysis
-    /// nil ohne Health-Workouts.
+    /// nil ohne Einheit mit bekannter Dauer.
     let minutes: LoadAnalysis?
 
-    init(trainings: [Training], ratings: [UUID: TrainingFeedback], matches: [MatchRecord], history: [HistoricalWorkout],
-         now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
-        // Fußball aus anderen Apps; die per `including` ergänzten Spiele ohne Uhr stecken schon in manualMatches.
-        let matchIDs = Set(matches.map(\.id))
-        let external = history.filter { $0.sport == .football && $0.source != .playerPulse && !matchIDs.contains($0.id) }
-        // Aufzeichnungen (PlayerPulse oder andere App), die ein Spiel ohne Uhr überlappen, sind dieselbe Partie (E20).
-        let recordings = trainings.map { DateInterval(start: $0.date, duration: max(0, $0.duration)) }
-            + external.map { DateInterval(start: $0.start, end: $0.end) }
-        manualMatches = matches.filter { match in
-            let window = DateInterval(start: match.date.addingTimeInterval(-Readiness.warmupBeforeKickoff),
-                                      duration: Readiness.warmupBeforeKickoff + Readiness.manualMatchDuration)
-            return match.workoutID == nil && !recordings.contains { window.intersects($0) }
-        }
+    /// `sessions` aus `ActivitySession.merge` – dort ist jede Einheit genau einmal (Spiel ohne Uhr + Aufzeichnung = eine).
+    init(sessions all: [ActivitySession], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
         let days = DayCounter(now: now, calendar: calendar)
-        let inWindow = { (date: Date) in days.age(date).map { $0 < LoadAnalysis.days } ?? false }
-        let window = trainings.filter { inWindow($0.date) }
-        let manualWindow = manualMatches.filter { inWindow($0.date) }
-        let externalWindow = external.filter { inWindow($0.start) }
-        sessions = window.count + manualWindow.count + externalWindow.count
+        let window = all.filter { $0.kind.isFootball && days.age($0.start).map { $0 < LoadAnalysis.days } ?? false }
+        sessions = window.count
         // Bewertet = ergibt einen gültigen Session-RPE-Wert (nicht nur: hat irgendeine Bewertung).
-        rated = window.filter { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) != nil }.count
-            + manualWindow.filter { $0.sessionRPE != nil }.count
-            + externalWindow.filter { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) != nil }.count
-        measured = window.filter { $0.load != nil }.count
-        let entries = trainings.compactMap { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) }
-            + manualMatches.compactMap(\.sessionRPE)
-            + external.compactMap { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) }
-        sessionRPE = LoadAnalysis(entries: entries, metric: .sessionRPE, now: now, calendar: calendar)
-        heartRate = LoadAnalysis(trainings, now: now, calendar: calendar)
-        minutes = history.isEmpty ? nil : LoadAnalysis(entries: history.map(LoadEntry.minutes), metric: .minutes, now: now, calendar: calendar)
+        rated = window.filter { $0.load(.sessionRPE) != nil }.count
+        measured = window.filter { $0.load(.heartRate) != nil }.count
+        // Session-RPE ist die Fußballbelastung: bewertete Läufe o. Ä. (alte Bewertungen) zählen nicht mit.
+        sessionRPE = LoadAnalysis(sessions: all.filter { $0.kind.isFootball }, metric: .sessionRPE, now: now, calendar: calendar)
+        heartRate = LoadAnalysis(sessions: all, metric: .heartRate, now: now, calendar: calendar)
+        minutes = all.contains { $0.minutes != nil } ? LoadAnalysis(sessions: all, metric: .minutes, now: now, calendar: calendar) : nil
     }
 
     var ratedShare: Double {

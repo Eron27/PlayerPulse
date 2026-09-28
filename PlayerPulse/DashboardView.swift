@@ -9,27 +9,24 @@ struct DashboardView: View {
         NavigationStack {
             DataContainer(store: store, health: health) {
                 ScrollView {
-                    // Ausgeblendete Workouts zählen nirgends; alles andere funktioniert auch ohne PlayerPulse-Einheit (E27).
-                    let hidden = HiddenWorkouts.shared.hidden
-                    let trainings = store.trainings.filter { !hidden.contains($0.id) }
+                    // Alle Einheiten genau einmal (E29); Ausgeblendete zählen nirgends, alles funktioniert ohne PlayerPulse-Einheit (E27).
                     let ratings = FeedbackStore.shared.feedback
-                    let matches = Array(MatchStore.shared.matches.values)
-                    let healthWorkouts = health.history.excluding(hidden)
-                    let history = healthWorkouts.including(matches)
-                    let recent = history.recent()
+                    let sessions = ActivitySession.merge(trainings: store.trainings, workouts: health.history.workouts,
+                                                         matches: Array(MatchStore.shared.matches.values), ratings: ratings,
+                                                         hidden: HiddenWorkouts.shared.hidden)
                     VStack(spacing: 16) {
-                        ReadinessCard(trainings: trainings, ratings: ratings, health: recent.recovery,
-                                      wellness: Array(WellnessStore.shared.entries.values), matches: matches,
-                                      history: recent.workouts)
-                        LoadCard(load: FootballLoad(trainings: trainings, ratings: ratings, matches: matches, history: recent.workouts))
-                        LastSessionCard(training: trainings.first, rpe: trainings.first.flatMap { ratings[$0.id]?.rpe },
-                                        workout: healthWorkouts.workouts.last)
+                        ReadinessCard(sessions: sessions, health: health.history.recent().recovery,
+                                      wellness: Array(WellnessStore.shared.entries.values))
+                        LoadCard(load: FootballLoad(sessions: sessions))
+                        // Ein eingetragenes, noch nicht angepfiffenes Spiel ist keine „letzte“ Einheit.
+                        if let last = sessions.last(where: { $0.start <= .now }) {
+                            LastSessionCard(session: last)
+                        }
                         // Nur Bewertungen, deren Workout noch in Apple Health existiert (PlayerPulse + Fußball anderer Apps).
-                        let rated = Set(trainings.map(\.id) + healthWorkouts.workouts.filter { $0.sport == .football }.map(\.id))
-                        FeedbackCard(summary: FeedbackSummary(rated.compactMap { ratings[$0] }))
-                        WeekCard(week: WeekSummary(workouts: history.workouts))
+                        FeedbackCard(summary: FeedbackSummary(sessions.compactMap { ratings[$0.id] }))
+                        WeekCard(week: WeekSummary(sessions: sessions))
                         if health.isLoaded {
-                            BaselineCard(history: history)
+                            BaselineCard(sessions: sessions, health: health.history)
                         }
                     }
                     .padding()
@@ -40,54 +37,34 @@ struct DashboardView: View {
     }
 }
 
-/// Letzte Einheit aus allen Health-Workouts; PlayerPulse-Details (Art, HF, Session-RPE), wenn sie von PlayerPulse ist.
+/// Letzte Einheit aller Quellen; HF, Session-RPE und Fußballkontext, soweit vorhanden – Fehlendes als „–“.
 private struct LastSessionCard: View {
-    /// Neueste PlayerPulse-Einheit (live) und ihre RPE.
-    let training: Training?
-    let rpe: Int?
-    /// Neuestes Health-Workout aller Quellen (lädt ggf. kurz nach einer neuen PlayerPulse-Einheit nach).
-    let workout: HistoricalWorkout?
+    let session: ActivitySession
 
     var body: some View {
-        if let training, workout.map({ training.date >= $0.start }) ?? true {
-            Card(title: "Letzte Einheit · PlayerPulse") {
-                VStack(alignment: .leading, spacing: 2) {
-                    Label(training.type.title, systemImage: training.type.symbol).font(.title2.bold())
-                    Text(training.date.formatted(date: .complete, time: .shortened))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                if let entry = LoadEntry.sessionRPE(training, rpe: rpe) {
-                    Text("Session-RPE \(Format.load(entry.load)) (RPE \(rpe ?? 0) × \(Format.minutes(training.duration)))")
-                        .font(.headline.monospacedDigit())
-                        .foregroundStyle(.green)
-                }
-                Grid(alignment: .leading, verticalSpacing: 12) {
-                    GridRow {
-                        Stat(label: "Dauer", value: Format.minutes(training.duration))
-                        Stat(label: "Distanz", value: Format.km(training.distance))
-                        Stat(label: "Kalorien", value: "\(Int(training.energy)) kcal")
-                    }
-                    GridRow {
-                        Stat(label: "Ø HF", value: Format.bpm(training.averageHR))
-                        Stat(label: "Max HF", value: Format.bpm(training.maxHR))
-                        Stat(label: "HF-Belastung", value: Format.load(training.load))
-                    }
-                }
+        Card(title: "Letzte Einheit · \(session.source.title)") {
+            VStack(alignment: .leading, spacing: 2) {
+                Label(session.title, systemImage: session.kind.sessionType.symbol).font(.title2.bold())
+                Text(session.start.formatted(date: .complete, time: .shortened))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
-        } else if let workout {
-            Card(title: "Letzte Einheit · \(workout.source.title)") {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(workout.activityName).font(.title2.bold())
-                    Text(workout.start.formatted(date: .complete, time: .shortened))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+            if let entry = session.load(.sessionRPE), let rating = session.rating, let minutes = session.minutes {
+                Text("Session-RPE \(Format.load(entry.load)) (RPE \(rating.rpe) × \(Int(minutes)) min)")
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(.green)
+            }
+            Grid(alignment: .leading, verticalSpacing: 12) {
+                GridRow {
+                    Stat(label: "Dauer", value: session.duration.map(Format.minutes) ?? "–")
+                    Stat(label: "Distanz", value: session.distance.map(Format.km) ?? "–")
+                    Stat(label: "Kalorien", value: session.energy.map { "\(Int($0)) kcal" } ?? "–")
                 }
-                Grid(alignment: .leading) {
+                if let heartRate = session.heartRate {
                     GridRow {
-                        Stat(label: "Dauer", value: Format.minutes(workout.duration))
-                        Stat(label: "Distanz", value: workout.distance.map(Format.km) ?? "–")
-                        Stat(label: "Kalorien", value: workout.energy.map { "\(Int($0)) kcal" } ?? "–")
+                        Stat(label: "Ø HF", value: Format.bpm(heartRate.average))
+                        Stat(label: "Max HF", value: Format.bpm(heartRate.max))
+                        Stat(label: "HF-Belastung", value: Format.load(heartRate.load))
                     }
                 }
             }
@@ -153,19 +130,16 @@ private struct WeekCard: View {
 }
 
 private struct ReadinessCard: View {
-    let trainings: [Training]
-    let ratings: [UUID: TrainingFeedback]
+    let sessions: [ActivitySession]
     let health: RecoveryData
     let wellness: [WellnessEntry]
-    let matches: [MatchRecord]
-    let history: [HistoricalWorkout]
     @State private var showWellness = false
 
     var body: some View {
-        let today = Readiness(trainings: trainings, ratings: ratings, health: health, wellness: wellness, matches: matches, history: history)
+        let today = Readiness(sessions: sessions, health: health, wellness: wellness)
         // Trend: dieselbe Rechnung für die letzten 7 Tage, jeweils nur mit den Daten bis zu diesem Tag.
         let trend = Readiness.trend((0..<7).map { offset in
-            Readiness(trainings: trainings, ratings: ratings, health: health, wellness: wellness, matches: matches, history: history,
+            Readiness(sessions: sessions, health: health, wellness: wellness,
                       now: Calendar.current.date(byAdding: .day, value: -offset, to: .now)!).score
         })
         let todayKey = WellnessEntry.dayKey(.now, calendar: Calendar(identifier: .iso8601))
@@ -243,11 +217,12 @@ private struct ReadinessCard: View {
 
 /// „Was ist für dich normal?“ – Basislinie aus der Apple-Health-Historie, filterbar nach Zeitraum.
 private struct BaselineCard: View {
-    let history: HealthHistory
+    let sessions: [ActivitySession]
+    let health: HealthHistory
     @State private var window = BaselineWindow.days90
 
     var body: some View {
-        let baseline = AthleteBaseline(history: history, window: window)
+        let baseline = AthleteBaseline(sessions: sessions, health: health, window: window)
         Card(title: "Dein Normalwert") {
             Picker("Zeitraum", selection: $window) {
                 ForEach(BaselineWindow.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -258,7 +233,7 @@ private struct BaselineCard: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
-                if let comparison = WeekComparison.current(history: history) {
+                if let comparison = WeekComparison.current(sessions: sessions) {
                     Text(comparison.text).font(.subheadline.weight(.semibold))
                 }
                 Grid(alignment: .leading, verticalSpacing: 12) {

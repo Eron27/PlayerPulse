@@ -1,6 +1,6 @@
 # PlayerPulse – Architektur
 
-Stand: Phase 5.5 (2026-09-28). Kurz gehalten: Was wo liegt, warum, und welche Regeln Erweiterungen einhalten müssen.
+Stand: Phase 5.6 (2026-09-29). Kurz gehalten: Was wo liegt, warum, und welche Regeln Erweiterungen einhalten müssen.
 
 ## Datenschichten
 
@@ -13,7 +13,8 @@ Stand: Phase 5.5 (2026-09-28). Kurz gehalten: Was wo liegt, warum, und welche Re
 | **Wellness** | `WellnessEntry` (`wellness.json`): 5 Fragen 1–5 pro Tag (McLean: Müdigkeit, Schlafqualität, Muskelkater, Stress, Stimmung), jede optional | `WellnessStore` (iPhone, JSON), Schlüssel `"yyyy-MM-dd"` | ja |
 | **Eigene Entitäten** (später) | Spielerprofil, Plätze, Beschwerden | eigene Dateien über `JSONFile`, UUID-Verweise; SwiftData erst bei echten Beziehungen | ja |
 | **Health-Historie** | `HealthHistory`: komplette Apple-Health-Historie (Workouts aller relevanten Sportarten, Schlaf, Ruhepuls, HRV, VO₂max, Trainingsminuten) bereinigt und dedupliziert | `HealthHistoryStore` (iPhone), **nur im Speicher**, bei jedem Aktivieren neu gelesen | – (Health bleibt Quelle) |
-| **Abgeleitet** | `LoadAnalysis`, `FeedbackSummary`, `Readiness`, `AthleteBaseline`, später Sprint, Match | reine Funktionen, nie gespeichert | – |
+| **Einheiten** | `ActivitySession`: jede sportliche Einheit aus allen Quellen genau einmal (`ActivitySession.merge`, E29) | bei jeder Anzeige abgeleitet, **nie gespeichert** | – |
+| **Abgeleitet** | `LoadAnalysis`, `FootballLoad`, `FeedbackSummary`, `Readiness`, `AthleteBaseline`, später Sprint, Match | reine Funktionen über `[ActivitySession]`, nie gespeichert | – |
 
 Watch → iPhone: Workouts über HealthKit, Nach-Einheit-Daten über WatchConnectivity (`FeedbackOutbox` → `transferUserInfo` → `FeedbackStore`).
 
@@ -21,7 +22,31 @@ Watch → iPhone: Workouts über HealthKit, Nach-Einheit-Daten über WatchConnec
 
 **Jede Einheit ist ein `HKWorkout`; dessen UUID ist der Schlüssel für alle PlayerPulse-Daten.**
 Dadurch funktionieren Bewertungen und spätere Felder auch für Workouts, die PlayerPulse nicht selbst schreibt
-(z. B. Läufe aus Apple Fitness).
+(z. B. Läufe aus Apple Fitness). Einzige Ausnahme: Spiele ohne Uhr haben die eigene `MatchRecord`-ID.
+`ActivitySession.id` = HKWorkout-UUID bzw. MatchRecord-ID.
+
+## Einheitliches Modell: `ActivitySession` (E29)
+
+```
+Apple Health ── Training (PlayerPulse-Workouts, live) ──┐
+             └─ HistoricalWorkout (alle Workouts) ───────┤
+matches.json ── MatchRecord (Spiele ohne Uhr) ───────────┼─ ActivitySession.merge ─→ [ActivitySession] ─→ FootballLoad / LoadAnalysis
+feedback.json ─ TrainingFeedback (RPE) ──────────────────┤   (jede Einheit genau einmal)                  Readiness, AthleteBaseline,
+hidden.json ─── HiddenWorkouts ──────────────────────────┘                                                WeekSummary, Historie, Übersicht
+```
+
+Quelle (`playerPulse` / `appleWatch` / `otherApp` / `manual`), Art (`teamTraining`, `match`, `friendly`, `individual`,
+`warmup`, `run`, `other`), Zeit (Start, Dauer, Ende), Messwerte (Distanz, Energie, HF Ø/max/TRIMP, Route ja/nein/unbekannt),
+Bewertung (RPE + Herkunft) und Fußballdaten (Gegner, Position, Einsatzminuten, Tore, Vorlagen, Ergebnis, Notizen) – alles
+optional, fehlend = nil. Belastung je Einheit nur über `load(_:)`: jede Messgröße einzeln, mit Quelle und Methode (`LoadEntry`).
+
+| Späteres Modul | Trägt heute schon |
+|---|---|
+| Sprintanalyse | `workoutID` + `hasRoute` → Route per UUID laden (E13), auch für Fußball aus anderen Apps; Art/Spiel als Kontext |
+| Matchanalyse | `kind.isMatch`, `football` (Einsatzminuten, Position, Ergebnis), `matchID`, Aufzeichnung falls vorhanden |
+| Performance Age | Einheiten `.run` (Distanz, Dauer, drinnen/draußen, HF) + Tagesreihen in `HealthHistory` (VO₂max, Ruhepuls) |
+| Spielerprofil | Position pro Einheit (`football.position`) gegen den Profil-Standard (E17/E18) |
+| Verletzungsprävention | Belastung je Messgröße und Einheit (ACWR), Wellness (Muskelkater), Bereitschaft |
 
 ## Entscheidungen
 
@@ -54,8 +79,9 @@ Dadurch funktionieren Bewertungen und spätere Felder auch für Workouts, die Pl
 | E24 | **Quellen:** Duplikate = Überlappung ≥ 50 % der kürzeren Dauer; es bleibt PlayerPulse > Apple Watch > andere, bei Gleichstand die längere. Schlaf pro Nacht: Watch-Intervalle, falls vorhanden. Ruhepuls/HRV/VO₂max **pro Reihe**: gibt es gültige Watch-Werte in den letzten 30 Tagen, zählt für die ganze Reihe nur die Watch. Trainingsminuten per Health-Statistik (Health-Quellenpriorität). Spiele ohne Uhr (E20) mit Dauer gehen als Workout in Minuten und Basislinie ein – überschneidet ein Workout Aufwärmen … Abpfiff (Fensterregel E20), zählt nur das Workout. | Andere Geräte messen HRV anders (RMSSD vs. SDNN) – täglicher Quellenwechsel täuscht Veränderung vor. |
 | E25 | **Athleten-Basislinie** (`AthleteBaseline`, Fenster 30 T / 90 T / 12 M / Alle): Raten (Einheiten/Minuten pro Woche) ab dem ersten Workout im Fenster und erst ab 14 Tagen; Normalbereich = Mittel + 10.–90. Perzentil über Tage **mit** Daten, ab 7 Messtagen; VO₂max-Veränderung = Mittel letzte 3 − erste 3 (nicht im 30-T-Fenster). Wochenvergleich: letzte 7 Tage gegen die 90 Tage davor (±15 % üblich), Wort „Trainingszeit“, nicht „Belastung“. Readiness-Texte relativ zum eigenen Schnitt (±5 % „üblich“). | Fehlende Tage sind nie 0; nichts geschätzt; transparent („Basis: X Tage“). |
 | E27 | **Unabhängig von eigenen Workouts:** Übersicht und Historie erscheinen, sobald Apple Health irgendetwas hat (`DataState`) – keine Test-Einheit nötig. Woche, letzte Einheit, Minuten-Belastung, Basislinie, Bereitschaft aus allen Health-Workouts. **Verwalten:** Quelle je Workout (PlayerPulse / Apple Watch / andere App). Löschen nur PlayerPulse-eigene Workouts (`PlayerPulseMetadata.isPlayerPulse`), nach Bestätigung, Workout + Route in einem Health-Aufruf, dazu die eigene Bewertung (ausdrückliche Nutzeraktion – Ausnahme zu Regel 3); HF-/Energiewerte bleiben. Alles andere nur **ausblenden** (`HiddenWorkouts`, nach der Deduplizierung → die ganze Einheit fällt weg), jederzeit einblendbar. | Health ist die Datenbasis des Nutzers, PlayerPulse löscht nie Fremdes. |
+| E29 | **Ein Modell für alle Einheiten:** `ActivitySession` wird bei jeder Anzeige aus den Quell-Adaptern zusammengesetzt und nie gespeichert – gespeicherte Formate (Health-Metadaten, feedback/matches/hidden/wellness.json) bleiben unverändert, **keine Migration**. Alle Auswertungen arbeiten nur mit `[ActivitySession]`. `merge`: PlayerPulse-Einheiten aus `TrainingStore` (maßgeblich), andere aus der deduplizierten Historie; Ausgeblendete vor dem Verknüpfen raus; Spiel ohne Uhr → explizite `workoutID` oder Fensterregel (E20, nur Fußball-Aufzeichnungen) verknüpft es mit der Aufzeichnung: Sie wird zum Spiel (auch von PlayerPulse), bekommt den Fußballkontext inkl. Anstoß, Dauer/HF bleiben ihre, RPE ihre – unbewertet die des Spiels; sonst eigene Einheit; je Aufzeichnung höchstens ein Spiel. Dauer zählt nur 5 min … 6 h (vergessen beendete Einheiten bleiben sichtbar, verzerren nichts). Künftige Daten pro Einheit an `workoutID`/`matchID` hängen, nie an `session.id` (wechselt, wenn eine Aufzeichnung ein Spiel übernimmt). | Keine doppelte Wahrheit, kein Datenverlust-Risiko durch Migration; neue Quellen sind nur neue Adapter. |
 | E28 | **Fußball-Hauptbelastung** (`FootballLoad`): Session-RPE (RPE × Minuten inkl. Aufwärmen), wenn ≥ 80 % der Fußballeinheiten der letzten 28 Tage bewertet sind; sonst HF, wenn ≥ 80 % HF haben (ohne Fußballeinheiten in 28 T fehlt keine Messung → HF bleibt möglich); sonst Trainingsminuten aller Workouts – jeweils nur mit Status. Spiele ohne Uhr zählen nicht, wenn eine Aufzeichnung (PlayerPulse oder andere App) Aufwärmen … Abpfiff überlappt. Fußballeinheiten = PlayerPulse + Spiele ohne Uhr + Fußball aus anderen Apps (per RPE in der Historie bewertbar, E12). Andere Messgrößen erscheinen nur als eigene Zahl „ergänzend, nicht verrechnet“, jede Zahl trägt ihre Quelle; der Grund der Wahl steht in der Karte. | Foster 2001; ein unbewertetes Spiel oder ein Spiel ohne Uhr darf die Woche nicht leicht aussehen lassen. |
-| E26 | Dritte Belastungsgröße `LoadMetric.minutes` (Trainingsminuten aller Health-Workouts), nie mit TRIMP/RPE gemischt (E4). Auswahl der Hauptbelastung siehe E28. Readiness bekommt nur die letzten 50 Tage (+ ältestes Workout für die Historienlänge). | Wer (noch) nicht mit PlayerPulse aufzeichnet, bekommt trotzdem eine Belastungseinordnung. |
+| E26 | Dritte Belastungsgröße `LoadMetric.minutes` (Trainingsminuten aller Health-Workouts), nie mit TRIMP/RPE gemischt (E4). Auswahl der Hauptbelastung siehe E28. Readiness bekommt die Tagesreihen der letzten 50 Tage, Einheiten vollständig (E29, O(n) je Rechnung). | Wer (noch) nicht mit PlayerPulse aufzeichnet, bekommt trotzdem eine Belastungseinordnung. |
 
 **Auf dem Gerät prüfen:** Kommen bei gesenktem Handgelenk / Display aus weiter Routenpunkte (sonst
 `allowsBackgroundLocationUpdates` + Hintergrundmodus `location`)? Behalten zurückgelesene Routenpunkte `speed`/`speedAccuracy`
@@ -68,11 +94,15 @@ Dadurch funktionieren Bewertungen und spätere Felder auch für Workouts, die Pl
 2. `TrainingFeedback` bleibt schlank (nur RPE); weitere Einheit-Daten in `SessionDetails` (E17).
 3. Verwaiste Einträge (Workout nicht gefunden) nie automatisch löschen – nur auf ausdrücklichen Nutzerwunsch (E27).
 4. Geschrieben wird nur über die Stores (`FeedbackStore.save`); dort gilt die Konfliktregel.
-5. Auswertungen sind reine Funktionen über `[Training]` / `[LoadEntry]` / `[TrainingFeedback]` – testbar, nie gespeichert.
+5. Auswertungen sind reine Funktionen über `[ActivitySession]` (+ Tagesreihen aus `HealthHistory`) – nie direkt über `Training`,
+   `HistoricalWorkout`, `MatchRecord` oder `TrainingFeedback`; testbar, nie gespeichert.
    Ausnahme später (Saison-Trends über hunderte Routen): verwerfbarer Cache mit Algorithmus-Version im Schlüssel.
 6. Wechsel zu SwiftData erst bei Beziehungen zwischen mehreren Datenarten; dann einmal JSON importieren.
    Bedingungen: nur über den Store schreiben, kein `@Attribute(.unique)`-Upsert, `context.save()` vor der Rückkehr,
    `TrainingFeedback` bleibt Werttyp und Transportformat.
+
+7. Neue Datenquellen (z. B. Import, `SessionDetails` für Trainings) sind Adapter, die in `ActivitySession.merge` einfließen;
+   neue Felder in `ActivitySession` nur optional.
 
 ## Später (bewusst nicht gebaut)
 
@@ -81,4 +111,4 @@ Anker-/zweistufiges Laden der Historie, Workout-Abfrage einmal statt in Training
 Spielerprofil, Platzsystem, Sprint-/Matchanalyse aus der Route, Wellness (ersetzt „Empfinden“, Gewichte dann 30/20/15/15/20),
 HRV nur aus Schlafmessungen, Einsatzminuten skalieren den Spiel-Abzug, Beschwerden nur als Hinweis,
 Performance Age (Kern: VO₂max vs. Normen – nur mit Outdoor-Läufen verfügbar; dazu Ruhepuls-Trend; Speed/HF-Erholung nur
-als persönlicher Trend), Pause/Halbzeit auf der Watch, Export/Import der eigenen Daten (ShareLink).
+als persönlicher Trend), Pause/Halbzeit/Anstoß als `HKWorkoutEvent` auf der Watch (VOR der Sprintanalyse – nicht nachholbar), Spiel↔Aufzeichnung als `workoutID` festschreiben (Fensterregel wird sonst bei jeder Anzeige neu entschieden), mehrere Spiele pro Aufzeichnung (Turnier), `LoadEntry` nach `Kind` statt `SessionType`, `merge` pro Datenänderung zwischenspeichern, Rückfall auf die Historie, wenn `TrainingStore` nicht lädt, Export/Import der eigenen Daten (ShareLink).

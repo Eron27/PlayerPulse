@@ -68,7 +68,9 @@ struct FoundationTests {
     @Test func unknownTypeFromNewerVersionKeepsItsLoad() throws {
         let future = Self.training(metadata: try Self.healthKit([Key.sessionType: "tournament", Key.load: 200]))
         #expect(future.type == .training)
-        #expect(LoadEntry.trimp(future) == LoadEntry(date: future.date, load: 200, type: .training, metric: .heartRate))
+        #expect(ActivitySession(training: future, rating: nil).kind == .teamTraining)
+        #expect(ActivitySession(training: future, rating: nil).load(.heartRate)
+            == LoadEntry(date: future.date, load: 200, type: .training, metric: .heartRate, source: .playerPulse, sessionID: future.id))
         #expect(LoadAnalysis([future], now: Self.now, calendar: Self.calendar).acuteByType == [.training: 200])
     }
 
@@ -82,8 +84,10 @@ struct FoundationTests {
         #expect(analysis.acuteByType.values.reduce(0, +) == analysis.acute)
 
         for training in trainings {
-            #expect(LoadEntry.trimp(training)?.type == training.type)
-            #expect(LoadEntry.sessionRPE(training, rpe: 5)?.type == training.type)
+            let session = ActivitySession(training: training, rating: .rating(training.id, 5, date: training.date, type: training.type))
+            #expect(session.load(.heartRate)?.type == training.type)
+            #expect(session.load(.sessionRPE)?.type == training.type)
+            #expect(session.load(.minutes)?.type == training.type)
         }
     }
 
@@ -94,7 +98,10 @@ struct FoundationTests {
             let training = Self.training(metadata: metadata)
             #expect(training.type == .training)
             #expect(training.load == nil)
-            #expect(LoadEntry.trimp(training) == nil)
+            let session = ActivitySession(training: training, rating: nil)
+            #expect(session.load(.heartRate) == nil)
+            #expect(session.heartRate?.load == nil)
+            #expect(session.kind == .teamTraining)
         }
     }
 
@@ -112,14 +119,19 @@ struct FoundationTests {
         #expect(a.explanation == LoadAnalysis([], now: Self.now, calendar: Self.calendar).explanation)
     }
 
-    /// „Diese Woche“ zählt Minuten JEDES Health-Workouts – ohne PlayerPulse-Metadaten, ohne HF, aus jeder Quelle.
+    /// „Diese Woche“ zählt Minuten JEDER Einheit – ohne PlayerPulse-Metadaten, ohne HF, aus jeder Quelle.
+    /// Seit 5.6 kommt die PlayerPulse-Einheit (wie in der App) live als Training, die anderen aus der Historie.
     @Test func weekSummaryCountsMinutesOfEveryWorkout() {
         let today = Self.calendar.date(bySettingHour: 10, minute: 0, second: 0, of: Self.now)!
-        let workouts = ([.playerPulse, .appleWatch, .other] as [HistoricalWorkout.Source]).enumerated().map { index, source in
-            HistoricalWorkout(start: today.addingTimeInterval(-Double(index) * 86_400), duration: 45 * 60,
-                              sport: index == 0 ? .football : .running, activityName: "x", source: source)!
+        let own = Training(id: UUID(), date: today, duration: 45 * 60, distance: 0, energy: 0, averageHR: nil, maxHR: nil,
+                           session: SessionMetadata(healthKit: nil))
+        let workouts = ([.appleWatch, .other] as [HistoricalWorkout.Source]).enumerated().map { index, source in
+            HistoricalWorkout(start: today.addingTimeInterval(-Double(index + 1) * 86_400), duration: 45 * 60,
+                              sport: .running, activityName: "x", source: source)!
         }
-        let week = WeekSummary(workouts: workouts, now: Self.now, calendar: Self.calendar)
+        let sessions = merged([own], history: workouts)
+        #expect(sessions.map(\.source) == [.otherApp, .appleWatch, .playerPulse])
+        let week = WeekSummary(sessions: sessions, now: Self.now, calendar: Self.calendar)
         #expect(week.sessions == 3)
         #expect(week.duration == 3 * 45 * 60)
         #expect(week.days.map(\.minutes) == [45, 45, 45, 0, 0, 0, 0]) // Mo 26.10. … So 01.11., heute = Mi
@@ -153,10 +165,11 @@ struct FoundationTests {
         let watch = Self.measured(250)
         let ratings = [external.id: 7, watch.id: 8]
 
-        #expect(LoadEntry.sessionRPE(external, rpe: 7) == LoadEntry(date: external.date, load: 420, type: .training, metric: .sessionRPE))
+        let sessions = [external, watch].map { ActivitySession(training: $0, rating: .rating($0.id, ratings[$0.id]!, date: $0.date)) }
+        #expect(sessions[0].load(.sessionRPE)
+            == LoadEntry(date: external.date, load: 420, type: .training, metric: .sessionRPE, source: .playerPulse, sessionID: external.id))
 
-        let rpe = LoadAnalysis(entries: [external, watch].compactMap { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]) },
-                               metric: .sessionRPE, now: Self.now, calendar: Self.calendar)
+        let rpe = LoadAnalysis(sessions: sessions, metric: .sessionRPE, now: Self.now, calendar: Self.calendar)
         #expect(rpe.acute == 420 + 720)
         #expect(rpe.historyDays == 2)
 

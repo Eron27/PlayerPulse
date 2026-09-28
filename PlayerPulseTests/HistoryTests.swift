@@ -281,42 +281,51 @@ struct HealthHistoryTests {
         #expect(recovery.vo2max == DayValue(date: day(3), value: 47))
     }
 
-    // MARK: Spiele ohne Uhr
+    // MARK: Spiele ohne Uhr (seit 5.6 im merge statt `HealthHistory.including`)
 
     private func match(_ kickoff: Date, sessionMinutes: Int?, workoutID: UUID? = nil) -> MatchRecord {
         MatchRecord(date: kickoff, type: .match, minutesPlayed: 90, sessionMinutes: sessionMinutes, rpe: 7, workoutID: workoutID)
     }
 
-    /// Spiel ohne Uhr mit Dauer → Fußball-Workout ab Anstoß, Quelle „andere“, gleiche ID.
+    /// Spiel ohne Uhr mit Dauer → eigene Fußballeinheit ab Anstoß, Quelle manuell, gleiche ID; nach Start sortiert.
     @Test func manualMatchBecomesWorkout() throws {
         let game = match(day(2, 15), sessionMinutes: 110)
-        let history = HealthHistory(workouts: [workout(day(5, 18), minutes: 60)]).including([game])
-        #expect(history.workouts.count == 2)
-        let added = try #require(history.workouts.first { $0.id == game.id })
-        #expect(added.start == game.date && added.duration == 110 * 60)
-        #expect(added.sport == .football && added.source == .other)
-        #expect(history.workouts.map(\.start) == history.workouts.map(\.start).sorted())
+        let sessions = merged(matches: [game], history: [workout(day(5, 18), minutes: 60)])
+        #expect(sessions.count == 2)
+        let added = try #require(sessions.first { $0.id == game.id })
+        #expect(added.start == game.date && added.duration == 110 * 60 && added.minutes == 110)
+        #expect(added.sport == .football && added.source == .manual && added.kind == .match)
+        #expect(sessions.map(\.start) == sessions.map(\.start).sorted())
     }
 
-    /// Ohne (gültige) Dauer, oder mit Watch-Workout verknüpft: nichts ergänzen – keine erfundenen Minuten.
+    /// Ohne (plausible) Dauer: Einheit ja (das Spiel fand statt), Minuten nein – keine erfundenen Minuten, nie 0.
+    /// Mit `workoutID` auf eine fehlende Aufzeichnung (z. B. in Health gelöscht): seit 5.6 wie ein Spiel ohne Uhr.
     @Test func manualMatchWithoutDurationOrWithWatchIsSkipped() {
-        let skipped = [
+        let timeless = [
             match(day(2, 15), sessionMinutes: nil),
             match(day(3, 15), sessionMinutes: MatchRecord.sessionMinutesRange.upperBound + 1),
             match(day(4, 15), sessionMinutes: 2), // unter der Mindestdauer eines Workouts
-            match(day(6, 15), sessionMinutes: 100, workoutID: UUID()),
         ]
-        #expect(HealthHistory().including(skipped).workouts.isEmpty)
+        let sessions = merged(matches: timeless)
+        #expect(sessions.map(\.id) == timeless.reversed().map(\.id)) // ältester zuerst
+        #expect(sessions.allSatisfy { $0.minutes == nil && $0.load(.minutes) == nil && $0.load(.sessionRPE) == nil })
+        let baseline = AthleteBaseline(sessions: sessions, health: HealthHistory(), window: .all, now: now, calendar: berlin)
+        #expect(baseline.sessions == 3 && baseline.months.map(\.minutes) == [0] && baseline.averageSessionMinutes == nil)
+
+        let orphan = match(day(6, 15), sessionMinutes: 100, workoutID: UUID())
+        #expect(merged(matches: [orphan]).map { $0.source } == [.manual])
     }
 
-    /// Überschneidet sich eine Watch-Aufzeichnung, bleibt die Watch (bevorzugte Quelle) – nichts doppelt. Mehrfach anwenden ändert nichts.
+    /// Überschneidet sich eine Watch-Aufzeichnung, bleibt die Aufzeichnung – nichts doppelt, auch nicht bei zwei Einträgen
+    /// desselben Spiels. Ein Spiel an einem anderen Tag bleibt eigenständig.
     @Test func manualMatchOverlappingWatchIsDeduplicated() {
         let watch = workout(day(2, 14, 30), minutes: 120)
         let game = match(day(2, 15), sessionMinutes: 105)
-        let history = HealthHistory(workouts: [watch]).including([game])
-        #expect(history.workouts.map(\.id) == [watch.id])
-        let separate = HealthHistory(workouts: [watch]).including([match(day(1, 15), sessionMinutes: 100)])
-        #expect(separate.including([match(day(1, 15), sessionMinutes: 100)]).workouts.count == 2)
+        let sessions = merged(matches: [game], history: [watch])
+        #expect(sessions.map(\.id) == [watch.id])
+        #expect(sessions.first?.matchID == game.id)
+        #expect(merged(matches: [game, match(day(2, 15), sessionMinutes: 105)], history: [watch]).map(\.id) == [watch.id])
+        #expect(merged(matches: [match(day(1, 15), sessionMinutes: 100)], history: [watch]).count == 2)
     }
 
     // MARK: Ausschnitt für die Bereitschaft
@@ -328,7 +337,7 @@ struct HealthHistoryTests {
                              vo2max: values(40), exerciseMinutes: values(30))
     }
 
-    /// Tageswerte der letzten `days` Tage, Workouts derselben Zeit plus das älteste überhaupt; VO₂max nur der jüngste.
+    /// Tageswerte der letzten `days` Tage; VO₂max nur der jüngste; Workouts unverändert.
     @Test func recentKeepsWindowAndOldestWorkout() {
         let full = long()
         let days = 50
@@ -337,11 +346,8 @@ struct HealthHistoryTests {
         #expect(!recent.sleepHours.contains { $0.date == day(days + 1) })
         #expect(recent.restingHR.count == recent.sleepHours.count && recent.hrv.count == recent.sleepHours.count)
         #expect(recent.vo2max == [full.vo2max.last!])
-        #expect(recent.workouts.first == full.workouts.first)
-        #expect(recent.workouts.filter { $0 == full.workouts.first }.count == 1)
-        #expect(recent.workouts.contains { $0.start == day(days - 1, 18) })
-        #expect(!recent.workouts.contains { $0.start == day(days + 3, 18) })
-        #expect(Set(recent.workouts.map(\.id)).count == recent.workouts.count)
+        // Seit 5.6 kürzt recent() nur noch Tagesreihen – Einheiten kommen als ActivitySession und bleiben vollständig.
+        #expect(recent.workouts == full.workouts)
     }
 
     /// Die Bereitschaft ist mit dem Ausschnitt dieselbe wie mit der kompletten Historie – auch für die 7 Trend-Tage,
