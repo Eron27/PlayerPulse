@@ -747,7 +747,7 @@ struct WellnessFactorTests {
 
         // 0,6 unter dem Schnitt: etwas niedriger – senkt den Score anteilig, ohne Deckel.
         let lower = readiness(steady, ratings: rate(steady, 5), health: health(),
-                              wellness: wellness(today: items(4, [.energy: 3, .mood: 3, .overall: 3])))
+                              wellness: wellness(today: items(4, [.sleepQuality: 3, .mood: 3, .stress: 3])))
         let factor = try #require(lower.factor(.wellness))
         #expect(factor.title == "Wellness")
         #expect(factor.rating == .normal)
@@ -762,7 +762,7 @@ struct WellnessFactorTests {
     @Test func noEntriesMeansNoFactor() {
         #expect(factor([]) == nil)
         #expect(factor(wellness(today: nil, usualDays: 2...28)) == nil) // nur ältere Einträge
-        #expect(factor([wellnessEntry(0, [:]), wellnessEntry(0, [.mood: 0, .energy: 6])]) == nil) // nichts Gültiges angegeben
+        #expect(factor([wellnessEntry(0, [:]), wellnessEntry(0, [.mood: 0, .sleepQuality: 6])]) == nil) // nichts Gültiges angegeben
     }
 
     /// Heute, sonst gestern (dann mit Hinweis); ein leerer Eintrag von heute zählt nicht.
@@ -799,9 +799,9 @@ struct WellnessFactorTests {
         #expect(onlyMood.rating == .good)
         #expect(onlyMood.score == 100)
         // Ein Wert ohne eigenen Schnitt verwässert den Vergleich nicht.
-        let withNewItem = try #require(factor(wellness(today: [.mood: 3, .energy: 5], usual: [.mood: 3])))
+        let withNewItem = try #require(factor(wellness(today: [.mood: 3, .sleepQuality: 5], usual: [.mood: 3])))
         #expect(withNewItem.score == 100)
-        let lowerMood = try #require(factor(wellness(today: [.mood: 2, .energy: 5], usual: [.mood: 4])))
+        let lowerMood = try #require(factor(wellness(today: [.mood: 2, .sleepQuality: 5], usual: [.mood: 4])))
         let lowerMoodOnly = try #require(factor(wellness(today: [.mood: 2], usual: [.mood: 4])))
         #expect(lowerMood.score == lowerMoodOnly.score)
     }
@@ -815,7 +815,7 @@ struct WellnessFactorTests {
         #expect(scores[4] > 0)
         #expect(scores[3] == scores[4]) // Untergrenze erreicht
         // Ein Wert einen Punkt unter dem Schnitt (Ø −0,2) liegt noch in der Toleranz.
-        #expect(try #require(factor(wellness(today: items(4, [.energy: 3])))).score == 100)
+        #expect(try #require(factor(wellness(today: items(4, [.sleepQuality: 3])))).score == 100)
     }
 
     /// Ohne Verlauf: absolute Skala, 4–5 voll, darunter weniger, mit Untergrenze.
@@ -873,7 +873,7 @@ struct WellnessFactorTests {
     /// Mehrere niedrige Werte: der niedrigste (auffällige) nennt den Hinweis, bei Gleichstand der erste in Item-Reihenfolge.
     @Test func lowestUnusualItemNamesHint() throws {
         #expect(try #require(factor([wellnessEntry(0, items(4, [.fatigue: 2, .mood: 1]))])).note == "Stimmung niedrig")
-        #expect(try #require(factor([wellnessEntry(0, items(4, [.overall: 1, .energy: 1]))])).note == "Energie niedrig")
+        #expect(try #require(factor([wellnessEntry(0, items(4, [.stress: 1, .sleepQuality: 1]))])).note == "Schlafqualität niedrig")
         // Muskelkater 2 ist für diesen Spieler normal, Stimmung 2 nicht.
         let entries = wellness(today: items(4, [.soreness: 2, .mood: 2]), usual: items(4, [.soreness: 2]))
         #expect(try #require(factor(entries)).note == "Stimmung niedrig")

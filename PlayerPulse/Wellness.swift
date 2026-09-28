@@ -1,47 +1,50 @@
 import Foundation
 import Observation
 
-/// Tägliche Selbsteinschätzung. Skala immer 1 = sehr schlecht … 5 = sehr gut.
+/// Tägliche Selbsteinschätzung nach dem im Fußball üblichen Fragebogen (McLean 2010).
+/// Skala immer 1 = sehr schlecht … 5 = sehr gut. Rohwerte sind Speicherschlüssel und ändern sich nie (E9-Regel).
 nonisolated enum WellnessItem: String, CaseIterable, Codable {
-    case energy, fatigue, soreness, mood, overall
+    case fatigue, sleepQuality, soreness, stress, mood
 
     var title: String {
         switch self {
-        case .energy: "Energie"
         case .fatigue: "Müdigkeit"
+        case .sleepQuality: "Schlafqualität"
         case .soreness: "Muskelkater"
+        case .stress: "Stress"
         case .mood: "Stimmung"
-        case .overall: "Befinden"
         }
     }
 
     /// Bedeutung von 1.
     var lowAnchor: String {
         switch self {
-        case .energy: "sehr wenig"
         case .fatigue: "sehr müde"
+        case .sleepQuality: "sehr schlecht"
         case .soreness: "stark"
-        case .mood, .overall: "sehr schlecht"
+        case .stress: "sehr gestresst"
+        case .mood: "sehr schlecht"
         }
     }
 
     /// Bedeutung von 5.
     var highAnchor: String {
         switch self {
-        case .energy: "sehr viel"
         case .fatigue: "ausgeruht"
+        case .sleepQuality: "sehr gut"
         case .soreness: "keiner"
-        case .mood, .overall: "sehr gut"
+        case .stress: "entspannt"
+        case .mood: "sehr gut"
         }
     }
 
     var lowHint: String {
         switch self {
-        case .energy: "Energie niedrig"
         case .fatigue: "Müdigkeit erhöht"
+        case .sleepQuality: "Schlafqualität niedrig"
         case .soreness: "Muskelkater erhöht"
+        case .stress: "Stress erhöht"
         case .mood: "Stimmung niedrig"
-        case .overall: "Befinden eingeschränkt"
         }
     }
 }
@@ -49,53 +52,77 @@ nonisolated enum WellnessItem: String, CaseIterable, Codable {
 /// Ein Tag Wellness – eigener Datensatz, nicht in HealthKit. Nicht angegebene Werte bleiben nil (nie „schlecht“).
 nonisolated struct WellnessEntry: Codable, Equatable {
     static let range = 1...5
+    /// Fragen des ersten Bogens (bis Phase 4.5), die nicht mehr gestellt werden.
+    static let retiredKeys = ["energy", "overall"]
 
     /// "yyyy-MM-dd" im lokalen Kalender (E18) – Zeitzonenwechsel verschieben keine Tage.
     let day: String
-    var energy: Int?
     var fatigue: Int?
+    var sleepQuality: Int?
     var soreness: Int?
+    var stress: Int?
     var mood: Int?
-    var overall: Int?
     var updatedAt: Date
+    /// Werte nicht mehr gestellter Fragen (Energie, Befinden): unverändert aufbewahrt, nie in neue Fragen umgedeutet,
+    /// nicht Teil der Bewertung. Ein neu gespeicherter Tag ersetzt sie.
+    var retired: [String: Int] = [:]
 
     init(day: String, values: [WellnessItem: Int], updatedAt: Date = .now) {
         self.day = day
         self.updatedAt = updatedAt
         func valid(_ item: WellnessItem) -> Int? { values[item].flatMap { Self.range.contains($0) ? $0 : nil } }
-        energy = valid(.energy)
         fatigue = valid(.fatigue)
+        sleepQuality = valid(.sleepQuality)
         soreness = valid(.soreness)
+        stress = valid(.stress)
         mood = valid(.mood)
-        overall = valid(.overall)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case day, energy, fatigue, soreness, mood, overall, updatedAt
+        case day, fatigue, sleepQuality, soreness, stress, mood, updatedAt, retired
+        case energy, overall // nur lesen: erster Bogen
     }
 
     /// Ungültige Werte werden beim Lesen zu nil statt die ganze Datei unlesbar zu machen.
+    /// Einträge des ersten Bogens: Müdigkeit, Muskelkater, Stimmung gelten unverändert weiter (gleiche Bedeutung),
+    /// Energie/Befinden wandern nach `retired`.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func valid(_ key: CodingKeys) -> Int? {
             ((try? c.decodeIfPresent(Int.self, forKey: key)) ?? nil).flatMap { Self.range.contains($0) ? $0 : nil }
         }
         day = try c.decode(String.self, forKey: .day)
-        energy = valid(.energy)
         fatigue = valid(.fatigue)
+        sleepQuality = valid(.sleepQuality)
         soreness = valid(.soreness)
+        stress = valid(.stress)
         mood = valid(.mood)
-        overall = valid(.overall)
         updatedAt = (try? c.decode(Date.self, forKey: .updatedAt)) ?? .distantPast
+        var retired = ((try? c.decodeIfPresent([String: Int].self, forKey: .retired)) ?? nil) ?? [:]
+        if let energy = valid(.energy) { retired["energy"] = energy }
+        if let overall = valid(.overall) { retired["overall"] = overall }
+        self.retired = retired.filter { Self.retiredKeys.contains($0.key) && Self.range.contains($0.value) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(day, forKey: .day)
+        try c.encodeIfPresent(fatigue, forKey: .fatigue)
+        try c.encodeIfPresent(sleepQuality, forKey: .sleepQuality)
+        try c.encodeIfPresent(soreness, forKey: .soreness)
+        try c.encodeIfPresent(stress, forKey: .stress)
+        try c.encodeIfPresent(mood, forKey: .mood)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        if !retired.isEmpty { try c.encode(retired, forKey: .retired) }
     }
 
     func value(_ item: WellnessItem) -> Int? {
         switch item {
-        case .energy: energy
         case .fatigue: fatigue
+        case .sleepQuality: sleepQuality
         case .soreness: soreness
+        case .stress: stress
         case .mood: mood
-        case .overall: overall
         }
     }
 
@@ -103,7 +130,7 @@ nonisolated struct WellnessEntry: Codable, Equatable {
         Dictionary(uniqueKeysWithValues: WellnessItem.allCases.compactMap { item in value(item).map { (item, $0) } })
     }
 
-    /// Mittel der angegebenen Werte; nil, wenn keiner angegeben ist.
+    /// Mittel der angegebenen Werte des aktuellen Bogens; nil, wenn keiner angegeben ist.
     var average: Double? {
         let given = WellnessItem.allCases.compactMap(value)
         return given.isEmpty ? nil : Double(given.reduce(0, +)) / Double(given.count)

@@ -36,9 +36,11 @@ private func entry(_ daysAgo: Int, sum: Int) -> WellnessEntry {
 
 struct WellnessEntryTests {
     @Test func itemsTitlesAndHints() {
-        #expect(WellnessItem.allCases.map(\.title) == ["Energie", "Müdigkeit", "Muskelkater", "Stimmung", "Befinden"])
+        #expect(WellnessItem.allCases.map(\.title) == ["Müdigkeit", "Schlafqualität", "Muskelkater", "Stress", "Stimmung"])
         #expect(WellnessItem.allCases.map(\.lowHint)
-            == ["Energie niedrig", "Müdigkeit erhöht", "Muskelkater erhöht", "Stimmung niedrig", "Befinden eingeschränkt"])
+            == ["Müdigkeit erhöht", "Schlafqualität niedrig", "Muskelkater erhöht", "Stress erhöht", "Stimmung niedrig"])
+        // Rohwerte sind Speicherschlüssel: Müdigkeit, Muskelkater, Stimmung bleiben die des ersten Bogens.
+        #expect(WellnessItem.allCases.map(\.rawValue) == ["fatigue", "sleepQuality", "soreness", "stress", "mood"])
     }
 
     /// Jede Angabe landet genau in ihrem Feld (keine vertauschten Zuordnungen).
@@ -54,41 +56,73 @@ struct WellnessEntryTests {
     /// Skala 1…5: Grenzen gelten, alles außerhalb wird nil – nie auf 1 oder 5 geklemmt.
     @Test func extremeValuesAreKeptInvalidOnesDropped() {
         #expect(WellnessEntry.range == 1...5)
-        let entry = WellnessEntry(day: "2026-10-28", values: [.energy: 1, .fatigue: 5, .soreness: 0, .mood: 6, .overall: -1])
-        #expect(entry.value(.energy) == 1)
+        let entry = WellnessEntry(day: "2026-10-28", values: [.sleepQuality: 1, .fatigue: 5, .soreness: 0, .mood: 6, .stress: -1])
+        #expect(entry.value(.sleepQuality) == 1)
         #expect(entry.value(.fatigue) == 5)
         #expect(entry.value(.soreness) == nil)
         #expect(entry.value(.mood) == nil)
-        #expect(entry.value(.overall) == nil)
+        #expect(entry.value(.stress) == nil)
         #expect(entry.average == 3)
     }
 
     /// Nicht angegeben ist nicht schlecht: der Schnitt kommt nur aus den angegebenen Werten.
     @Test func missingItemsDoNotLowerTheAverage() {
         #expect(WellnessEntry(day: "2026-10-28", values: [.mood: 5]).average == 5)
-        #expect(WellnessEntry(day: "2026-10-28", values: [.energy: 2, .mood: 5]).average == 3.5)
+        #expect(WellnessEntry(day: "2026-10-28", values: [.sleepQuality: 2, .mood: 5]).average == 3.5)
         #expect(WellnessEntry(day: "2026-10-28", values: [:]).average == nil)
-        #expect(WellnessEntry(day: "2026-10-28", values: [.energy: 0, .mood: 9]).average == nil)
+        #expect(WellnessEntry(day: "2026-10-28", values: [.sleepQuality: 0, .mood: 9]).average == nil)
     }
 
     /// Ältere/neuere App-Versionen: ungültige Werte werden nil, unbekannte Felder ignoriert – nie ein Lesefehler.
     @Test func decodingDropsInvalidValuesAndIgnoresUnknownFields() throws {
-        let json = #"{"day":"2026-10-28","energy":0,"fatigue":6,"soreness":-1,"mood":3,"overall":5,"updatedAt":0,"sleepQuality":4}"#
+        let json = #"{"day":"2026-10-28","sleepQuality":0,"fatigue":6,"soreness":-1,"mood":3,"stress":5,"updatedAt":0,"unknown":4}"#
         let entry = try JSONDecoder().decode(WellnessEntry.self, from: Data(json.utf8))
         #expect(entry.day == "2026-10-28")
-        #expect([entry.energy, entry.fatigue, entry.soreness] == [nil, nil, nil])
+        #expect([entry.sleepQuality, entry.fatigue, entry.soreness] == [nil, nil, nil])
         #expect(entry.mood == 3)
-        #expect(entry.overall == 5)
+        #expect(entry.stress == 5)
         #expect(entry.average == 4)
+        #expect(entry.retired.isEmpty)
 
-        let sparse = try JSONDecoder().decode(WellnessEntry.self, from: Data(#"{"day":"2026-10-28","mood":2,"energy":"gut","updatedAt":0}"#.utf8))
+        let sparse = try JSONDecoder().decode(WellnessEntry.self, from: Data(#"{"day":"2026-10-28","mood":2,"sleepQuality":"gut","updatedAt":0}"#.utf8))
         #expect(sparse.value(.mood) == 2)
-        #expect(sparse.value(.energy) == nil)
+        #expect(sparse.value(.sleepQuality) == nil)
         #expect(sparse.average == 2)
     }
 
+    /// Einträge des ersten Bogens (bis Phase 4.5): Müdigkeit, Muskelkater, Stimmung gelten unverändert weiter;
+    /// Energie und Befinden werden nie umgedeutet, bleiben aber erhalten (auch über Speichern/Laden) und zählen nicht.
+    @Test func firstQuestionnaireEntriesStayCompatible() throws {
+        let old = #"{"day":"2026-10-27","energy":4,"fatigue":3,"soreness":4,"mood":5,"overall":2,"updatedAt":0}"#
+        let entry = try JSONDecoder().decode(WellnessEntry.self, from: Data(old.utf8))
+        #expect(entry.values == [.fatigue: 3, .soreness: 4, .mood: 5])
+        #expect(entry.sleepQuality == nil && entry.stress == nil)
+        #expect(entry.average == 4) // ohne Energie/Befinden
+        #expect(entry.retired == ["energy": 4, "overall": 2])
+
+        let rewritten = try JSONEncoder().encode(entry)
+        let object = try #require(JSONSerialization.jsonObject(with: rewritten) as? [String: Any])
+        #expect(object["energy"] == nil && object["overall"] == nil) // nicht mehr als aktive Fragen geschrieben
+        #expect(try JSONDecoder().decode(WellnessEntry.self, from: rewritten) == entry)
+
+        // Ungültige alte Werte werden auch beim Aufbewahren verworfen; fremde Schlüssel in `retired` ebenso.
+        let invalid = #"{"day":"2026-10-27","energy":9,"overall":0,"updatedAt":0,"retired":{"energy":3,"x":2}}"#
+        let cleaned = try JSONDecoder().decode(WellnessEntry.self, from: Data(invalid.utf8))
+        #expect(cleaned.retired == ["energy": 3])
+        #expect(cleaned.average == nil)
+    }
+
+    /// Ein Tag nur mit alten Werten (kein aktueller Wert) zählt nicht als Wellness-Faktor.
+    @Test func dayWithOnlyRetiredValuesIsIgnoredByReadiness() throws {
+        let old = #"{"day":"\#(key(0))","energy":1,"overall":1,"updatedAt":0}"#
+        let entry = try JSONDecoder().decode(WellnessEntry.self, from: Data(old.utf8))
+        #expect(entry.average == nil)
+        let readiness = Readiness(trainings: [], ratings: [:], health: RecoveryData(), wellness: [entry], now: now, calendar: berlin)
+        #expect(!readiness.factors.contains { $0.kind == .wellness })
+    }
+
     @Test func encodingRoundTrips() throws {
-        let original = entry(0, [.energy: 1, .soreness: 5, .overall: 3])
+        let original = entry(0, [.sleepQuality: 1, .soreness: 5, .stress: 3])
         let decoded = try JSONDecoder().decode(WellnessEntry.self, from: JSONEncoder().encode(original))
         #expect(decoded == original)
     }
@@ -302,7 +336,7 @@ final class WellnessStoreTests {
     /// Mehrere Tage, je ein Eintrag; eine neue Instanz (= App-Neustart) liest dieselben Daten.
     @Test func entriesSurviveRelaunch() {
         let store = WellnessStore(fileURL: fileURL)
-        let today = entry(0, [.energy: 1, .mood: 5]), yesterday = entry(1, [.soreness: 3])
+        let today = entry(0, [.sleepQuality: 1, .mood: 5]), yesterday = entry(1, [.soreness: 3])
         store.save(today)
         store.save(yesterday)
         let expected = [today.day: today, yesterday.day: yesterday]
@@ -313,15 +347,15 @@ final class WellnessStoreTests {
     /// Ein Eintrag pro Tag: erneutes Speichern überschreibt komplett (auch weggelassene Werte).
     @Test func savingSameDayOverwrites() {
         let store = WellnessStore(fileURL: fileURL)
-        store.save(entry(0, [.energy: 2, .mood: 2]))
-        let corrected = entry(0, [.energy: 4])
+        store.save(entry(0, [.sleepQuality: 2, .mood: 2]))
+        let corrected = entry(0, [.sleepQuality: 4])
         store.save(corrected)
         #expect(store.entries == [corrected.day: corrected])
         #expect(relaunch() == [corrected.day: corrected])
     }
 
     /// Ein Eintrag ohne (gültige) Werte löscht den Tag – andere Tage bleiben.
-    @Test(arguments: [[WellnessItem: Int](), [.energy: 0, .mood: 6]])
+    @Test(arguments: [[WellnessItem: Int](), [.sleepQuality: 0, .mood: 6]])
     func entryWithoutValuesDeletesDay(values: [WellnessItem: Int]) {
         let store = WellnessStore(fileURL: fileURL)
         let yesterday = entry(1, [.mood: 3])
@@ -358,13 +392,13 @@ final class WellnessStoreTests {
         try setPermissions(0o000)
         let store = WellnessStore(fileURL: fileURL)
         #expect(store.entries.isEmpty)
-        let whileLocked = entry(2, [.energy: 5]) // derselbe Tag wie in der Datei – die neuere Eingabe gewinnt
+        let whileLocked = entry(2, [.sleepQuality: 5]) // derselbe Tag wie in der Datei – die neuere Eingabe gewinnt
         store.save(whileLocked)
         #expect(store.entries[whileLocked.day] == whileLocked) // die Anzeige zeigt die Eingabe sofort
         try setPermissions(0o644)
         #expect(try Data(contentsOf: fileURL) == bytes)
 
-        let afterUnlock = entry(0, [.overall: 4])
+        let afterUnlock = entry(0, [.stress: 4])
         store.save(afterUnlock)
         let expected = [stored.day: stored, whileLocked.day: whileLocked, afterUnlock.day: afterUnlock]
         #expect(store.entries == expected)
