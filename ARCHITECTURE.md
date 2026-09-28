@@ -1,6 +1,6 @@
 # PlayerPulse – Architektur
 
-Stand: Phase 4 (2026-09-28). Kurz gehalten: Was wo liegt, warum, und welche Regeln Erweiterungen einhalten müssen.
+Stand: Phase 4.5 (2026-09-28). Kurz gehalten: Was wo liegt, warum, und welche Regeln Erweiterungen einhalten müssen.
 
 ## Datenschichten
 
@@ -8,8 +8,9 @@ Stand: Phase 4 (2026-09-28). Kurz gehalten: Was wo liegt, warum, und welche Rege
 |---|---|---|---|
 | **Apple Health** | Jede Einheit als `HKWorkout` (HF, Energie, Distanz, GPS-Route) + was beim Speichern feststeht: Trainingsart, HF-Belastung. Rückwirkend lesbar: Schlaf, Ruhepuls, HRV, VO₂max, alle Workouts inkl. Läufe | HealthKit, synct Watch → iPhone | Metadaten **nein** (nach `finishWorkout` fix) |
 | **RPE** | `TrainingFeedback` – schlankes Transportformat der Watch | `FeedbackStore` (iPhone, JSON), Schlüssel = Workout-UUID | ja (Konfliktregel E10) |
-| **Einheit-Details** (Phase 4) | `SessionDetails`: Einsatzminuten, Tore eigene/Gegner, Gegner, Position, Platz-ID, Notizen | eigene Datei, Schlüssel = Workout-UUID, **nur das iPhone schreibt** | ja |
-| **Eigene Entitäten** (Phase 4) | Spielerprofil, Plätze, Beschwerden, tägliche Wellness | eigene Dateien, JSON mit UUID-Verweisen; SwiftData erst bei echten Beziehungen | ja |
+| **Spiele** | `MatchRecord` (`matches.json`): Spiele ohne Watch als eigene Datensätze; optional `workoutID`, wenn doch aufgezeichnet | `MatchStore` (iPhone, JSON), Schlüssel = eigene UUID | ja |
+| **Wellness** | `WellnessEntry` (`wellness.json`): 5 Fragen 1–5 pro Tag, jede optional | `WellnessStore` (iPhone, JSON), Schlüssel `"yyyy-MM-dd"` | ja |
+| **Eigene Entitäten** (später) | Spielerprofil, Plätze, Beschwerden | eigene Dateien über `JSONFile`, UUID-Verweise; SwiftData erst bei echten Beziehungen | ja |
 | **Abgeleitet** | `LoadAnalysis`, `FeedbackSummary`, später Recovery, Sprint, Match | reine Funktionen, nie gespeichert | – |
 
 Watch → iPhone: Workouts über HealthKit, Nach-Einheit-Daten über WatchConnectivity (`FeedbackOutbox` → `transferUserInfo` → `FeedbackStore`).
@@ -31,7 +32,7 @@ Dadurch funktionieren Bewertungen und spätere Felder auch für Workouts, die Pl
 | E5 | **Session-RPE wird die Hauptbelastung** (Umstellung des Dashboards später), TRIMP bleibt objektive Zweitmetrik. Fehlende RPE ist eine Lücke („unbewertet“), nie 0 und nie durch TRIMP ersetzt. | Einzige Größe für alle Einheiten inkl. Spiele ohne Uhr; im Fußball validiert (Foster, Impellizzeri 2004). |
 | E6 | Session-RPE-Minuten = aktive Dauer der ganzen Einheit **inkl. Aufwärmen**. Einsatzminuten sind ein eigenes Feld für die Matchanalyse, nicht für die Belastung. | Methode nach Foster; keine Doppelzählung. |
 | E7 | Warm-up/Spielvorbereitung ist eine **Phase** der Einheit (ein Workout, eine RPE), kein eigener Trainingstyp. Halbzeit/Bank später per Pause. | Keine Doppelzählung, einfache Bedienung. |
-| E8 | Einheiten ohne Uhr legt das iPhone später als `HKWorkout` an (`.soccer`, Start/Ende, `HKMetadataKeyWasUserEntered`, Trainingsart, ohne Belastung). | Hält E1 und die Identität ein; alle Verknüpfungen funktionieren unverändert. |
+| E8 | ~~Einheiten ohne Uhr als `HKWorkout`~~ – **ersetzt durch E20** (Nutzerentscheidung Phase 4.5). | – |
 | E9 | Trainingsarten: Rohwerte (`training`, `match`, `friendly`, `individual`) nie ändern, neue nur anhängen; Unbekanntes wird als Training gelesen. | Rohwerte stehen dauerhaft in Health. |
 | E10 | RPE im eigenen Speicher, Konfliktregel „neuere Bewertung (`ratedAt`) gewinnt“, Watch-Ausgang mit mindestens einmaliger Zustellung. | Siehe Phase 3.6/3.7. |
 | E11 | Die gespeicherte HF-Belastung ist eine Momentaufnahme (HFmax = 220 − Alter). Mit Spielerprofil kann das iPhone sie aus den HF-Werten in Health neu berechnen – auch für fremde Workouts. | Keine Migration nötig. |
@@ -41,9 +42,12 @@ Dadurch funktionieren Bewertungen und spätere Felder auch für Workouts, die Pl
 | E14 | Messgrößen sind im Typ verankert: `LoadEntry.metric`, `LoadAnalysis(entries:metric:)` verrechnet nur eine Messgröße. Session-RPE-Analyse vorbereitet (`init(sessionRPE:ratings:)`), Dashboard noch HF. | E4 technisch erzwungen statt Konvention. |
 | E15 | Health-Rechte nach Bereichen (`HealthAccess.training` heute, `.recovery` vorbereitet: Schlaf, Ruhepuls, HRV, VO₂max, HF-Erholung, Geschlecht). Ein Bereich wird erst angefragt, wenn eine Funktion ihn nutzt – Recovery nur am iPhone. | Nur anfragen, was genutzt wird (Datenschutz, App Review). |
 | E16 | Jede Analyse nutzt **einen** HFmax. Sobald das Profil einen HFmax hat, rechnet das iPhone die HF-Belastung im Analysefenster komplett aus den HF-Samples neu; gespeicherte Momentaufnahmen und Neuberechnung werden nie gemischt. | Ergänzt E11, keine Migration. |
-| E17 | Spieldaten in `SessionDetails` (eigene Datei, nur iPhone schreibt) statt im RPE-Datensatz. Tore eigene/Gegner speichern statt „Ergebnis“. Belag gehört zum Platz, nicht zur Einheit; Profil-Position ist nur Standard, die tatsächliche steht pro Einheit. | Ein Schreiber → keine Konflikte, kein Feld-für-Feld-Merge; Sieg/Niederlage ableitbar, umgekehrt nicht. |
+| E17 | Spieldaten in einem eigenen Datensatz (umgesetzt als `MatchRecord`, E20; `SessionDetails` für Spiele entfällt) statt im RPE-Datensatz. Tore eigene/Gegner speichern statt „Ergebnis“. Belag gehört zum Platz, nicht zur Einheit; Profil-Position ist nur Standard, die tatsächliche steht pro Einheit. | Ein Schreiber → keine Konflikte, kein Feld-für-Feld-Merge; Sieg/Niederlage ableitbar, umgekehrt nicht. |
 | E18 | Tägliche Wellness mit Schlüssel `"yyyy-MM-dd"` (lokales Datum), eine Nacht zählt zum Aufwachtag. Profil speichert nur `maxHR?`, `position?`, `preferredFoot?` – Geburtsdatum/Geschlecht kommen aus Health. | Zeitzonenwechsel verschieben sonst Tage; keine doppelte Wahrheit. |
 | E19 | **Bereitschaft (Readiness)** 0–100 = gewichtetes Mittel der *verfügbaren* Faktoren: Belastung 35, Schlaf 25, Ruhepuls 15, HRV 15, Empfinden 10 (`Readiness.weights`). Fehlende Faktoren fallen weg (Gewichte neu verteilt), nie „schlecht“; Score erst ab 40 % Abdeckung (≥ 2 Faktoren). Ein auffälliger Faktor begrenzt auf 74 („Mittlere Bereitschaft“). Belastung: Session-RPE nur bei ≥ 80 % bewerteten Einheiten (28 T), sonst HF; Spiel < 24 h → auffällig, −25 / −15 / −5 bis 72 h. Empfinden vergleicht nur Trainings untereinander. Health-Werte: Unplausibles verworfen, Schlaf aus mehreren Quellen vereinigt, Nacht zählt zum Aufwachtag (18-Uhr-Grenze). VO₂max nur Anzeige. Nur PlayerPulse-Einheiten (externe Läufe fehlen, E12). | Sportwissenschaftlich geprüft (Agent 3, Phase 4); jede Regel ist eine benannte Konstante in `Recovery.swift`. Keine medizinische Aussage. |
+| E20 | **Spiele ohne Watch = eigene Datensätze** (`MatchRecord`), kein künstliches Workout. Belastung nur per Session-RPE = RPE × Dauer inkl. Aufwärmen (ohne Dauer/RPE: Lücke, nie Einsatzminuten). Verknüpft (`workoutID`) oder eine Watch-Aufzeichnung überlappt mit Aufwärmen (45 min) … Abpfiff → zählt nicht doppelt, Belastung kommt vom Workout. Regel nach dem Spiel: Anstoß + 105 min (höchstens „jetzt“); nur Bank (0 min) → kein Abzug. Positionen als feste Kürzel. | Watches sind in vielen Ligen verboten; Session-RPE ist die einzige Belastungsgröße ohne Sensor. |
+| E21 | **Wellness** als Tagesdatensatz, Faktor in der Bereitschaft (Gewichte: Belastung 30, Schlaf 20, Ruhepuls 15, HRV 15, Wellness 15, Empfinden 5; Mindestabdeckung 35). Jede Frage gegen ihren eigenen Schnitt (≥ 5 Werte), sonst absolut; ein Wert 1 – oder 2, wenn für dich ungewöhnlich – macht auffällig. Fehlende Angaben zählen nie. | Optionale Fragen machen Tagesmittel unvergleichbar; dauerhafte 2 soll nicht täglich deckeln. |
+| E22 | Eigene Speicher nutzen `JSONFile` (fehlt → leer, unlesbar → nie überschreiben, kaputt → beiseitelegen). | Eine robuste Dateilogik statt Kopien. |
 
 **Auf dem Gerät prüfen:** Kommen bei gesenktem Handgelenk / Display aus weiter Routenpunkte (sonst
 `allowsBackgroundLocationUpdates` + Hintergrundmodus `location`)? Behalten zurückgelesene Routenpunkte `speed`/`speedAccuracy`

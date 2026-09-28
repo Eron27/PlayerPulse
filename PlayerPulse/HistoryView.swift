@@ -2,16 +2,67 @@ import SwiftUI
 
 struct HistoryView: View {
     let store: TrainingStore
+    @State private var editing: MatchRecord?
+    @State private var addingMatch = false
 
     var body: some View {
+        let matches = MatchStore.shared.matches.values.sorted { $0.date > $1.date }
         NavigationStack {
             TrainingsContainer(store: store) {
-                List(store.trainings) { training in
-                    TrainingRow(training: training, rpe: FeedbackStore.shared.feedback[training.id]?.rpe)
+                List {
+                    Section {
+                        ForEach(store.trainings) { training in
+                            TrainingRow(training: training, rpe: FeedbackStore.shared.feedback[training.id]?.rpe)
+                        }
+                    }
+                    if !matches.isEmpty {
+                        Section("Spiele ohne Uhr") {
+                            ForEach(matches) { match in
+                                Button { editing = match } label: { MatchRow(match: match) }
+                                    .buttonStyle(.plain)
+                            }
+                            .onDelete { offsets in offsets.forEach { MatchStore.shared.delete(matches[$0].id) } }
+                        }
+                    }
                 }
             }
             .navigationTitle("Historie")
+            .toolbar {
+                Button { addingMatch = true } label: { Label("Spiel ohne Uhr", systemImage: "plus") }
+            }
+            .sheet(isPresented: $addingMatch) { MatchForm() }
+            .sheet(item: $editing) { MatchForm(match: $0) }
         }
+    }
+}
+
+private struct MatchRow: View {
+    let match: MatchRecord
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(match.opponent.map { "Spiel gegen \($0)" } ?? "Spiel", systemImage: SessionType.match.symbol).font(.headline)
+                Text(match.date.formatted(.dateTime.weekday(.wide).day().month().year().hour().minute()))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Text([
+                    match.teamGoals.flatMap { goals in match.goalsConceded.map { "\(goals):\($0)" + (match.result.map { " \($0.title)" } ?? "") } },
+                    match.minutesPlayed.map { "\($0) min" },
+                    match.role?.title,
+                    match.rpe.map { "RPE \($0)" },
+                ].compactMap { $0 }.joined(separator: " · "))
+                .font(.footnote)
+            }
+            Spacer()
+            if let load = match.sessionRPE?.load {
+                VStack(alignment: .trailing) {
+                    Text(Format.load(load)).font(.title3.bold().monospacedDigit()).foregroundStyle(.green)
+                    Text("Session-RPE").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 

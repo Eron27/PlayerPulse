@@ -11,7 +11,8 @@ struct DashboardView: View {
                 ScrollView {
                     let week = WeekSummary(store.trainings)
                     VStack(spacing: 16) {
-                        ReadinessCard(trainings: store.trainings, ratings: FeedbackStore.shared.feedback, health: recovery.data)
+                        ReadinessCard(trainings: store.trainings, ratings: FeedbackStore.shared.feedback, health: recovery.data,
+                                      wellness: Array(WellnessStore.shared.entries.values), matches: Array(MatchStore.shared.matches.values))
                         StatusCard(analysis: LoadAnalysis(store.trainings))
                         if let last = store.trainings.first {
                             LastTrainingCard(training: last)
@@ -116,14 +117,19 @@ private struct ReadinessCard: View {
     let trainings: [Training]
     let ratings: [UUID: TrainingFeedback]
     let health: RecoveryData
+    let wellness: [WellnessEntry]
+    let matches: [MatchRecord]
+    @State private var showWellness = false
 
     var body: some View {
-        let today = Readiness(trainings: trainings, ratings: ratings, health: health)
+        let today = Readiness(trainings: trainings, ratings: ratings, health: health, wellness: wellness, matches: matches)
         // Trend: dieselbe Rechnung für die letzten 7 Tage, jeweils nur mit den Daten bis zu diesem Tag.
         let trend = Readiness.trend((0..<7).map { offset in
-            Readiness(trainings: trainings, ratings: ratings, health: health,
+            Readiness(trainings: trainings, ratings: ratings, health: health, wellness: wellness, matches: matches,
                       now: Calendar.current.date(byAdding: .day, value: -offset, to: .now)!).score
         })
+        let todayKey = WellnessEntry.dayKey(.now, calendar: Calendar(identifier: .iso8601))
+        let todayEntry = wellness.first { $0.day == todayKey }
         Card(title: "Bereitschaft") {
             if let score = today.score, let status = today.status {
                 HStack(alignment: .firstTextBaseline) {
@@ -162,9 +168,19 @@ private struct ReadinessCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Button {
+                showWellness = true
+            } label: {
+                Label(todayEntry?.average.map { "Wellness heute: Ø \($0.formatted(.number.precision(.fractionLength(1)))) · ändern" }
+                      ?? "Wie fühlst du dich heute?", systemImage: "face.smiling")
+                    .font(.subheadline.weight(.semibold))
+            }
             Text("Einschätzung zur Trainingssteuerung – keine medizinische Aussage.")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
+        }
+        .sheet(isPresented: $showWellness) {
+            WellnessSheet(day: todayKey, existing: todayEntry)
         }
     }
 

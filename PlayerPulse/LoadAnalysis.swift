@@ -82,9 +82,10 @@ nonisolated struct LoadAnalysis {
         self.init(entries: trainings.compactMap(LoadEntry.trimp), metric: .heartRate, now: now, calendar: calendar)
     }
 
-    /// Vorbereitet für die Umstellung auf Session-RPE (Phase 4). Unbewertete Einheiten fehlen – eine Lücke, nie 0.
-    init(sessionRPE trainings: [Training], ratings: [UUID: TrainingFeedback], now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
-        let entries = trainings.compactMap { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) }
+    /// Session-RPE aus Watch-Einheiten + Spielen ohne Watch. Unbewertete Einheiten fehlen – eine Lücke, nie 0.
+    init(sessionRPE trainings: [Training], ratings: [UUID: TrainingFeedback], matches: [MatchRecord] = [],
+         now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
+        let entries = trainings.compactMap { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) } + matches.compactMap(\.sessionRPE)
         self.init(entries: entries, metric: .sessionRPE, now: now, calendar: calendar)
     }
 

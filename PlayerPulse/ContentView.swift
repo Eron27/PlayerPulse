@@ -21,6 +21,8 @@ struct ContentView: View {
         .task(id: scenePhase == .background) {
             guard scenePhase != .background else { return }
             FeedbackStore.shared.flush()
+            WellnessStore.shared.flush()
+            MatchStore.shared.flush()
             await recovery.load() // fragt einmalig alle iPhone-Rechte an, danach läuft die Trainingsabfrage ohne Dialog
             await store.observe()
         }

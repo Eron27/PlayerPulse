@@ -54,8 +54,24 @@ private func rate(_ trainings: [Training], _ rpe: Int) -> [UUID: TrainingFeedbac
 /// Jeden Tag gleich viel: Quotient 100 % – mit HF und mit Session-RPE.
 private let steady = (0...34).map { training($0) }
 
-private func readiness(_ trainings: [Training] = [], ratings: [UUID: TrainingFeedback] = [:], health: RecoveryData = RecoveryData()) -> Readiness {
-    Readiness(trainings: trainings, ratings: ratings, health: health, now: now, calendar: berlin)
+private func readiness(_ trainings: [Training] = [], ratings: [UUID: TrainingFeedback] = [:], health: RecoveryData = RecoveryData(),
+                       wellness: [WellnessEntry] = [], matches: [MatchRecord] = []) -> Readiness {
+    Readiness(trainings: trainings, ratings: ratings, health: health, wellness: wellness, matches: matches, now: now, calendar: berlin)
+}
+
+private func wellnessEntry(_ daysAgo: Int, _ values: [WellnessItem: Int]) -> WellnessEntry {
+    WellnessEntry(day: WellnessEntry.dayKey(day(daysAgo, 12), calendar: berlin), values: values, updatedAt: day(daysAgo, 12))
+}
+
+/// Alle fünf Werte = `value`, einzelne überschrieben.
+private func items(_ value: Int, _ overrides: [WellnessItem: Int] = [:]) -> [WellnessItem: Int] {
+    Dictionary(uniqueKeysWithValues: WellnessItem.allCases.map { ($0, value) }).merging(overrides) { $1 }
+}
+
+/// Heute `today` (nil = kein Eintrag), an `usualDays` jeweils `usual` – gewohnt: alles 4 an den Tagen 1–28.
+private func wellness(today: [WellnessItem: Int]? = items(4), usual: [WellnessItem: Int] = items(4),
+                      usualDays: some Sequence<Int> = 1...28) -> [WellnessEntry] {
+    (today.map { [wellnessEntry(0, $0)] } ?? []) + usualDays.map { wellnessEntry($0, usual) }
 }
 
 private extension Readiness {
@@ -172,7 +188,7 @@ struct HealthCleaningTests {
 
 struct ReadinessScoreTests {
     @Test func everythingUsualGivesFullReadiness() {
-        let r = readiness(steady, ratings: rate(steady, 5), health: health())
+        let r = readiness(steady, ratings: rate(steady, 5), health: health(), wellness: wellness())
         #expect(r.factors.map(\.kind) == RecoveryFactor.Kind.allCases)
         #expect(r.factors.allSatisfy { $0.score == 100 && $0.rating == .good })
         #expect(r.coverage == 100)
@@ -186,7 +202,7 @@ struct ReadinessScoreTests {
     @Test(arguments: [RecoveryFactor.Kind.sleep, .restingHR, .hrv])
     func missingHealthValueIsLeftOutNotCountedAsZero(kind: RecoveryFactor.Kind) {
         let data = health(sleep: kind == .sleep ? nil : 8, restingHR: kind == .restingHR ? nil : 50, hrv: kind == .hrv ? nil : 60)
-        let r = readiness(steady, ratings: rate(steady, 5), health: data)
+        let r = readiness(steady, ratings: rate(steady, 5), health: data, wellness: wellness())
         #expect(r.factor(kind) == nil)
         #expect(r.missing == [kind])
         #expect(r.coverage == 100 - Readiness.weights[kind]!)
@@ -228,6 +244,7 @@ struct ReadinessScoreTests {
             readiness(health: health(sleep: nil, hrv: nil)),
             readiness(health: health(sleep: nil, restingHR: nil)),
             readiness(steady),
+            readiness(wellness: wellness()),
         ]
         for r in single {
             #expect(r.factors.count == 1)
@@ -235,12 +252,17 @@ struct ReadinessScoreTests {
         }
         let pairs: [Readiness] = [
             readiness(health: health(hrv: nil)), // Schlaf + Ruhepuls
+            readiness(health: health(restingHR: nil)), // Schlaf + HRV
             readiness(health: health(sleep: nil)), // Ruhepuls + HRV
             readiness(steady, health: health(restingHR: nil, hrv: nil)), // Belastung + Schlaf
+            readiness(health: health(restingHR: nil, hrv: nil), wellness: wellness()), // Schlaf + Wellness
+            readiness(health: health(sleep: nil, hrv: nil), wellness: wellness()), // Ruhepuls + Wellness
         ]
         for r in pairs + single {
+            #expect(r.coverage == r.factors.reduce(0) { $0 + Readiness.weights[$1.kind]! })
             #expect((r.score != nil) == (r.coverage >= Readiness.minimumCoverage))
         }
+        #expect(readiness(health: health(sleep: nil)).score == nil) // Ruhepuls + HRV allein reichen nie
         #expect(readiness(health: health()).score != nil) // drei Health-Faktoren ohne Training
     }
 
@@ -268,21 +290,23 @@ struct ReadinessScoreTests {
         #expect(Readiness.Status.low.title == "Niedrige Bereitschaft")
     }
 
-    /// Status folgt allein dem Score: ≥ 75 gut, ≥ 50 mittel, sonst niedrig – geprüft über zwei Reihen,
-    /// die die Grenzwerte 49/50 und 74/75 treffen.
+    /// Status folgt allein dem Score: ≥ 75 gut, ≥ 50 mittel, sonst niedrig – geprüft über ein Raster, das die Grenzwerte
+    /// 49/50 und 74/75 trifft (dicht genug, dass es auch nach Anpassung von Gewichten/Kurven noch trifft).
     @Test func statusBandsFollowScore() {
         var seen: [Int: Readiness.Status] = [:]
-        // Schlaf 2–8 h, Ruhepuls deutlich erhöht (auffällig) → Scores ~30…74.
-        for step in 0...300 {
-            let r = readiness(health: health(sleep: 2 + Double(step) * 0.02, restingHR: 62, hrv: nil))
-            if let score = r.score, let status = r.status { seen[score] = status }
-        }
-        // HF-Belastung 100…160 % plus ruhiger Ruhepuls → Scores ~72…100 ohne auffälligen Faktor.
-        for step in 0...120 {
-            let acute = 1000 * (1 + Double(step) * 0.005)
+        // Schlaf 2–9 h stufenlos × HF-Belastung 100…160 % × Ruhepuls leicht erhöht (normal) oder Ruhepuls + HRV auffällig.
+        let hearts = [health(sleep: nil, restingHR: 55, hrv: nil), health(sleep: nil, restingHR: 62, hrv: 36)]
+        let usualNights = series(1...28, 8)
+        for acute in stride(from: 1000.0, through: 1600, by: 100) {
             let trainings = [training(27, load: 1000), training(20, load: 1000), training(13, load: 1000), training(6, load: acute)]
-            let r = readiness(trainings, health: health(sleep: nil, hrv: nil))
-            if let score = r.score, let status = r.status { seen[score] = status }
+            for heart in hearts {
+                for step in 0...70 {
+                    var data = heart
+                    data.sleepHours = usualNights + [DayValue(date: day(0), value: 2 + Double(step) * 0.1)]
+                    let r = readiness(trainings, health: data)
+                    if let score = r.score, let status = r.status { seen[score] = status }
+                }
+            }
         }
         #expect(Set([49, 50, 74, 75]).isSubset(of: seen.keys))
         for (score, status) in seen {
@@ -529,7 +553,7 @@ struct LoadFactorTests {
         #expect(load([]) == nil)
         #expect(load((0...34).map { training($0, load: nil) }) == nil)
         #expect(load((0...9).map { training($0) }) == nil)
-        let r = readiness((0...34).map { training($0, load: nil) }, health: health())
+        let r = readiness((0...34).map { training($0, load: nil) }, health: health(), wellness: wellness())
         #expect(r.missing == [.load, .feel])
         #expect(r.score == 100)
     }
@@ -696,5 +720,306 @@ struct ReadinessTrendTests {
         #expect(Readiness.Trend.rising.title == "steigend")
         #expect(Readiness.Trend.falling.title == "fallend")
         #expect(Readiness.Trend.stable.title == "stabil")
+    }
+}
+
+// MARK: - Wellness
+
+struct WellnessFactorTests {
+    private func factor(_ entries: [WellnessEntry]) -> RecoveryFactor? {
+        readiness(wellness: entries).factor(.wellness)
+    }
+
+    /// Fehlt Wellness, wird umverteilt (kein Abzug); vorhanden zählt sie mit ihrem Gewicht.
+    @Test func presentOrAbsentWellnessIsRenormalized() throws {
+        let absent = readiness(steady, ratings: rate(steady, 5), health: health())
+        #expect(absent.factor(.wellness) == nil)
+        #expect(absent.missing == [.wellness])
+        #expect(absent.coverage == 100 - Readiness.weights[.wellness]!)
+        #expect(absent.score == 100)
+
+        let usual = readiness(steady, ratings: rate(steady, 5), health: health(), wellness: wellness())
+        #expect(usual.factor(.wellness)?.score == 100)
+        #expect(usual.factor(.wellness)?.rating == .good)
+        #expect(usual.factor(.wellness)?.summary == "gut")
+        #expect(usual.coverage == 100)
+        #expect(usual.score == 100)
+
+        // 0,6 unter dem Schnitt: etwas niedriger – senkt den Score anteilig, ohne Deckel.
+        let lower = readiness(steady, ratings: rate(steady, 5), health: health(),
+                              wellness: wellness(today: items(4, [.energy: 3, .mood: 3, .overall: 3])))
+        let factor = try #require(lower.factor(.wellness))
+        #expect(factor.title == "Wellness")
+        #expect(factor.rating == .normal)
+        #expect(factor.summary == "etwas niedriger")
+        #expect(factor.score < 100)
+        let score = try #require(lower.score)
+        #expect(score == Int(weightedMean(lower).rounded()))
+        #expect(score < absent.score!)
+        #expect(lower.headline == "Leicht abweichend: Wellness")
+    }
+
+    @Test func noEntriesMeansNoFactor() {
+        #expect(factor([]) == nil)
+        #expect(factor(wellness(today: nil, usualDays: 2...28)) == nil) // nur ältere Einträge
+        #expect(factor([wellnessEntry(0, [:]), wellnessEntry(0, [.mood: 0, .energy: 6])]) == nil) // nichts Gültiges angegeben
+    }
+
+    /// Heute, sonst gestern (dann mit Hinweis); ein leerer Eintrag von heute zählt nicht.
+    @Test func todayElseYesterday() throws {
+        let yesterday = try #require(factor(wellness(today: nil)))
+        #expect(yesterday.detail.contains("(gestern)"))
+        let today = try #require(factor(wellness()))
+        #expect(!today.detail.contains("gestern"))
+        let emptyToday = try #require(factor([wellnessEntry(0, [:])] + wellness(today: nil)))
+        #expect(emptyToday.detail.contains("(gestern)"))
+        // Gestern schlecht, heute gut: heute gilt.
+        #expect(try #require(factor([wellnessEntry(0, items(5)), wellnessEntry(1, items(1))])).rating == .good)
+    }
+
+    /// Eigener Schnitt je Wert ab 5 Tagen der letzten 28 (ohne den bewerteten Tag), sonst absolute Skala.
+    @Test func itemBaselineNeedsFiveDays() throws {
+        let absolute = try #require(factor(wellness(today: items(3), usual: items(3), usualDays: 1...4)))
+        let relative = try #require(factor(wellness(today: items(3), usual: items(3), usualDays: 1...5)))
+        #expect(!absolute.detail.contains("sonst"))
+        #expect(relative.detail.contains("sonst"))
+        #expect(relative.score == 100 && relative.rating == .good) // wie immer = gut, auch wenn 3 absolut mäßig ist
+        #expect(absolute.score < relative.score)
+        // Tag 29 liegt außerhalb der 28 Tage.
+        #expect(!(try #require(factor(wellness(today: items(3), usual: items(3), usualDays: [2, 3, 4, 5, 29])))).detail.contains("sonst"))
+        // Bewertet wird gestern → Basis ab vorgestern: Tage 2–6 reichen.
+        #expect(try #require(factor(wellness(today: nil, usual: items(3), usualDays: 1...6))).detail.contains("sonst"))
+        #expect(!(try #require(factor(wellness(today: nil, usual: items(3), usualDays: 1...5)))).detail.contains("sonst"))
+    }
+
+    /// Heute weggelassene Werte zählen nicht: nur Stimmung angegeben, wie immer → gut, obwohl der Tagesschnitt sonst höher ist.
+    @Test func itemsNotGivenTodayAreNotCompared() throws {
+        let usual = items(5, [.mood: 3])
+        let onlyMood = try #require(factor(wellness(today: [.mood: 3], usual: usual)))
+        #expect(onlyMood.rating == .good)
+        #expect(onlyMood.score == 100)
+        // Ein Wert ohne eigenen Schnitt verwässert den Vergleich nicht.
+        let withNewItem = try #require(factor(wellness(today: [.mood: 3, .energy: 5], usual: [.mood: 3])))
+        #expect(withNewItem.score == 100)
+        let lowerMood = try #require(factor(wellness(today: [.mood: 2, .energy: 5], usual: [.mood: 4])))
+        let lowerMoodOnly = try #require(factor(wellness(today: [.mood: 2], usual: [.mood: 4])))
+        #expect(lowerMood.score == lowerMoodOnly.score)
+    }
+
+    /// Relativ: schlechter als gewohnt senkt (mit Untergrenze), besser als gewohnt nie über 100.
+    @Test func lowerThanUsualLowersScore() throws {
+        let scores = try [5, 4, 3, 2, 1].map { try #require(factor(wellness(today: items($0), usual: items(4)))).score }
+        #expect(scores == scores.sorted(by: >))
+        #expect(scores[0] == 100 && scores[1] == 100)
+        #expect(scores[2] < 100)
+        #expect(scores[4] > 0)
+        #expect(scores[3] == scores[4]) // Untergrenze erreicht
+        // Ein Wert einen Punkt unter dem Schnitt (Ø −0,2) liegt noch in der Toleranz.
+        #expect(try #require(factor(wellness(today: items(4, [.energy: 3])))).score == 100)
+    }
+
+    /// Ohne Verlauf: absolute Skala, 4–5 voll, darunter weniger, mit Untergrenze.
+    @Test func absoluteScaleWithoutHistory() throws {
+        let scores = try [5, 4, 3, 2, 1].map { try #require(factor([wellnessEntry(0, items($0))])).score }
+        #expect(scores == scores.sorted(by: >))
+        #expect(scores[0] == 100 && scores[1] == 100)
+        #expect(scores[2] < 100)
+        #expect(scores[4] > 0)
+        let three = try #require(factor([wellnessEntry(0, items(3))]))
+        #expect(three.rating == .normal)
+        #expect(three.detail.hasPrefix("Ø") && !three.detail.contains("sonst"))
+    }
+
+    /// Guter Schlaf, gewohnte Werte – aber starker Muskelkater: auffällig, Hinweis nennt den Wert, Score gedeckelt.
+    @Test func lowItemDespiteGoodSleepCapsReadiness() throws {
+        let r = readiness(steady, ratings: rate(steady, 5), health: health(), wellness: wellness(today: items(5, [.soreness: 1])))
+        let factor = try #require(r.factor(.wellness))
+        #expect(r.factor(.sleep)?.rating == .good)
+        #expect(factor.rating == .attention)
+        #expect(factor.hint == "Muskelkater erhöht")
+        #expect(factor.summary == "Muskelkater erhöht")
+        #expect(weightedMean(r) > Double(Readiness.attentionCap))
+        #expect(r.score == Readiness.attentionCap)
+        #expect(r.status == .moderate)
+        #expect(r.headline == "Muskelkater erhöht")
+    }
+
+    /// Eine 1 ist immer auffällig – mit und ohne Verlauf, mit dem Hinweis des Werts.
+    @Test(arguments: WellnessItem.allCases)
+    func oneIsAlwaysAttention(item: WellnessItem) throws {
+        for entries in [[wellnessEntry(0, items(4, [item: 1]))], wellness(today: items(4, [item: 1]), usual: items(4, [item: 1]))] {
+            let factor = try #require(factor(entries))
+            #expect(factor.rating == .attention)
+            #expect(factor.note == item.lowHint)
+        }
+    }
+
+    /// Eine 2 ist auffällig ohne eigenen Schnitt oder bei gewohnt ≥ 3 – nicht, wenn 2 für diesen Wert normal ist.
+    @Test func twoIsAttentionOnlyAgainstUsualThreeOrMore() throws {
+        let today = items(4, [.soreness: 2])
+        func rating(_ usualSoreness: [Int]) throws -> RecoveryFactor {
+            try #require(factor([wellnessEntry(0, today)] + usualSoreness.enumerated().map { wellnessEntry($0.offset + 1, items(4, [.soreness: $0.element])) }))
+        }
+        #expect(try rating([]).note == "Muskelkater erhöht") // kein Verlauf
+        #expect(try rating([1, 1, 1, 1]).note == "Muskelkater erhöht") // < 5 Tage → kein eigener Schnitt
+        #expect(try rating([4, 4, 4, 4, 4]).note == "Muskelkater erhöht")
+        #expect(try rating([3, 3, 3, 3, 3]).note == "Muskelkater erhöht") // genau 3
+        let usualTwo = try rating([2, 2, 2, 2, 2])
+        #expect(usualTwo.rating == .good)
+        #expect(usualTwo.note == nil)
+        #expect(try rating([3, 3, 3, 3, 2]).rating != .attention) // Ø 2,8
+    }
+
+    /// Mehrere niedrige Werte: der niedrigste (auffällige) nennt den Hinweis, bei Gleichstand der erste in Item-Reihenfolge.
+    @Test func lowestUnusualItemNamesHint() throws {
+        #expect(try #require(factor([wellnessEntry(0, items(4, [.fatigue: 2, .mood: 1]))])).note == "Stimmung niedrig")
+        #expect(try #require(factor([wellnessEntry(0, items(4, [.overall: 1, .energy: 1]))])).note == "Energie niedrig")
+        // Muskelkater 2 ist für diesen Spieler normal, Stimmung 2 nicht.
+        let entries = wellness(today: items(4, [.soreness: 2, .mood: 2]), usual: items(4, [.soreness: 2]))
+        #expect(try #require(factor(entries)).note == "Stimmung niedrig")
+    }
+
+    /// Kein Einzelwert ≤ 2, aber deutlich unter dem eigenen Schnitt: auffällig mit allgemeinem Hinweis.
+    @Test func muchLowerThanUsualIsAttention() throws {
+        let r = readiness(steady, ratings: rate(steady, 5), health: health(), wellness: wellness(today: items(3), usual: items(5)))
+        let factor = try #require(r.factor(.wellness))
+        #expect(factor.rating == .attention)
+        #expect(factor.hint == "Wohlbefinden unter deinem Durchschnitt")
+        #expect(factor.summary == factor.hint)
+        #expect(r.headline == factor.hint)
+        #expect(try #require(r.score) <= Readiness.attentionCap)
+    }
+
+    /// Gute Wellness überdeckt hohe Belastung nicht – und auch kein frisches Spiel.
+    @Test func goodWellnessDoesNotHideHighLoad() throws {
+        let heavyWeek = (0...34).map { training($0, load: $0 < 7 ? 200 : 100) }
+        let r = readiness(heavyWeek, health: health(), wellness: wellness(today: items(5)))
+        #expect(r.factor(.wellness)?.rating == .good)
+        #expect(r.factor(.load)?.rating == .attention)
+        #expect(r.headline == "Hohe Belastung erkannt")
+        #expect(try #require(r.score) <= Readiness.attentionCap)
+        #expect(r.status != .good)
+
+        let afterMatch = readiness(steady + [session(endedHoursAgo: 12)], health: health(), wellness: wellness(today: items(5)))
+        #expect(afterMatch.factor(.load)?.rating == .attention)
+        #expect(try #require(afterMatch.score) <= Readiness.attentionCap)
+        #expect(afterMatch.headline == "Spiel vor weniger als 24 h – Erholungsphase")
+    }
+}
+
+// MARK: - Spiele ohne Uhr
+
+struct ManualMatchTests {
+    /// Gleichmäßige HF-Woche um 5 Uhr – weit weg von den Anstoßzeiten unten (sonst gälte das Spiel als Duplikat).
+    private let early = (0...34).map { training($0, hour: 5) }
+    private var endHours: Double { Readiness.manualMatchDuration / 3600 }
+
+    private func match(kickoffHoursAgo hours: Double, minutesPlayed: Int? = 90, sessionMinutes: Int? = nil, rpe: Int? = nil,
+                       workoutID: UUID? = nil) -> MatchRecord {
+        MatchRecord(date: now.addingTimeInterval(-hours * 3600), minutesPlayed: minutesPlayed, sessionMinutes: sessionMinutes,
+                    rpe: rpe, workoutID: workoutID)
+    }
+
+    private func load(_ matches: [MatchRecord], trainings: [Training]? = nil, ratings: [UUID: TrainingFeedback] = [:]) throws -> RecoveryFactor {
+        try #require(readiness(trainings ?? early, ratings: ratings, matches: matches).factor(.load))
+    }
+
+    /// Spiel ohne Uhr vor < 24 h (Referenz: Anstoß + Spieldauer): auffällig, gedeckelt, eigener Hinweis.
+    @Test func manualMatchWithin24hTriggersPostMatchRule() throws {
+        let r = readiness(early, health: health(), matches: [match(kickoffHoursAgo: 12)])
+        let factor = try #require(r.factor(.load))
+        #expect(factor.rating == .attention)
+        #expect(factor.hint == "Spiel vor weniger als 24 h – Erholungsphase")
+        #expect(factor.detail.contains("Spiel vor \(Int(12 - endHours)) h"))
+        #expect(try #require(r.score) <= Readiness.attentionCap)
+        #expect(r.status != .good)
+        #expect(r.headline == factor.hint)
+        #expect(try load([]).rating == .good)
+    }
+
+    /// Ohne Belastungshistorie reicht ein frisches Spiel ohne Uhr für den auffälligen Faktor.
+    @Test func manualMatchWithoutLoadHistory() {
+        #expect(readiness(health: health(), matches: [match(kickoffHoursAgo: 12)]).factor(.load)?.rating == .attention)
+        #expect(readiness(health: health(), matches: [match(kickoffHoursAgo: 40)]).factor(.load) == nil)
+    }
+
+    /// Grenze 24 h ab Anstoß + Spieldauer; Abzug bis 72 h wie bei Watch-Spielen.
+    @Test func referenceIsKickoffPlusMatchDuration() throws {
+        let without = try load([]).score
+        #expect(try load([match(kickoffHoursAgo: 24 + endHours - 0.1)]).rating == .attention)
+        let after24 = try load([match(kickoffHoursAgo: 24 + endHours + 0.1)])
+        #expect(after24.rating != .attention)
+        #expect(after24.score < without)
+        #expect(try load([match(kickoffHoursAgo: 72 + endHours - 0.1)]).score < without)
+        #expect(try load([match(kickoffHoursAgo: 72 + endHours + 0.1)]).score == without)
+    }
+
+    /// Nicht eingesetzt (0 Minuten) → kein Spielabzug; unbekannte Minuten zählen wie ein Einsatz.
+    @Test func unusedSubstituteGetsNoMatchPenalty() throws {
+        #expect(try load([match(kickoffHoursAgo: 12, minutesPlayed: 0)]) == load([]))
+        #expect(try load([match(kickoffHoursAgo: 12, minutesPlayed: nil)]).rating == .attention)
+        #expect(try load([match(kickoffHoursAgo: 12, minutesPlayed: 20)]).rating == .attention)
+    }
+
+    /// Geplantes Spiel (Anstoß in der Zukunft) zählt nicht; maßgeblich ist das letzte vergangene.
+    @Test func futureKickoffIsIgnoredLatestPastCounts() throws {
+        #expect(try load([match(kickoffHoursAgo: -12)]) == load([]))
+        let factor = try load([match(kickoffHoursAgo: 84), match(kickoffHoursAgo: 12), match(kickoffHoursAgo: -30)])
+        #expect(factor.detail.contains("Spiel vor \(Int(12 - endHours)) h"))
+    }
+
+    /// Watch-Aufzeichnung, die mit Aufwärmen…Abpfiff überlappt → der manuelle Datensatz ist ein Duplikat und zählt gar nicht
+    /// (weder Belastung noch Bewertungsanteil noch Spielregel).
+    @Test func manualMatchNearWatchWorkoutIsIgnored() throws {
+        let kickoff = now.addingTimeInterval(-12 * 3600)
+        let manual = MatchRecord(date: kickoff, minutesPlayed: 90, sessionMinutes: 100, rpe: 9)
+        // 90-min-Aufzeichnungen: endet 1 min nach Beginn des Aufwärmens / startet am Anstoß / startet 1 min vor dem Abpfiff.
+        for offset in [-Readiness.warmupBeforeKickoff - 89 * 60, 0, Readiness.manualMatchDuration - 60] {
+            let watch = Training(id: UUID(), date: kickoff.addingTimeInterval(offset), duration: 90 * 60, distance: 0, energy: 0,
+                                 averageHR: nil, maxHR: nil, session: SessionMetadata(type: .training, load: nil))
+            let ratings = rate(early, 5)
+            #expect(try load([manual], trainings: early + [watch], ratings: ratings) == load([], trainings: early + [watch], ratings: ratings), "\(offset)")
+        }
+        // Endet 1 min vor dem Aufwärmen → eigenständiges Training, kein Duplikat.
+        let apart = Training(id: UUID(), date: kickoff.addingTimeInterval(-Readiness.warmupBeforeKickoff - 91 * 60), duration: 90 * 60, distance: 0,
+                             energy: 0, averageHR: nil, maxHR: nil, session: SessionMetadata(type: .training, load: nil))
+        #expect(try load([manual], trainings: early + [apart]).rating == .attention)
+    }
+
+    /// Spiel ohne Uhr mit RPE geht in die Session-RPE ein; verknüpft (workoutID) zählt es nicht doppelt.
+    @Test func manualMatchAddsSessionRPELoadLinkedDoesNot() throws {
+        let ratings = rate(early, 5)
+        let without = try load([], ratings: ratings)
+        #expect(without.detail.contains("Session-RPE"))
+        let manual = try load([match(kickoffHoursAgo: 96, sessionMinutes: 120, rpe: 9)], ratings: ratings)
+        #expect(manual.detail.contains("Session-RPE"))
+        #expect(manual.score < without.score)
+        let linked = try load([match(kickoffHoursAgo: 96, sessionMinutes: 120, rpe: 9, workoutID: UUID())], ratings: ratings)
+        #expect(linked == without)
+    }
+
+    /// Bewertungsanteil: Spiele ohne Uhr zählen mit – unbewertet senken sie ihn, bewertet heben sie ihn.
+    @Test func manualMatchesCountTowardsRatedShare() throws {
+        let window = (0..<10).map { training($0 * 3, hour: 5) } // Tage 0…27
+        let needed = Int((Double(window.count) * Readiness.minimumRatedShare).rounded(.up))
+        // Anstoß abends – mindestens 3 h von jeder Einheit entfernt.
+        func manual(_ daysAgo: Int, rpe: Int?) -> MatchRecord {
+            MatchRecord(date: day(daysAgo, 18), minutesPlayed: 90, sessionMinutes: 100, rpe: rpe)
+        }
+        let enough = rate(Array(window.prefix(needed)), 5)
+        #expect(try load([], trainings: window, ratings: enough).detail.contains("Session-RPE"))
+        #expect(try load([manual(29, rpe: nil)], trainings: window, ratings: enough).detail.contains("Session-RPE")) // außerhalb der 28 Tage
+        #expect(Double(needed) / Double(window.count + 1) < Readiness.minimumRatedShare)
+        #expect(try load([manual(1, rpe: nil)], trainings: window, ratings: enough).detail.contains("Herzfrequenz"))
+
+        let tooFew = rate(Array(window.prefix(needed - 1)), 5)
+        #expect(try load([], trainings: window, ratings: tooFew).detail.contains("Herzfrequenz"))
+        let k = (1...20).first { Double(needed - 1 + $0) / Double(window.count + $0) >= Readiness.minimumRatedShare }!
+        let rated = (1...k).map { manual($0 * 2 - 1, rpe: 6) }
+        #expect(try load(rated, trainings: window, ratings: tooFew).detail.contains("Session-RPE"))
+        // Verknüpfte Spiele zählen nicht zum Anteil (das Workout ist schon eine Einheit).
+        let linked = rated.map { var m = $0; m.workoutID = UUID(); return m }
+        #expect(try load(linked, trainings: window, ratings: tooFew).detail.contains("Herzfrequenz"))
+        #expect(try load(linked.map { var m = $0; m.rpe = nil; return m }, trainings: window, ratings: enough).detail.contains("Session-RPE"))
     }
 }

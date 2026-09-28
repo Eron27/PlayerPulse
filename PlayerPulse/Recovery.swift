@@ -58,7 +58,7 @@ nonisolated enum HealthCleaning {
 /// Ein einzeln nachvollziehbarer Faktor der Bereitschaft.
 nonisolated struct RecoveryFactor: Equatable {
     enum Kind: CaseIterable {
-        case load, sleep, restingHR, hrv, feel
+        case load, sleep, restingHR, hrv, wellness, feel
 
         var title: String {
             switch self {
@@ -66,6 +66,7 @@ nonisolated struct RecoveryFactor: Equatable {
             case .sleep: "Schlaf"
             case .restingHR: "Ruhepuls"
             case .hrv: "HRV"
+            case .wellness: "Wellness"
             case .feel: "Empfinden"
             }
         }
@@ -88,6 +89,7 @@ nonisolated struct RecoveryFactor: Equatable {
     /// Einordnung in Worten – bewusst zurückhaltend.
     var summary: String {
         if kind == .load, note != nil { return "nach Spiel" } // Quotient normal, auffällig nur wegen des Spiels
+        if kind == .wellness, rating == .attention, let note { return note } // z. B. „Muskelkater erhöht“
         return switch (kind, rating) {
         case (.load, .good): "im Rahmen"
         case (.load, .normal): "erhöht"
@@ -103,6 +105,9 @@ nonisolated struct RecoveryFactor: Equatable {
         case (.feel, .good): "wie gewohnt"
         case (.feel, .normal): "etwas härter"
         case (.feel, .attention): "deutlich härter"
+        case (.wellness, .good): "gut"
+        case (.wellness, .normal): "etwas niedriger"
+        case (.wellness, .attention): "niedrig"
         }
     }
 
@@ -114,6 +119,7 @@ nonisolated struct RecoveryFactor: Equatable {
         case .sleep: "Schlaf unter deinem Durchschnitt"
         case .restingHR: "Ruhepuls über deinem Durchschnitt"
         case .hrv: "HRV unter deinem Durchschnitt"
+        case .wellness: "Wohlbefinden unter deinem Durchschnitt"
         case .feel: "Einheiten fühlten sich härter an als sonst"
         }
     }
@@ -148,10 +154,14 @@ nonisolated struct Readiness {
     }
 
     /// Gewichte in Prozent (Summe 100).
-    static let weights: [RecoveryFactor.Kind: Int] = [.load: 35, .sleep: 25, .restingHR: 15, .hrv: 15, .feel: 10]
+    static let weights: [RecoveryFactor.Kind: Int] = [.load: 30, .sleep: 20, .restingHR: 15, .hrv: 15, .wellness: 15, .feel: 5]
     /// Unter diesem Anteil verfügbarer Gewichte gibt es keinen Score – ein Faktor allein reicht nie
     /// (z. B. Belastung + ein weiterer Faktor oder Schlaf + Ruhepuls; Ruhepuls + HRV allein reichen nicht).
-    static let minimumCoverage = 40
+    static let minimumCoverage = 35
+    /// Aufwärmen vor dem Anstoß: Eine Watch-Aufzeichnung, die mit Aufwärmen…Abpfiff überlappt, ist dasselbe Spiel.
+    static let warmupBeforeKickoff: TimeInterval = 45 * 60
+    /// Spielende eines Spiels ohne Watch = Anstoß + 105 min (Zeitbezug für die Regel nach dem Spiel, kein Messwert).
+    static let manualMatchDuration: TimeInterval = 105 * 60
     /// Ein auffälliger Faktor begrenzt auf „Mittlere Bereitschaft“ – ein Ausreißer verschwindet nicht im Mittel.
     static let attentionCap = 74
 
@@ -162,13 +172,15 @@ nonisolated struct Readiness {
     let score: Int?
 
     init(trainings: [Training], ratings: [UUID: TrainingFeedback], health: RecoveryData,
+         wellness: [WellnessEntry] = [], matches: [MatchRecord] = [],
          now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
         let days = DayCounter(now: now, calendar: calendar)
         factors = [
-            Self.load(trainings, ratings, now: now, calendar: calendar),
+            Self.load(trainings, ratings, matches, now: now, calendar: calendar),
             Self.sleep(health.sleepHours, days),
             Self.restingHR(health.restingHR, days),
             Self.hrv(health.hrv, days),
+            Self.wellness(wellness, days, calendar: calendar),
             Self.feel(trainings, ratings, days),
         ].compactMap { $0 }
         coverage = factors.reduce(0) { $0 + Self.weights[$1.kind, default: 0] }
@@ -215,17 +227,31 @@ nonisolated struct Readiness {
 
     /// Session-RPE, sonst HF-Belastung – eine Messgröße je Berechnung, nie gemischt. Spiel < 72 h senkt zusätzlich
     /// (der 7-Tage-Quotient bildet die Zeit seit dem Spiel nicht ab).
-    private static func load(_ trainings: [Training], _ ratings: [UUID: TrainingFeedback], now: Date, calendar: Calendar) -> RecoveryFactor? {
+    private static func load(_ trainings: [Training], _ ratings: [UUID: TrainingFeedback], _ matches: [MatchRecord],
+                             now: Date, calendar: Calendar) -> RecoveryFactor? {
         let days = DayCounter(now: now, calendar: calendar)
-        let window = trainings.filter { days.age($0.date).map { $0 < LoadAnalysis.days } ?? false }
+        let inWindow = { (date: Date) in days.age(date).map { $0 < LoadAnalysis.days } ?? false }
+        // Einheiten = Watch-Workouts + Spiele ohne Watch (verknüpfte Spiele stecken schon im Workout).
+        // Spiele ohne Watch; überlappt eine Watch-Aufzeichnung mit Aufwärmen…Abpfiff, ist es dasselbe Spiel und zählt nicht doppelt.
+        let manual = matches.filter { match in
+            let window = DateInterval(start: match.date.addingTimeInterval(-warmupBeforeKickoff), duration: warmupBeforeKickoff + manualMatchDuration)
+            return match.workoutID == nil && !trainings.contains { window.intersects(DateInterval(start: $0.date, duration: max(0, $0.duration))) }
+        }
+        let window = trainings.filter { inWindow($0.date) }
+        let manualWindow = manual.filter { inWindow($0.date) }
         // Bewertet = ergibt einen gültigen Session-RPE-Wert (nicht nur: hat irgendeine Bewertung).
         let rated = window.filter { LoadEntry.sessionRPE($0, rpe: ratings[$0.id]?.rpe) != nil }.count
-        let ratedShare = window.isEmpty ? 0 : Double(rated) / Double(window.count)
-        let sessionRPE = LoadAnalysis(sessionRPE: trainings, ratings: ratings, now: now, calendar: calendar)
+            + manualWindow.filter { $0.sessionRPE != nil }.count
+        let sessions = window.count + manualWindow.count
+        let ratedShare = sessions == 0 ? 0 : Double(rated) / Double(sessions)
+        let sessionRPE = LoadAnalysis(sessionRPE: trainings, ratings: ratings, matches: manual, now: now, calendar: calendar)
         let analysis = ratedShare >= minimumRatedShare && sessionRPE.status != nil ? sessionRPE : LoadAnalysis(trainings, now: now, calendar: calendar)
-        let lastMatch = trainings
-            .filter { $0.type == .match || $0.type == .friendly }
-            .map { now.timeIntervalSince($0.date.addingTimeInterval($0.duration)) / 3600 }
+        // Watch-Spiele ab Ende, Spiele ohne Watch ab Anstoß (Ende unbekannt – nichts erfinden).
+        let matchEnds = trainings.filter { $0.type == .match || $0.type == .friendly }.map { $0.date.addingTimeInterval($0.duration) }
+            // Gerade erst angepfiffen/eingetragen: Spielende liegt rechnerisch in der Zukunft → ab jetzt zählen.
+            + manual.filter { $0.minutesPlayed != 0 && $0.date <= now }.map { min($0.date.addingTimeInterval(manualMatchDuration), now) }
+        let lastMatch = matchEnds
+            .map { now.timeIntervalSince($0) / 3600 }
             .filter { $0 >= 0 }
             .min()
         let matchNote = "Spiel vor weniger als 24 h – Erholungsphase"
@@ -294,6 +320,42 @@ nonisolated struct Readiness {
         return RecoveryFactor(kind: .hrv, score: score, rating: rating, detail: "\(Int(current.rounded())) ms · Ø \(Int(average.rounded()))")
     }
 
+    /// Tägliche Wellness: heute, sonst gestern. Jede Frage gegen IHREN eigenen Schnitt (≥ 5 Werte) – Tagesmittel verschiedener
+    /// Fragen-Kombinationen wären nicht vergleichbar. Ohne Schnitt absolut auf der 1–5-Skala. Ein einzelner Wert macht den
+    /// Faktor auffällig, wenn er 1 ist oder 2 und für dich ungewöhnlich (Schnitt der Frage ≥ 3 oder noch keiner).
+    private static func wellness(_ entries: [WellnessEntry], _ days: DayCounter, calendar: Calendar) -> RecoveryFactor? {
+        let aged = entries.compactMap { entry in
+            entry.average.flatMap { _ in entry.date(calendar: calendar).flatMap(days.age).map { (age: $0, entry: entry) } }
+        }
+        guard let latest = aged.filter({ (0...1).contains($0.age) }).min(by: { $0.age < $1.age }), let average = latest.entry.average else { return nil }
+        let history = aged.filter { ((latest.age + 1)...(latest.age + 28)).contains($0.age) }.map(\.entry)
+        let today = WellnessItem.allCases.compactMap { item in latest.entry.value(item).map { (item: item, value: $0) } }
+        let itemBaselines = Dictionary(uniqueKeysWithValues: today.compactMap { given -> (WellnessItem, Double)? in
+            let values = history.compactMap { $0.value(given.item) }.map(Double.init)
+            return values.count >= 5 ? (given.item, mean(values)) : nil
+        })
+        let compared = today.filter { itemBaselines[$0.item] != nil }
+        let score: Double
+        var detail: String
+        if compared.isEmpty {
+            score = piecewise(-average, [(-4, 100), (-2, 40)])
+            detail = "Ø \(decimal(average))"
+        } else {
+            let difference = mean(compared.map { Double($0.value) - itemBaselines[$0.item]! })
+            score = piecewise(-difference, [(0.25, 100), (1.5, 30)])
+            // Gleiches mit Gleichem: beide Mittel nur über die Fragen, die einen eigenen Schnitt haben.
+            detail = "Ø \(decimal(mean(compared.map { Double($0.value) }))) · sonst \(decimal(mean(compared.map { itemBaselines[$0.item]! })))"
+        }
+        if latest.age == 1 { detail += " (gestern)" }
+        let unusual = today.filter { $0.value == 1 || ($0.value == 2 && (itemBaselines[$0.item].map { $0 >= 3 } ?? true)) }
+        if let lowest = unusual.min(by: { $0.value < $1.value }) {
+            return RecoveryFactor(kind: .wellness, score: score, rating: .attention, detail: detail, note: lowest.item.lowHint)
+        }
+        let rating = rating(score, good: 85, normal: 65)
+        let note = rating == .attention ? (compared.isEmpty ? "Wohlbefinden niedrig" : "Wohlbefinden unter deinem Durchschnitt") : nil
+        return RecoveryFactor(kind: .wellness, score: score, rating: rating, detail: detail, note: note)
+    }
+
     private static func feel(_ trainings: [Training], _ ratings: [UUID: TrainingFeedback], _ days: DayCounter) -> RecoveryFactor? {
         // Nur Trainings untereinander vergleichen: Spiele haben immer höhere RPE und stecken schon in der Belastung.
         let rated = trainings.filter { $0.type == .training }.compactMap { training in
@@ -334,7 +396,7 @@ nonisolated struct Readiness {
 }
 
 /// Tagesabstand wie in LoadAnalysis (12-Uhr-Normalisierung, DST-sicher). 0 = heute.
-private nonisolated struct DayCounter {
+nonisolated struct DayCounter {
     let today: Date
     let calendar: Calendar
 
