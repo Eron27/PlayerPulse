@@ -24,17 +24,22 @@ private struct StartView: View {
     private let manager = WorkoutManager.shared
 
     var body: some View {
-        VStack(spacing: 12) {
-            Text("PlayerPulse").font(.headline)
-            Button {
-                Task { await manager.start() }
-            } label: {
-                Label("Fußball starten", systemImage: "soccerball")
+        ScrollView {
+            VStack(spacing: 8) {
+                Text("Fußball starten").font(.headline)
+                ForEach(SessionType.allCases) { type in
+                    Button {
+                        Task { await manager.start(type) }
+                    } label: {
+                        Label(type.title, systemImage: type.symbol)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(type == .training ? .green : .primary)
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.green)
-            .disabled(manager.phase.isStarting)
         }
+        .disabled(manager.phase.isStarting)
     }
 }
 
@@ -45,6 +50,9 @@ private struct LiveView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
+                Label(manager.sessionType.title, systemImage: manager.sessionType.symbol)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     Text(Duration.seconds(manager.builder?.elapsedTime ?? 0).formatted(.time(pattern: .hourMinuteSecond)))
                         .font(.system(.title, design: .rounded).monospacedDigit())
@@ -73,7 +81,7 @@ private struct SummaryView: View {
 
     var body: some View {
         List {
-            Section(summary.title) {
+            Section(summary.type.title) {
                 LabeledContent("Dauer", value: Format.minutes(summary.duration))
                 LabeledContent("Distanz", value: Format.km(summary.distance))
                 LabeledContent("Ø Tempo", value: summary.averageSpeed.formatted(.number.precision(.fractionLength(1))) + " km/h")

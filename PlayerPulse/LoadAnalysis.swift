@@ -29,6 +29,8 @@ nonisolated struct LoadAnalysis {
     /// 4 rollende 7-Tage-Blöcke, ältester zuerst, letzter = die letzten 7 Tage inkl. heute.
     let weeklyLoads: [Double]
     let acute: Double
+    /// acute aufgeteilt nach Trainingsart; Arten ohne Belastung in den letzten 7 Tagen fehlen.
+    let acuteByType: [SessionType: Double]
     let previous: Double
     /// Tage seit dem ältesten Training + 1 (heute = 1), 0 ohne Trainings.
     let historyDays: Int
@@ -46,9 +48,9 @@ nonisolated struct LoadAnalysis {
         // 12 Uhr statt Mitternacht: In Zeitzonen, deren Sommerzeit um 0 Uhr beginnt, verschiebt startOfDay sonst den Tageszähler.
         let noon = { calendar.date(bySettingHour: 12, minute: 0, second: 0, of: $0)! }
         let today = noon(now)
-        let loadsByDaysAgo = trainings.compactMap { training -> (daysAgo: Int, load: Double)? in
+        let loadsByDaysAgo = trainings.compactMap { training -> (daysAgo: Int, load: Double, type: SessionType)? in
             guard let daysAgo = calendar.dateComponents([.day], from: noon(training.date), to: today).day, daysAgo >= 0 else { return nil }
-            return (daysAgo, training.load)
+            return (daysAgo, training.load, training.type)
         }
 
         var daily = Array(repeating: 0.0, count: Self.days)
@@ -58,6 +60,9 @@ nonisolated struct LoadAnalysis {
         dailyLoads = daily
         weeklyLoads = stride(from: 0, to: Self.days, by: 7).map { daily[$0..<$0 + 7].reduce(0, +) }
         acute = weeklyLoads[3]
+        acuteByType = loadsByDaysAgo
+            .filter { $0.daysAgo < 7 && $0.load > 0 }
+            .reduce(into: [:]) { $0[$1.type, default: 0] += $1.load }
         previous = weeklyLoads[2]
 
         historyDays = loadsByDaysAgo.map(\.daysAgo).max().map { $0 + 1 } ?? 0

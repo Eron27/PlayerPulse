@@ -21,12 +21,11 @@ private struct TrainingRow: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text(training.title).font(.headline)
-                Text(training.date.formatted(.dateTime.weekday(.abbreviated).day().month().year().hour().minute()))
+                Label(training.type.title, systemImage: training.type.symbol).font(.headline)
+                Text(training.date.formatted(.dateTime.weekday(.wide).day().month().year().hour().minute()) + " · " + Format.minutes(training.duration))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Text([
-                    Format.minutes(training.duration),
                     Format.km(training.distance),
                     "\(Int(training.energy)) kcal",
                     "Ø \(Format.bpm(training.averageHR))",

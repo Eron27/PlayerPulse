@@ -11,7 +11,7 @@ struct WeekSummaryTests {
 
     private func training(_ day: Int, _ month: Int, hour: Int, load: Double) -> Training {
         let date = calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))!
-        return Training(id: UUID(), date: date, title: "", duration: 5400, distance: 8000, energy: 700, averageHR: 150, maxHR: 180, load: load)
+        return Training(id: UUID(), date: date, duration: 5400, distance: 8000, energy: 700, averageHR: 150, maxHR: 180, session: SessionMetadata(load: load))
     }
 
     @Test func currentAndPreviousWeek() {

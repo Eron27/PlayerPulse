@@ -11,7 +11,7 @@ final class WorkoutManager: NSObject {
     }
 
     struct Summary {
-        let title: String
+        let type: SessionType
         let duration: TimeInterval
         let distance: Double // m
         let energy: Double // kcal
@@ -23,6 +23,7 @@ final class WorkoutManager: NSObject {
     }
 
     private(set) var phase = Phase.idle
+    private(set) var sessionType = SessionType.training
     private(set) var heartRate: Double = 0
     private(set) var energy: Double = 0
     private(set) var distance: Double = 0
@@ -35,9 +36,11 @@ final class WorkoutManager: NSObject {
     private var samples: [TrainingLoad.Sample] = []
     private var maxHR = TrainingLoad.maxHR(age: nil)
 
-    func start() async {
+    func start(_ type: SessionType) async {
         guard case .idle = phase else { return }
         phase = .starting
+        sessionType = type
+        UserDefaults.standard.set(type.rawValue, forKey: PlayerPulseMetadata.sessionType)
         heartRate = 0; energy = 0; distance = 0; load = 0; samples = []
         do {
             try await HealthAccess.requestIfNeeded(healthStore)
@@ -50,6 +53,8 @@ final class WorkoutManager: NSObject {
             let start = Date()
             session.startActivity(with: start)
             try await builder?.beginCollection(at: start)
+            // Schon jetzt am Workout speichern: übersteht einen App-Absturz (recover liest sie zurück).
+            try await builder?.addMetadata(SessionMetadata(type: type).healthKitMetadata)
             phase = .running
         } catch {
             errorMessage = error.localizedDescription
@@ -74,6 +79,10 @@ final class WorkoutManager: NSObject {
             guard let session = try await healthStore.recoverActiveWorkoutSession() else { return }
             maxHR = TrainingLoad.maxHR(age: age())
             attach(session)
+            // Primär aus dem wiederhergestellten Workout; lokal gemerkte Art als Rückfall (auf dem Gerät noch unbestätigt).
+            let stored = builder?.metadata[PlayerPulseMetadata.sessionType] as? String
+                ?? UserDefaults.standard.string(forKey: PlayerPulseMetadata.sessionType)
+            sessionType = stored.flatMap(SessionType.init(rawValue:)) ?? .training
             phase = .running
         } catch {
             errorMessage = error.localizedDescription
@@ -114,12 +123,11 @@ final class WorkoutManager: NSObject {
             if let start = builder.startDate, let samples = await heartRateSamples(from: start, to: date), !samples.isEmpty {
                 load = TrainingLoad.edwards(samples, maxHR: maxHR)
             }
-            let title = Self.title(for: builder.startDate ?? date)
-            try await builder.addMetadata([PlayerPulseMetadata.title: title, PlayerPulseMetadata.load: load.rounded()])
+            try await builder.addMetadata(SessionMetadata(type: sessionType, load: load.rounded()).healthKitMetadata)
             _ = try await builder.finishWorkout()
             let hr = builder.statistics(for: HKQuantityType(.heartRate))
             phase = .summary(Summary(
-                title: title,
+                type: sessionType,
                 duration: builder.elapsedTime,
                 distance: distance,
                 energy: energy,
@@ -144,10 +152,6 @@ final class WorkoutManager: NSObject {
         return try? await query.result(for: healthStore).map {
             TrainingLoad.Sample(date: $0.startDate, bpm: $0.quantity.doubleValue(for: .bpm))
         }
-    }
-
-    static func title(for date: Date) -> String {
-        date.formatted(Date.FormatStyle(locale: Locale(identifier: "de_DE")).weekday(.wide)) + "straining"
     }
 }
 

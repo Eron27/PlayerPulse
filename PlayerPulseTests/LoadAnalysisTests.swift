@@ -16,10 +16,10 @@ struct LoadAnalysisTests {
         calendar.date(from: DateComponents(year: 2026, month: 10, day: 28, hour: 12))!
     }
 
-    private func training(daysAgo: Int, hour: Int = 10, load: Double) -> Training {
+    private func training(daysAgo: Int, hour: Int = 10, load: Double, type: SessionType = .training) -> Training {
         let day = calendar.date(byAdding: .day, value: -daysAgo, to: now)!
         let date = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
-        return Training(id: UUID(), date: date, title: "", duration: 5400, distance: 8000, energy: 700, averageHR: 150, maxHR: 180, load: load)
+        return Training(id: UUID(), date: date, duration: 5400, distance: 8000, energy: 700, averageHR: 150, maxHR: 180, session: SessionMetadata(type: type, load: load))
     }
 
     @Test func noTrainings() {
@@ -196,6 +196,32 @@ struct LoadAnalysisTests {
             #expect(a.status == status, "akut \(acute)")
             #expect(!a.explanation.isEmpty)
         }
+    }
+
+    /// Gleiches Fenster wie acute (Tag 0–6), gleiche Arten addiert; die Summe über alle Arten ist acute.
+    @Test func acuteByTypeSplitsLastSevenDays() {
+        let a = LoadAnalysis([
+            training(daysAgo: 0, load: 64, type: .match),
+            training(daysAgo: 3, load: 1),
+            training(daysAgo: 6, hour: 0, load: 2),
+            training(daysAgo: 6, load: 8, type: .friendly),
+            training(daysAgo: 7, hour: 23, load: 1000, type: .match), // Vorwoche
+            training(daysAgo: -1, hour: 0, load: 1000, type: .individual), // Zukunft
+        ], now: now, calendar: calendar)
+        #expect(a.acuteByType == [.training: 3, .match: 64, .friendly: 8])
+        #expect(a.acuteByType.values.reduce(0, +) == a.acute)
+    }
+
+    /// Arten ohne Belastung im Fenster fehlen ganz – auch wenn es eine Einheit mit Belastung 0 gab.
+    @Test func acuteByTypeOmitsTypesWithoutLoad() {
+        #expect(LoadAnalysis([], now: now, calendar: calendar).acuteByType.isEmpty)
+
+        let a = LoadAnalysis([
+            training(daysAgo: 1, load: 0, type: .individual),
+            training(daysAgo: 2, load: 50),
+            training(daysAgo: 20, load: 80, type: .match),
+        ], now: now, calendar: calendar)
+        #expect(a.acuteByType == [.training: 50])
     }
 
     /// Nur Trainings vor > 28 Tagen: volle Basis ohne Last → Erholung; das erste Training danach ist ein Sprung.

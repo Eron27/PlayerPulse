@@ -30,7 +30,7 @@ private struct LastTrainingCard: View {
     var body: some View {
         Card(title: "Letztes Training") {
             VStack(alignment: .leading, spacing: 2) {
-                Text(training.title).font(.title2.bold())
+                Label(training.type.title, systemImage: training.type.symbol).font(.title2.bold())
                 Text(training.date.formatted(date: .complete, time: .shortened))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -102,6 +102,13 @@ private struct StatusCard: View {
                     Stat(label: "7 Tage davor", value: Format.load(analysis.previous))
                     Stat(label: "Veränderung", value: analysis.change.map { Int(($0 * 100).rounded()).formatted(.number.sign(strategy: .always())) + " %" } ?? "–")
                 }
+            }
+            if analysis.acuteByType.count > 1 {
+                Text("Davon " + SessionType.allCases.compactMap { type in
+                    analysis.acuteByType[type].map { "\(type.title) \(Format.load($0))" }
+                }.joined(separator: " · "))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             }
             Text(analysis.explanation)
                 .font(.subheadline)

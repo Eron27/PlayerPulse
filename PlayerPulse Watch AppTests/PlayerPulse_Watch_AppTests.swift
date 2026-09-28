@@ -28,10 +28,4 @@ struct TrainingLoadTests {
         #expect(TrainingLoad.edwards(samples, maxHR: 190) == 0)
         #expect(TrainingLoad.edwards([], maxHR: 190) == 0)
     }
-
-    @MainActor @Test func titleUsesGermanWeekday() {
-        // 29.09.2026 ist ein Dienstag
-        let tuesday = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 9, day: 29, hour: 18))!
-        #expect(WorkoutManager.title(for: tuesday) == "Dienstagstraining")
-    }
 }

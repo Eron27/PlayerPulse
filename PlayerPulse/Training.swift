@@ -4,13 +4,16 @@ import HealthKit
 nonisolated struct Training: Identifiable {
     let id: UUID
     let date: Date
-    let title: String
     let duration: TimeInterval
     let distance: Double // m
     let energy: Double // kcal
     let averageHR: Double?
     let maxHR: Double?
-    let load: Double
+    /// Art, Belastung und optionale Angaben aus den Workout-Metadaten.
+    let session: SessionMetadata
+
+    var type: SessionType { session.type }
+    var load: Double { session.load }
 }
 
 extension Training {
@@ -19,13 +22,12 @@ extension Training {
         self.init(
             id: workout.uuid,
             date: workout.startDate,
-            title: workout.metadata?[PlayerPulseMetadata.title] as? String ?? "Fußball",
             duration: workout.duration,
             distance: workout.statistics(for: HKQuantityType(.distanceWalkingRunning))?.sumQuantity()?.doubleValue(for: .meter()) ?? 0,
             energy: workout.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie()) ?? 0,
             averageHR: hr?.averageQuantity()?.doubleValue(for: .bpm),
             maxHR: hr?.maximumQuantity()?.doubleValue(for: .bpm),
-            load: workout.metadata?[PlayerPulseMetadata.load] as? Double ?? 0
+            session: SessionMetadata(healthKit: workout.metadata)
         )
     }
 }
