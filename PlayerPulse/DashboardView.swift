@@ -26,11 +26,16 @@ struct DashboardView: View {
                         // Nur Bewertungen, deren Workout noch in Apple Health existiert (PlayerPulse + Fußball anderer Apps).
                         FeedbackCard(summary: FeedbackSummary(sessions.compactMap { ratings[$0.id] }))
                         WeekCard(week: WeekSummary(sessions: sessions))
+                        SprintCard(best: SprintStore.shared.best(sessions: sessions), report: SprintStore.shared.latest)
                         if health.isLoaded {
                             BaselineCard(sessions: sessions, health: health.history, profile: profile)
                         }
                     }
                     .padding()
+                    // Jede Änderung der Fußball-Einheiten (neu, ausgeblendet, späte Timeline) → Sprintbasis nachrechnen.
+                    .task(id: sessions.filter { $0.kind.isFootball && $0.workoutID != nil }) {
+                        await SprintStore.shared.update(sessions: sessions)
+                    }
                 }
             }
             .navigationTitle("PlayerPulse")
@@ -406,6 +411,91 @@ private struct LoadStatus: View {
         case .high: .orange
         case nil: .gray
         }
+    }
+}
+
+/// Persönliche Sprintbasis (E33): nur eigene Werte, keine Profivergleiche. Ohne GPS-Geschwindigkeit ein ehrlicher Hinweis.
+private struct SprintCard: View {
+    let best: SprintStore.Best?
+    let report: SprintReport?
+
+    var body: some View {
+        Card(title: "Sprints") {
+            if let best {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(Self.kmh(best.speed))
+                        .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
+                    Text("km/h · deine Bestgeschwindigkeit").font(.subheadline).foregroundStyle(.secondary)
+                }
+                Text("erreicht am \(best.date.formatted(date: .abbreviated, time: .omitted))"
+                     + (best.isProvisional ? " · vorläufig, Basis: \(best.sessions) \(best.sessions == 1 ? "Einheit" : "Einheiten") mit GPS" : ""))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let report {
+                    details(report)
+                }
+            } else {
+                Text("Noch keine GPS-Geschwindigkeit.").font(.subheadline)
+                Text("Sprintwerte entstehen aus Watch-Aufzeichnungen mit GPS. Einheiten ohne GPS bleiben ohne Sprintwerte – geschätzt wird nichts.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func details(_ report: SprintReport) -> some View {
+        let main = report.main
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Letzte Einheit: \(report.session.title), \(report.session.start.formatted(date: .abbreviated, time: .omitted))")
+                .font(.subheadline.weight(.semibold))
+            if let max = main.maxSpeed {
+                Text("Höchstgeschwindigkeit \(Self.kmh(max)) km/h" + (report.shareOfBest.map { " (\(Int(($0 * 100).rounded())) % deiner Bestleistung)" } ?? ""))
+                    .font(.subheadline)
+            } else {
+                // Keine falsche Null (E3): ohne GPS-Punkte in der Spielzeit keine Sprintwerte.
+                Text(report.isSeparated ? "Keine GPS-Geschwindigkeit in der Spielzeit." : "Keine GPS-Geschwindigkeit in dieser Einheit.")
+                    .font(.subheadline)
+            }
+        }
+        if main.maxSpeed != nil {
+            table(main)
+        }
+        if report.isSeparated {
+            // Aufwärmen und Spiel getrennt (E31): oben nur Spielzeit; die Dauer macht eine vergessene 2. Halbzeit sichtbar.
+            let playMinutes = report.session.timeline?.playTime(at: report.session.end ?? .now).map { Int(($0 / 60).rounded()) }
+            Text("Nur Spielzeit" + (playMinutes.map { " (\($0) min)" } ?? "") + " – ohne Aufwärmen und Halbzeitpause." + (report.warmup.map {
+                " Aufwärmen: \($0.count) \($0.count == 1 ? "Sprint" : "Sprints")" + ($0.maxSpeed.map { ", max \(Self.kmh($0)) km/h" } ?? "")
+            } ?? ""))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        } else if report.session.kind.isMatch {
+            Text("Ohne Anpfiff-Zeitpunkt: ganze Aufzeichnung inkl. Aufwärmen.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        Text("Sprint = mind. 1 s ab \(Self.kmh(main.threshold)) km/h (80 % deiner Bestgeschwindigkeit, mind. 18 km/h) · Watch-GPS, Ausreißer gefiltert · nur deine eigenen Werte")
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
+    }
+
+    private func table(_ main: SprintSummary) -> some View {
+        Grid(alignment: .leading, verticalSpacing: 12) {
+            GridRow {
+                Stat(label: "Sprints", value: "\(main.count)")
+                Stat(label: "Sprintdistanz", value: "\(Int(main.distance.rounded())) m")
+                Stat(label: "Ø Sprinttempo", value: main.averageSpeed.map { "\(Self.kmh($0)) km/h" } ?? "–")
+            }
+            GridRow {
+                Stat(label: "Längster Sprint", value: main.longest.map { "\(Int($0.distance.rounded())) m" } ?? "–")
+                Stat(label: "Schnellster Sprint", value: main.fastest.map { "\(Self.kmh($0.peakSpeed)) km/h" } ?? "–")
+                Stat(label: "Sprint ab", value: "\(Self.kmh(main.threshold)) km/h")
+            }
+        }
+    }
+
+    private static func kmh(_ metersPerSecond: Double) -> String {
+        (metersPerSecond * 3.6).formatted(.number.precision(.fractionLength(1)))
     }
 }
 
