@@ -1,2 +1,6 @@
 xcuserdata/
 .serena/
+.DS_Store
+DerivedData/
+build/
+*.xcresult
