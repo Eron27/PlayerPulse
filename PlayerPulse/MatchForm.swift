@@ -9,7 +9,10 @@ struct MatchForm: View {
         // Neu: Dauer inkl. Aufwärmen vom letzten Spiel vorbelegen – ohne sie zählt das Spiel nicht zur Belastung.
         let lastDuration = MatchStore.shared.matches.values.max { $0.date < $1.date }?.sessionMinutes
         // Eingetragen wird meist nach dem Spiel – Anstoß „vor 2 h“ vorschlagen statt „jetzt“.
-        _match = State(initialValue: match ?? MatchRecord(date: .now.addingTimeInterval(-2 * 3600), sessionMinutes: lastDuration))
+        // Position aus dem Profil als Standard (E17: gespeichert wird die tatsächliche pro Spiel, änderbar).
+        _match = State(initialValue: match ?? MatchRecord(date: .now.addingTimeInterval(-2 * 3600),
+                                                          position: ProfileStore.shared.profile?.preferredPosition,
+                                                          sessionMinutes: lastDuration))
     }
 
     var body: some View {

@@ -98,7 +98,8 @@ nonisolated struct MatchTimeline: Codable, Equatable, Identifiable {
     }
 }
 
-private nonisolated struct Lossy<Value: Decodable>: Decodable {
+/// Liest ein Array-Element tolerant: unlesbar → nil statt Fehler für das ganze Array (Timeline, Profil).
+nonisolated struct Lossy<Value: Decodable>: Decodable {
     let value: Value?
 
     init(from decoder: Decoder) throws {

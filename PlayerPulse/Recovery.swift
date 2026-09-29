@@ -166,6 +166,8 @@ nonisolated struct Readiness {
     static let manualMatchDuration: TimeInterval = 105 * 60
     /// Ein auffälliger Faktor begrenzt auf „Mittlere Bereitschaft“ – ein Ausreißer verschwindet nicht im Mittel.
     static let attentionCap = 74
+    /// Ruhepuls gegen den Profilwert (E32): erst mehr als 10 bpm darüber gilt als auffällig (gegen Health: 5).
+    static let profileRestingHRTolerance = 10.0
 
     /// Nur verfügbare Faktoren, in fester Reihenfolge.
     let factors: [RecoveryFactor]
@@ -173,14 +175,15 @@ nonisolated struct Readiness {
     let coverage: Int
     let score: Int?
 
-    /// `sessions` aus `ActivitySession.merge` (jede Einheit genau einmal), `health` = Tagesreihen aus Apple Health.
-    init(sessions: [ActivitySession], health: RecoveryData, wellness: [WellnessEntry] = [],
+    /// `sessions` aus `ActivitySession.merge` (jede Einheit genau einmal), `health` = Tagesreihen aus Apple Health,
+    /// `profile` = manuelle Referenzen – nur als Rückfall, wenn Health zu wenig Daten hat (E32).
+    init(sessions: [ActivitySession], health: RecoveryData, wellness: [WellnessEntry] = [], profile: PlayerProfile? = nil,
          now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
         let days = DayCounter(now: now, calendar: calendar)
         factors = [
             Self.load(sessions, now: now, calendar: calendar),
             Self.sleep(health.sleepHours, days),
-            Self.restingHR(health.restingHR, days),
+            Self.restingHR(health.restingHR, profileBaseline: profile?.restingHRBaseline, days),
             Self.hrv(health.hrv, days),
             Self.wellness(wellness, days, calendar: calendar),
             Self.feel(sessions, days),
@@ -283,19 +286,23 @@ nonisolated struct Readiness {
                               note: average == nil ? "Kurze Nacht" : nil)
     }
 
-    private static func restingHR(_ values: [DayValue], _ days: DayCounter) -> RecoveryFactor? {
+    /// Vergleichswert: eigener Schnitt aus Health (≥ 7 Tage); nur ohne ihn der Ruhepuls-Basiswert aus dem Profil.
+    private static func restingHR(_ values: [DayValue], profileBaseline: Int?, _ days: DayCounter) -> RecoveryFactor? {
         guard let (last, age) = days.latest(values, within: 0...1) else { return nil }
         let baseline = days.values(values, in: (age + 1)...(age + 28))
-        guard baseline.count >= 7 else { return nil }
-        let average = mean(baseline)
+        let fromProfile = baseline.count < 7
+        guard let average = fromProfile ? profileBaseline.map(Double.init) : mean(baseline) else { return nil }
         let delta = last - average
         let score = piecewise(delta, [(2, 100), (10, 30)])
-        let rating: RecoveryFactor.Rating = delta <= 2 ? .good : delta <= 5 ? .normal : .attention
+        // Profilwert (manuell, anders gemessen als der Watch-Ruhepuls): erst deutlich darüber „auffällig“ – kleine
+        // Methodenunterschiede sollen neue Nutzer nicht deckeln, ein großer Anstieg bleibt ein Signal.
+        let attentionAbove = fromProfile ? Self.profileRestingHRTolerance : 5
+        let rating: RecoveryFactor.Rating = delta <= 2 ? .good : delta <= attentionAbove ? .normal : .attention
         // Aus den angezeigten (gerundeten) Werten, sonst stünde bei 55 gegen Ø 53 „3 über“.
         let beats = Int(last.rounded()) - Int(average.rounded())
         let comparison = beats == 0 ? "im Normalbereich" : "\(abs(beats)) \(beats > 0 ? "über" : "unter") deinem Normalwert"
         return RecoveryFactor(kind: .restingHR, score: score, rating: rating,
-                              detail: "\(Int(last.rounded())) bpm · \(comparison) (Ø \(Int(average.rounded())))")
+                              detail: "\(Int(last.rounded())) bpm · \(comparison) (\(fromProfile ? "Profil" : "Ø") \(Int(average.rounded())))")
     }
 
     private static func hrv(_ values: [DayValue], _ days: DayCounter) -> RecoveryFactor? {

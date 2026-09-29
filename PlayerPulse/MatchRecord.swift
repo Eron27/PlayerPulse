@@ -34,7 +34,7 @@ nonisolated struct MatchRecord: Codable, Equatable, Identifiable {
     }
 
     /// Feste Kürzel, damit sich Positionen später auswerten lassen (gespeichert als Text).
-    static let positions = ["TW", "IV", "RV", "LV", "ZDM", "ZM", "ZOM", "RM", "LM", "ST"]
+    static let positions = ["TW", "IV", "RV", "LV", "ZDM", "ZM", "ZOM", "RM", "LM", "ST", "LA", "RA"]
     static let minutesRange = 0...150
     static let sessionMinutesRange = 1...300
     static let playerStatRange = 0...20

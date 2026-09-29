@@ -132,6 +132,13 @@ nonisolated struct ActivitySession: Identifiable, Equatable {
         duration.flatMap { HistoricalWorkout.durationRange.contains($0) ? $0 / 60 : nil }
     }
 
+    /// Position in einem Spiel zur Anzeige/als Vorschlag: die eingetragene (E17), sonst der Profil-Standard; nil bei anderen
+    /// Einheiten. Auswertungen nach Position nutzen nur `football?.position` – der Profil-Standard gilt nie rückwirkend.
+    func position(profile: PlayerProfile?) -> String? {
+        guard kind.isMatch else { return nil }
+        return football?.position ?? profile?.preferredPosition
+    }
+
     var sport: HistoricalWorkout.Sport {
         kind.isFootball ? .football : kind == .run ? .running : .other
     }

@@ -15,8 +15,9 @@ struct DashboardView: View {
                                                          matches: Array(MatchStore.shared.matches.values), ratings: ratings,
                                                          hidden: HiddenWorkouts.shared.hidden, timelines: MatchTimelineStore.shared.timelines)
                     VStack(spacing: 16) {
+                        let profile = ProfileStore.shared.profile
                         ReadinessCard(sessions: sessions, health: health.history.recent().recovery,
-                                      wellness: Array(WellnessStore.shared.entries.values))
+                                      wellness: Array(WellnessStore.shared.entries.values), profile: profile)
                         LoadCard(load: FootballLoad(sessions: sessions))
                         // Ein eingetragenes, noch nicht angepfiffenes Spiel ist keine „letzte“ Einheit.
                         if let last = sessions.last(where: { $0.start <= .now }) {
@@ -26,7 +27,7 @@ struct DashboardView: View {
                         FeedbackCard(summary: FeedbackSummary(sessions.compactMap { ratings[$0.id] }))
                         WeekCard(week: WeekSummary(sessions: sessions))
                         if health.isLoaded {
-                            BaselineCard(sessions: sessions, health: health.history)
+                            BaselineCard(sessions: sessions, health: health.history, profile: profile)
                         }
                     }
                     .padding()
@@ -133,13 +134,14 @@ private struct ReadinessCard: View {
     let sessions: [ActivitySession]
     let health: RecoveryData
     let wellness: [WellnessEntry]
+    let profile: PlayerProfile?
     @State private var showWellness = false
 
     var body: some View {
-        let today = Readiness(sessions: sessions, health: health, wellness: wellness)
+        let today = Readiness(sessions: sessions, health: health, wellness: wellness, profile: profile)
         // Trend: dieselbe Rechnung für die letzten 7 Tage, jeweils nur mit den Daten bis zu diesem Tag.
         let trend = Readiness.trend((0..<7).map { offset in
-            Readiness(sessions: sessions, health: health, wellness: wellness,
+            Readiness(sessions: sessions, health: health, wellness: wellness, profile: profile,
                       now: Calendar.current.date(byAdding: .day, value: -offset, to: .now)!).score
         })
         let todayKey = WellnessEntry.dayKey(.now, calendar: Calendar(identifier: .iso8601))
@@ -219,6 +221,7 @@ private struct ReadinessCard: View {
 private struct BaselineCard: View {
     let sessions: [ActivitySession]
     let health: HealthHistory
+    let profile: PlayerProfile?
     @State private var window = BaselineWindow.days90
 
     var body: some View {
@@ -259,6 +262,9 @@ private struct BaselineCard: View {
                     }
                     .frame(height: 100)
                 }
+                if let references = Self.references(profile) {
+                    Text(references).font(.caption).foregroundStyle(.secondary)
+                }
                 Text("Basis: \(baseline.coveredDays) Tage Apple-Health-Daten · fehlende Tage zählen nicht")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
@@ -268,6 +274,17 @@ private struct BaselineCard: View {
 
     private nonisolated static func decimal(_ value: Double) -> String {
         value.formatted(.number.precision(.fractionLength(1)))
+    }
+
+    /// Manuelle Referenzwerte aus dem Profil – nur Anzeige, getrennt von den Health-Normalwerten (E32).
+    private static func references(_ profile: PlayerProfile?) -> String? {
+        guard let profile else { return nil }
+        let parts = [
+            profile.restingHRBaseline.map { "Ruhepuls \($0) bpm" },
+            profile.vo2maxBaseline.map { "VO₂max \(decimal($0))" },
+            profile.maxHR.map { "HFmax \($0) bpm (noch nicht verrechnet)" },
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : "Profil: " + parts.joined(separator: " · ")
     }
 
     /// Üblicher Bereich, Sportarten und Fitness in einer Zeile – nur was vorhanden ist.

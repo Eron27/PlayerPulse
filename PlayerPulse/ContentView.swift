@@ -13,6 +13,9 @@ struct ContentView: View {
             Tab("Historie", systemImage: "list.bullet") {
                 HistoryView(store: store, health: health)
             }
+            Tab("Profil", systemImage: "person.crop.circle") {
+                ProfileView()
+            }
         }
         .tint(.green)
         .preferredColorScheme(.dark)
@@ -31,6 +34,7 @@ struct ContentView: View {
             MatchStore.shared.flush()
             HiddenWorkouts.shared.flush()
             MatchTimelineStore.shared.flush()
+            ProfileStore.shared.flush()
             await health.authorize() // einmal alle iPhone-Rechte, dann laden Historie und Trainings parallel
             async let history: Void = health.load()
             await store.observe()
