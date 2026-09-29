@@ -38,9 +38,31 @@ private struct StartView: View {
                     .buttonStyle(.bordered)
                     .tint(type == .training ? .green : .primary)
                 }
+                SyncStatus()
+                    .padding(.top, 4)
             }
         }
         .disabled(manager.phase.isStarting)
+    }
+}
+
+/// Gerätetest: Was wartet noch auf die Übertragung ans iPhone? (Ausgang, E10/E30)
+private struct SyncStatus: View {
+    var body: some View {
+        let ratings = Outboxes.feedback.pending.count
+        let timelines = Outboxes.timeline.pending.count
+        Group {
+            if ratings + timelines == 0 {
+                Label("Alles ans iPhone übertragen", systemImage: "checkmark.icloud")
+            } else {
+                Label("Wartet aufs iPhone: " + [
+                    ratings > 0 ? "\(ratings) \(ratings == 1 ? "Bewertung" : "Bewertungen")" : nil,
+                    timelines > 0 ? "\(timelines) \(timelines == 1 ? "Timeline" : "Timelines")" : nil,
+                ].compactMap { $0 }.joined(separator: ", "), systemImage: "arrow.triangle.2.circlepath")
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
     }
 }
 
@@ -210,6 +232,9 @@ private struct SummaryView: View {
                 if let rpe = summary.rpe {
                     LabeledContent("Eigene Einschätzung", value: "\(rpe)/10")
                 }
+                // Gerätetest: Wurde eine Route aufgezeichnet?
+                LabeledContent("GPS", value: summary.gpsAllowed ? (summary.gpsPoints > 0 ? "\(summary.gpsPoints) Punkte" : "keine Punkte")
+                                                                : "keine Berechtigung")
             }
             if let timeline = summary.timeline, !timeline.displayEntries.isEmpty {
                 Section("Timeline") {

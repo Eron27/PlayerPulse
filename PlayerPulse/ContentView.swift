@@ -14,7 +14,7 @@ struct ContentView: View {
                 HistoryView(store: store, health: health)
             }
             Tab("Profil", systemImage: "person.crop.circle") {
-                ProfileView()
+                ProfileView(store: store)
             }
         }
         .tint(.green)

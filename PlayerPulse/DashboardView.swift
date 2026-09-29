@@ -14,20 +14,31 @@ struct DashboardView: View {
                     let sessions = ActivitySession.merge(trainings: store.trainings, workouts: health.history.workouts,
                                                          matches: Array(MatchStore.shared.matches.values), ratings: ratings,
                                                          hidden: HiddenWorkouts.shared.hidden, timelines: MatchTimelineStore.shared.timelines)
-                    VStack(spacing: 16) {
-                        let profile = ProfileStore.shared.profile
+                    let profile = ProfileStore.shared.profile
+                    VStack(alignment: .leading, spacing: 12) {
+                        ProfileHeader(profile: profile)
+                        SectionHeader(title: "Heute")
                         ReadinessCard(sessions: sessions, health: health.history.recent().recovery,
                                       wellness: Array(WellnessStore.shared.entries.values), profile: profile)
+                        SectionHeader(title: "Belastung")
                         LoadCard(load: FootballLoad(sessions: sessions))
+                        WeekCard(week: WeekSummary(sessions: sessions))
+                        SectionHeader(title: "Einheiten")
                         // Ein eingetragenes, noch nicht angepfiffenes Spiel ist keine „letzte“ Einheit.
                         if let last = sessions.last(where: { $0.start <= .now }) {
                             LastSessionCard(session: last)
+                        } else {
+                            Card(title: "Letzte Einheit", icon: "soccerball") {
+                                EmptyHint(icon: "applewatch", title: "Noch keine Einheit",
+                                          message: "Starte auf der Apple Watch „Fußball starten“ – oder trage ein Spiel ohne Uhr in der Historie ein.")
+                            }
                         }
                         // Nur Bewertungen, deren Workout noch in Apple Health existiert (PlayerPulse + Fußball anderer Apps).
                         FeedbackCard(summary: FeedbackSummary(sessions.compactMap { ratings[$0.id] }))
-                        WeekCard(week: WeekSummary(sessions: sessions))
+                        SectionHeader(title: "Leistung")
                         SprintCard(best: SprintStore.shared.best(sessions: sessions), report: SprintStore.shared.latest)
                         if health.isLoaded {
+                            SectionHeader(title: "Verlauf")
                             BaselineCard(sessions: sessions, health: health.history, profile: profile)
                         }
                     }
@@ -48,7 +59,7 @@ private struct LastSessionCard: View {
     let session: ActivitySession
 
     var body: some View {
-        Card(title: "Letzte Einheit · \(session.source.title)") {
+        Card(title: "Letzte Einheit · \(session.source.title)", icon: session.kind.sessionType.symbol) {
             VStack(alignment: .leading, spacing: 2) {
                 Label(session.title, systemImage: session.kind.sessionType.symbol).font(.title2.bold())
                 Text(session.start.formatted(date: .complete, time: .shortened))
@@ -82,7 +93,7 @@ private struct FeedbackCard: View {
     let summary: FeedbackSummary
 
     var body: some View {
-        Card(title: "Eigene Einschätzung") {
+        Card(title: "Eigene Einschätzung", icon: "hand.raised.fill") {
             if let average = summary.average {
                 HStack(alignment: .firstTextBaseline) {
                     Text(average.formatted(.number.precision(.fractionLength(1))))
@@ -100,9 +111,8 @@ private struct FeedbackCard: View {
                 .chartYScale(domain: 1...10)
                 .frame(height: 120)
             } else {
-                Text("Noch keine Bewertungen. Nach dem Training fragt die Uhr: „Wie anstrengend war diese Einheit?“ Fußball aus anderen Apps bewertest du in der Historie.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                EmptyHint(icon: "hand.raised", title: "Noch keine Bewertungen",
+                          message: "Nach dem Training fragt die Uhr: „Wie anstrengend war diese Einheit?“ Fußball aus anderen Apps bewertest du in der Historie.")
             }
         }
     }
@@ -112,7 +122,18 @@ private struct WeekCard: View {
     let week: WeekSummary
 
     var body: some View {
-        Card(title: "Diese Woche · alle Workouts") {
+        Card(title: "Diese Woche · alle Workouts", icon: "calendar") {
+            if week.sessions == 0 {
+                EmptyHint(icon: "calendar.badge.clock", title: "Diese Woche noch keine Einheit",
+                          message: "Workouts aus Apple Health und Spiele ohne Uhr erscheinen hier automatisch.")
+            } else {
+                chart
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var chart: some View {
             Grid(alignment: .leading) {
                 GridRow {
                     Stat(label: "Einheiten", value: "\(week.sessions)")
@@ -131,7 +152,6 @@ private struct WeekCard: View {
                 }
             }
             .frame(height: 140)
-        }
     }
 }
 
@@ -151,7 +171,7 @@ private struct ReadinessCard: View {
         })
         let todayKey = WellnessEntry.dayKey(.now, calendar: Calendar(identifier: .iso8601))
         let todayEntry = wellness.first { $0.day == todayKey }
-        Card(title: "Bereitschaft") {
+        Card(title: "Bereitschaft", icon: "heart.text.square.fill") {
             if let score = today.score, let status = today.status {
                 HStack(alignment: .firstTextBaseline) {
                     Text("\(score)")
@@ -179,10 +199,8 @@ private struct ReadinessCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Text("Noch zu wenig Daten für eine Einschätzung.").font(.subheadline)
-                Text("Es fehlen: \(today.missing.map(\.title).joined(separator: ", ")). Schlaf, Ruhepuls und HRV misst die Apple Watch; bewertete Einheiten ergänzen die Belastung.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                EmptyHint(icon: "hourglass", title: "Noch zu wenig Daten für eine Einschätzung",
+                          message: "Es fehlen: \(today.missing.map(\.title).joined(separator: ", ")). Schlaf, Ruhepuls und HRV misst die Apple Watch über Nacht; bewertete Einheiten ergänzen die Belastung.")
             }
             if let vo2max = health.vo2max {
                 Text("Cardio-Fitness (VO₂max): \(vo2max.value.formatted(.number.precision(.fractionLength(1)))) ml/kg·min")
@@ -231,15 +249,14 @@ private struct BaselineCard: View {
 
     var body: some View {
         let baseline = AthleteBaseline(sessions: sessions, health: health, window: window)
-        Card(title: "Dein Normalwert") {
+        Card(title: "Dein Normalwert", icon: "waveform.path.ecg") {
             Picker("Zeitraum", selection: $window) {
                 ForEach(BaselineWindow.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             if baseline.coveredDays == 0 {
-                Text("Noch keine Daten in Apple Health für diesen Zeitraum.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                EmptyHint(icon: "calendar.badge.exclamationmark", title: "Keine Daten in diesem Zeitraum",
+                          message: "Wähle einen längeren Zeitraum – oder trage die Watch über Nacht, damit Schlaf, Ruhepuls und HRV entstehen.")
             } else {
                 if let comparison = WeekComparison.current(sessions: sessions) {
                     Text(comparison.text).font(.subheadline.weight(.semibold))
@@ -316,11 +333,9 @@ private struct LoadCard: View {
         if let analysis = load.shown {
             LoadStatus(analysis: analysis, basis: load.basis, supplementary: load.supplementaryText)
         } else {
-            Card(title: "Wochenbelastung") {
-                Text("Noch keine Belastung erfasst.").font(.subheadline)
-                Text("Fußball-Hauptbelastung ist die Session-RPE: Bewerte nach jeder Einheit, wie anstrengend sie war (RPE × Minuten).")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            Card(title: "Wochenbelastung", icon: "chart.bar.fill") {
+                EmptyHint(icon: "chart.bar", title: "Noch keine Belastung erfasst",
+                          message: "Fußball-Hauptbelastung ist die Session-RPE: Bewerte nach jeder Einheit, wie anstrengend sie war (RPE × Minuten).")
             }
         }
     }
@@ -334,7 +349,7 @@ private struct LoadStatus: View {
     private static let weekLabels = ["vor 3 Wo.", "vor 2 Wo.", "vor 1 Wo.", "7 Tage"]
 
     var body: some View {
-        Card(title: "Wochenbelastung") {
+        Card(title: "Wochenbelastung", icon: "chart.bar.fill") {
             HStack(alignment: .firstTextBaseline) {
                 Text(Format.load(analysis.acute))
                     .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
@@ -420,7 +435,7 @@ private struct SprintCard: View {
     let report: SprintReport?
 
     var body: some View {
-        Card(title: "Sprints") {
+        Card(title: "Sprints", icon: "bolt.fill") {
             if let best {
                 HStack(alignment: .firstTextBaseline) {
                     Text(Self.kmh(best.speed))
@@ -435,9 +450,8 @@ private struct SprintCard: View {
                     details(report)
                 }
             } else {
-                Text("Noch keine GPS-Geschwindigkeit.").font(.subheadline)
-                Text("Sprintwerte entstehen aus Watch-Aufzeichnungen mit GPS. Einheiten ohne GPS bleiben ohne Sprintwerte – geschätzt wird nichts.")
-                    .font(.caption)
+                EmptyHint(icon: "location.slash", title: "Noch keine GPS-Geschwindigkeit",
+                          message: "Sprintwerte entstehen aus Watch-Aufzeichnungen mit GPS. Einheiten ohne GPS bleiben ohne Sprintwerte – geschätzt wird nichts.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -501,18 +515,93 @@ private struct SprintCard: View {
 
 private struct Card<Content: View>: View {
     let title: String
+    let icon: String
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title.uppercased())
+        VStack(alignment: .leading, spacing: 14) {
+            Label(title.uppercased(), systemImage: icon)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
+                .labelStyle(CardTitleStyle())
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 20))
+        .padding(18)
+        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 22))
+    }
+}
+
+/// Symbol in Grün, Titel zurückhaltend – so bleibt der Inhalt die Hauptsache.
+private struct CardTitleStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon.foregroundStyle(.green)
+            configuration.title
+        }
+    }
+}
+
+private struct SectionHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.title3.bold())
+            .padding(.top, 12)
+    }
+}
+
+/// Einheitlicher leerer Zustand: was fehlt und was als Nächstes zu tun ist.
+private struct EmptyHint: View {
+    let icon: String
+    let title: String
+    let message: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .frame(width: 32)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Wer spielt – kurz aus dem Profil (E32); ohne Profil der Hinweis, wo es angelegt wird.
+private struct ProfileHeader: View {
+    let profile: PlayerProfile?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "person.crop.circle.fill")
+                .font(.system(size: 40))
+                .foregroundStyle(.green)
+            VStack(alignment: .leading, spacing: 2) {
+                if let profile, !profile.sanitized().isEmpty {
+                    Text(profile.name ?? "Dein Profil").font(.headline)
+                    Text(Self.details(profile)).font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    Text("Noch kein Profil").font(.headline)
+                    Text("Im Tab „Profil“ Position und Referenzwerte eintragen – freiwillig.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private static func details(_ profile: PlayerProfile) -> String {
+        let parts = [
+            profile.preferredPosition.map { PlayerProfile.positionTitles[$0] ?? $0 },
+            profile.strongFoot.map { "Fuß: \($0.title)" },
+            profile.team,
+        ].compactMap { $0 }
+        return parts.isEmpty ? "Profil ohne Fußballangaben" : parts.joined(separator: " · ")
     }
 }
 

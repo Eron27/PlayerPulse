@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Spielerprofil bearbeiten (E32). Alles freiwillig; gespeichert wird erst mit „Speichern“ – bereinigt, fehlend bleibt leer.
 struct ProfileView: View {
+    let store: TrainingStore
     @State private var draft = ProfileStore.shared.profile ?? PlayerProfile()
 
     var body: some View {
@@ -55,6 +56,17 @@ struct ProfileView: View {
                     Text("Referenzwerte")
                 } footer: {
                     Text("Nur eintragen, wenn bekannt – z. B. aus einem Leistungstest. Der Ruhepuls aus Apple Health hat Vorrang; der HFmax fließt erst später in die Belastung ein. Profilwerte erscheinen als „Profil“.")
+                }
+                Section {
+                    NavigationLink {
+                        DiagnosticsView(store: store)
+                    } label: {
+                        Label("Watch-Test: letzte Einheiten prüfen", systemImage: "stethoscope")
+                    }
+                } header: {
+                    Text("Gerätetest")
+                } footer: {
+                    Text("Zeigt, ob Workout, Route, GPS-Geschwindigkeit, RPE und Timeline von der Watch angekommen sind.")
                 }
             }
             .navigationTitle("Profil")

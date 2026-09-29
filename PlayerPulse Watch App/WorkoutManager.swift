@@ -27,6 +27,9 @@ final class WorkoutManager: NSObject {
         let load: Double?
         /// Nur bei Spielen: erfasste Zeitpunkte (Anzeige in der Zusammenfassung).
         let timeline: MatchTimeline?
+        /// Gerätetest: GPS-Punkte der Route und ob Standortzugriff bestand.
+        let gpsPoints: Int
+        let gpsAllowed: Bool
         var rpe: Int?
 
         var averageSpeed: Double { duration > 0 ? distance / duration * 3.6 : 0 } // km/h
@@ -212,7 +215,9 @@ final class WorkoutManager: NSObject {
                 averageHR: hr?.averageQuantity()?.doubleValue(for: .bpm),
                 maxHR: hr?.maximumQuantity()?.doubleValue(for: .bpm),
                 load: finalLoad,
-                timeline: timeline
+                timeline: timeline,
+                gpsPoints: route.pointCount,
+                gpsAllowed: route.isAuthorized
             )
             // Timeline an die Einheit hängen (Workout-UUID) und wie die RPE über den Ausgang ans iPhone.
             if let timeline, let workoutID = workout?.uuid {

@@ -11,11 +11,16 @@ final class RouteRecorder: NSObject, CLLocationManagerDelegate {
     /// seriesBuilder(for:) legt den Route-Builder beim ersten Aufruf an; hier einmal geholt und gehalten.
     private var routeBuilder: HKWorkoutRouteBuilder?
     private var start = Date.distantPast
+    /// Gespeicherte Punkte der laufenden/letzten Aufzeichnung – für den Gerätetest in der Zusammenfassung.
+    private(set) var pointCount = 0
+
+    var isAuthorized: Bool { Self.canRecord(manager.authorizationStatus) }
 
     func start(for builder: HKWorkoutBuilder, at start: Date) {
         self.builder = builder
         self.start = start
         routeBuilder = nil
+        pointCount = 0
         manager.delegate = self
         manager.activityType = .fitness
         manager.desiredAccuracy = kCLLocationAccuracyBest
@@ -69,6 +74,7 @@ final class RouteRecorder: NSObject, CLLocationManagerDelegate {
             routeBuilder = builder.seriesBuilder(for: .workoutRoute()) as? HKWorkoutRouteBuilder
         }
         // Direkt in Aufrufreihenfolge einfügen (nicht über einzelne Tasks, die sich überholen könnten).
+        pointCount += points.count
         routeBuilder?.insertRouteData(points) { _, error in
             if let error { Log.route.error("Routenpunkte nicht gespeichert: \(error.localizedDescription, privacy: .public)") }
         }
