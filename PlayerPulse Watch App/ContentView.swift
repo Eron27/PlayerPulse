@@ -80,6 +80,9 @@ private struct LiveView: View {
         .confirmationDialog(manager.timeline == nil ? "Training beenden?" : "Spiel beenden?", isPresented: $confirmEnd) {
             if manager.timeline == nil {
                 Button("Beenden & speichern", role: .destructive) { manager.end() }
+            } else if manager.timeline?.kickoff == nil {
+                // Noch kein Anpfiff (Spiel ausgefallen, nur aufgewärmt): nichts erfinden.
+                Button("Beenden & speichern", role: .destructive) { manager.end() }
             } else {
                 Button("Abpfiff & speichern", role: .destructive) { manager.endMatch() }
                 // Ausgewechselt, verletzt, abgebrochen: kein falscher Abpfiff in den Daten.
@@ -89,7 +92,8 @@ private struct LiveView: View {
     }
 }
 
-/// Spiel: Phase, Spieluhr (Nettospielzeit, in der Halbzeit deren Dauer) und je Phase nur die passenden großen Buttons.
+/// Spiel: Phase, Uhr (Aufwärmen: seit Workout-Start; Spiel: Nettospielzeit; Halbzeit: deren Dauer) und je Phase nur die
+/// passenden Buttons. Vor dem Anpfiff steht „Anpfiff“ allein und groß – erst er startet die Spielzeit (E31).
 private struct MatchControls: View {
     let timeline: MatchTimeline
     @Binding var confirmEnd: Bool
@@ -106,9 +110,13 @@ private struct MatchControls: View {
                     .foregroundStyle(.secondary)
                 Text(Duration.seconds(Self.clock(timeline, phase, at: now)).formatted(.time(pattern: .minuteSecond)))
                     .font(.system(.title, design: .rounded).monospacedDigit())
-                    .foregroundStyle(phase == .halftime ? .orange : .yellow)
+                    .foregroundStyle(phase == .halftime ? .orange : phase == .warmup || phase == .notStarted ? .secondary : .yellow)
                 HStack(spacing: 6) {
                     switch phase {
+                    case .notStarted, .warmup:
+                        Button("Anpfiff") { manager.mark(.matchStart) }
+                            .tint(.green)
+                            .font(.headline)
                     case .halftime:
                         Button("2. Halbzeit") { manager.mark(.secondHalfStart) }.tint(.green)
                     case .firstHalf:
@@ -116,7 +124,7 @@ private struct MatchControls: View {
                         Button("Pause") { manager.mark(.pause) }
                     case .secondHalf:
                         Button("Pause") { manager.mark(.pause) }
-                    case .notStarted, .ended:
+                    case .ended:
                         EmptyView()
                     }
                 }
@@ -131,7 +139,8 @@ private struct MatchControls: View {
 
     private static func title(_ phase: MatchTimeline.Phase) -> String {
         switch phase {
-        case .notStarted, .firstHalf: "Spiel läuft · 1. Halbzeit"
+        case .notStarted, .warmup: "Aufwärmen"
+        case .firstHalf: "Spiel läuft · 1. Halbzeit"
         case .halftime: "Halbzeitpause"
         case .secondHalf: "Spiel läuft · 2. Halbzeit"
         case .ended: "Abpfiff"
@@ -140,6 +149,7 @@ private struct MatchControls: View {
 
     private static func clock(_ timeline: MatchTimeline, _ phase: MatchTimeline.Phase, at date: Date) -> TimeInterval {
         if phase == .halftime, let firstHalfEnd = timeline.firstHalfEnd { return date.timeIntervalSince(firstHalfEnd) }
+        if phase == .warmup, let warmupStart = timeline.warmupStart { return date.timeIntervalSince(warmupStart) }
         return timeline.playTime(at: date) ?? 0
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Zeitpunkte eines Spiels (E30): Anpfiff, Halbzeit, 2. Halbzeit, Abpfiff, Pausen. Eigener PlayerPulse-Datensatz – nie
+/// Zeitpunkte eines Spiels (E30/E31): Aufwärmbeginn, Anpfiff, Halbzeit, 2. Halbzeit, Abpfiff, Pausen. Eigener PlayerPulse-Datensatz – nie
 /// HealthKit-Metadaten –, verbunden mit der Einheit über ihre ID (Workout-UUID bzw. Spiel-Datensatz), wie die RPE.
 /// Grundlage für spätere Analysen pro Halbzeit; die Belastung ändert sie nicht.
 nonisolated struct MatchTimeline: Codable, Equatable, Identifiable {
@@ -8,6 +8,8 @@ nonisolated struct MatchTimeline: Codable, Equatable, Identifiable {
         /// Rohwerte nie ändern, neue nur anhängen (später z. B. Wechsel, Tor, Karte, Verletzung, Unterbrechung).
         enum Kind: String, CaseIterable {
             case matchStart, firstHalfEnd, secondHalfStart, matchEnd, pause, custom
+            /// Workout-Start eines Spiels (E31, ab Phase 5.7.1). Ältere Timelines beginnen direkt mit `matchStart`.
+            case warmupStart
         }
 
         enum Source: String, Codable {
@@ -106,24 +108,26 @@ private nonisolated struct Lossy<Value: Decodable>: Decodable {
 
 nonisolated extension MatchTimeline {
     enum Phase: Equatable {
-        case notStarted, firstHalf, halftime, secondHalf, ended
+        case notStarted, warmup, firstHalf, halftime, secondHalf, ended
     }
 
-    /// Bereinigte Sicht auf die Rohdaten: nach Zeit sortiert, jedes Ereignis einmal; Anpfiff → Halbzeit → 2. Halbzeit →
-    /// Abpfiff nur in dieser Reihenfolge und je das erste (Doppeltipp, falsche Reihenfolge fallen heraus); Pausen und
-    /// Notizen nur zwischen Anpfiff und Abpfiff. Ein Abbruch in der Halbzeit ist gültig. Die Rohdaten bleiben unverändert.
+    /// Bereinigte Sicht auf die Rohdaten: nach Zeit sortiert, jedes Ereignis einmal; (Aufwärmen →) Anpfiff → Halbzeit →
+    /// 2. Halbzeit → Abpfiff nur in dieser Reihenfolge und je das erste (Doppeltipp, falsche Reihenfolge fallen heraus);
+    /// Pausen und Notizen nur zwischen Anpfiff und Abpfiff. Ein Abbruch in der Halbzeit ist gültig; ohne Aufwärmbeginn
+    /// (Timelines vor 5.7.1) beginnt die Timeline mit dem Anpfiff. Die Rohdaten bleiben unverändert.
     var cleanedEvents: [Event] {
         var seen = Set<UUID>()
         var phase = Phase.notStarted
         var result: [Event] = []
         // Gleicher Zeitpunkt: Spielablauf vor UUID – eine Pause genau beim Anpfiff zählt, ein Abpfiff kommt zuletzt.
-        let order: [Event.Kind] = [.matchStart, .firstHalfEnd, .secondHalfStart, .pause, .custom, .matchEnd]
+        let order: [Event.Kind] = [.warmupStart, .matchStart, .firstHalfEnd, .secondHalfStart, .pause, .custom, .matchEnd]
         let sorted = events.sorted {
             ($0.date, order.firstIndex(of: $0.kind)!, $0.id.uuidString) < ($1.date, order.firstIndex(of: $1.kind)!, $1.id.uuidString)
         }
         for event in sorted where seen.insert(event.id).inserted {
             let next: Phase? = switch (event.kind, phase) {
-            case (.matchStart, .notStarted): .firstHalf
+            case (.warmupStart, .notStarted): .warmup
+            case (.matchStart, .notStarted), (.matchStart, .warmup): .firstHalf
             case (.firstHalfEnd, .firstHalf): .halftime
             case (.secondHalfStart, .halftime): .secondHalf
             case (.matchEnd, .firstHalf), (.matchEnd, .halftime), (.matchEnd, .secondHalf): .ended
@@ -138,6 +142,7 @@ nonisolated extension MatchTimeline {
         return result
     }
 
+    var warmupStart: Date? { date(of: .warmupStart) }
     var kickoff: Date? { date(of: .matchStart) }
     var firstHalfEnd: Date? { date(of: .firstHalfEnd) }
     var secondHalfStart: Date? { date(of: .secondHalfStart) }
@@ -146,9 +151,16 @@ nonisolated extension MatchTimeline {
     /// Anpfiff und Abpfiff erfasst – sonst abgebrochen bzw. unvollständig (nichts wird ergänzt).
     var isComplete: Bool { kickoff != nil && matchEnd != nil }
 
+    /// Aufwärmbeginn bis Anpfiff; nil ohne beides. Zählt zur Einheit (Session-RPE, E6), nicht zur Spielzeit.
+    var warmupDuration: TimeInterval? {
+        guard let warmupStart, let kickoff else { return nil }
+        return kickoff.timeIntervalSince(warmupStart)
+    }
+
     func phase(at date: Date) -> Phase {
         cleanedEvents.filter { $0.date <= date }.reduce(Phase.notStarted) { phase, event in
             switch event.kind {
+            case .warmupStart: .warmup
             case .matchStart: .firstHalf
             case .firstHalfEnd: .halftime
             case .secondHalfStart: .secondHalf
@@ -174,14 +186,17 @@ nonisolated extension MatchTimeline {
         playTime(at: event.date).map { Int(($0 / 60).rounded(.up)) }
     }
 
-    /// Anzeige ohne Analyse: „45' Halbzeit (Pause 15 min)“, „62' Pause“, „90' Abpfiff“, bei Abbruch „Abpfiff nicht erfasst“.
+    /// Anzeige ohne Analyse: „Aufwärmen 25 min“, „45' Halbzeit (Pause 15 min)“, „62' Pause“, „90' Abpfiff“;
+    /// ohne Anpfiff „Anpfiff nicht erfasst“, bei Abbruch „Abpfiff nicht erfasst“.
     var displayEntries: [String] {
         let cleaned = cleanedEvents
         guard !cleaned.isEmpty else { return [] }
-        var entries: [String] = cleaned.compactMap { event in
+        guard kickoff != nil else { return ["Anpfiff nicht erfasst"] }
+        var entries = warmupDuration.map { Int(($0 / 60).rounded()) }.flatMap { $0 > 0 ? ["Aufwärmen \($0) min"] : nil } ?? []
+        entries += cleaned.compactMap { event in
             guard let minute = minute(of: event) else { return nil }
             return switch event.kind {
-            case .matchStart, .secondHalfStart: nil
+            case .warmupStart, .matchStart, .secondHalfStart: nil
             case .firstHalfEnd:
                 "\(minute)' Halbzeit" + (secondHalfStart.map { " (Pause \(Int(($0.timeIntervalSince(event.date) / 60).rounded())) min)" } ?? "")
             case .matchEnd: "\(minute)' Abpfiff"

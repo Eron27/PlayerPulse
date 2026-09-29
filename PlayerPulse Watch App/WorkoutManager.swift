@@ -72,8 +72,8 @@ final class WorkoutManager: NSObject {
             // Schon jetzt am Workout speichern: übersteht einen App-Absturz (recover liest sie zurück).
             try await builder?.addMetadata(SessionMetadata(type: type).healthKitMetadata)
             if let builder { route.start(for: builder, at: start) }
-            // Spiel: Workout-Start = Anpfiff (E30).
-            setTimeline(type.isMatch ? MatchTimeline(activitySessionID: UUID(), events: [.init(date: start, kind: .matchStart, source: .watch)]) : nil)
+            // Spiel: Workout-Start = Aufwärmbeginn; den Anpfiff setzt erst der Button (E31).
+            setTimeline(type.isMatch ? MatchTimeline(activitySessionID: UUID(), events: [.init(date: start, kind: .warmupStart, source: .watch)]) : nil)
             phase = .running
         } catch {
             errorMessage = error.localizedDescription
@@ -94,7 +94,7 @@ final class WorkoutManager: NSObject {
     /// genau unter dem Finger – ohne Sperre stünde der Wiederanpfiff 0,3 s nach dem Halbzeitpfiff, und das ist gültig.
     static let doubleTapInterval: TimeInterval = 3
 
-    /// Zeitpunkt im Spiel festhalten (Halbzeit, 2. Halbzeit, Pause). Nur eine Markierung: Das Workout läuft weiter,
+    /// Zeitpunkt im Spiel festhalten (Anpfiff, Halbzeit, 2. Halbzeit, Pause). Nur eine Markierung: Das Workout läuft weiter,
     /// Dauer und Belastung ändern sich nicht (E30). Unzulässige Tipps (z. B. doppelte Halbzeit) filtert die Auswertung.
     func mark(_ kind: MatchTimeline.Event.Kind) {
         guard let last = timeline?.events.last?.date, Date.now.timeIntervalSince(last) >= Self.doubleTapInterval else { return }
@@ -142,8 +142,8 @@ final class WorkoutManager: NSObject {
             sessionType = stored.flatMap(SessionType.init(rawValue:)) ?? .training
             // Bis zum Absturz erfasste Spielzeitpunkte weiterführen.
             let saved = UserDefaults.standard.data(forKey: Self.timelineKey).flatMap { try? JSONDecoder().decode(MatchTimeline.self, from: $0) }
-            // Absturz vor dem ersten Speichern: Anpfiff = Workout-Start, wie beim normalen Start.
-            let started = builder?.startDate.map { MatchTimeline(activitySessionID: UUID(), events: [.init(date: $0, kind: .matchStart, source: .watch)]) }
+            // Absturz vor dem ersten Speichern: Aufwärmbeginn = Workout-Start, wie beim normalen Start (Anpfiff unbekannt).
+            let started = builder?.startDate.map { MatchTimeline(activitySessionID: UUID(), events: [.init(date: $0, kind: .warmupStart, source: .watch)]) }
             setTimeline(sessionType.isMatch ? saved ?? started : nil)
             // Route weiterführen: seriesBuilder liefert vermutlich die bestehende Route (auf dem Gerät prüfen).
             if let builder { route.start(for: builder, at: .now) }
