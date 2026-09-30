@@ -1,20 +1,24 @@
 import SwiftUI
 
-/// Alles, was „Laufwege & Heatmap“ für einen Zeitraum braucht – abseits des Main Threads berechnet (bis ~7000 Punkte).
+/// Alles, was „Heatmap & Laufspur“ für einen Zeitraum braucht – abseits des Main Threads berechnet (bis ~7000 Punkte).
 nonisolated struct RouteAnalysis: Sendable {
     let track: PositionTrack
     /// nil ohne Spielfeld.
     let heatmap: Heatmap?
+    /// Feldzonen und Aufenthaltszentrum aus denselben Punkten wie die Heatmap; nil ohne Spielfeld.
+    let zones: ZoneStats?
     let trail: [[PitchPosition]]
     let quality: RouteQuality
-    /// Laufweg auf der Karte, getrennt an Lücken.
+    /// Laufspur auf der Karte, getrennt an Lücken.
     let segments: [[GeoPoint]]
 
     @concurrent static func compute(points: [RoutePoint], intervals: [DateInterval], pauses: [DateInterval], pitch: Pitch?,
                                     rotated: [DateInterval]) async -> RouteAnalysis {
         let track = PositionTrack(points: points, intervals: intervals, pauses: pauses)
-        let heatmap = pitch.map { Heatmap(track: track, pitch: $0, rotated: rotated) }
-        return RouteAnalysis(track: track, heatmap: heatmap,
+        let samples = pitch.map { PitchSamples(track: track, pitch: $0, rotated: rotated) }
+        return RouteAnalysis(track: track,
+                             heatmap: pitch.flatMap { pitch in samples.map { Heatmap(samples: $0, pitch: pitch) } },
+                             zones: samples.map(ZoneStats.init),
                              trail: pitch.map { Heatmap.trail(track: track, pitch: $0, rotated: rotated) } ?? [],
                              quality: RouteQuality(track: track),
                              segments: segments(track))
@@ -43,7 +47,16 @@ nonisolated struct RouteAnalysis: Sendable {
     }
 }
 
-/// „Laufwege & Heatmap“ in der Detailansicht einer GPS-Einheit (E37). Zeigt nur, wo und wie lange – keine taktische
+extension RouteReader.StoredRoute {
+    /// Positionen für Heatmap, Zonen und Karte – an einer Stelle aus der gespeicherten Route.
+    var points: [RoutePoint] {
+        locations.map { RoutePoint(date: $0.timestamp, position: GeoPoint($0.coordinate), horizontalAccuracy: $0.horizontalAccuracy) }
+    }
+
+    var recording: DateInterval { DateInterval(start: start, end: max(start, end)) }
+}
+
+/// „Heatmap & Laufspur“ in der Detailansicht einer GPS-Einheit (E37/E38). Zeigt nur, wo und wie lange – keine taktische
 /// Bewertung. Ohne Spielfeld die gespeicherte Route auf der Karte.
 struct RouteHeatmapSection: View {
     let session: ActivitySession
@@ -52,6 +65,8 @@ struct RouteHeatmapSection: View {
     let pauses: [DateInterval]
     /// Tatsächlicher Beginn…Ende des Workouts.
     let recording: DateInterval
+    /// Andere GPS-Fußballeinheiten für den Vergleich.
+    let others: [ActivitySession]
 
     private enum Mode: Hashable { case heatmap, map }
     private enum Period: Hashable { case play, firstHalf, secondHalf, warmup }
@@ -68,6 +83,8 @@ struct RouteHeatmapSection: View {
     @State private var normalized: Bool?
     @State private var showTrail = false
     @State private var picking = false
+    @State private var comparing = false
+    @State private var shareImage: UIImage?
     @State private var analysis: RouteAnalysis?
 
     var body: some View {
@@ -75,9 +92,12 @@ struct RouteHeatmapSection: View {
         let pitch = store.pitch(for: session.id)
         let attack = store.assignments[session.id]?.attack
         let play = PlayIntervals(session: session)
-        let normalizedOn = Self.canNormalize(play: play, attack: attack) && (normalized ?? true) && period != .warmup
-        let rotated = normalizedOn ? Self.rotatedHalf(play: play, attack: attack) : []
+        let halfToRotate = play?.rotated(attack: attack)
+        let normalizedOn = halfToRotate != nil && (normalized ?? true) && period != .warmup
+        let rotated = normalizedOn ? halfToRotate ?? [] : []
         let shown = pitch == nil ? Mode.map : mode ?? .heatmap
+        // Schwerpunkt nur, wo er etwas aussagt: ohne Drehung über beide Halbzeiten heben sich die Seitenwechsel auf.
+        let showsCenter = play == nil || normalizedOn || period != .play
         Section {
             anchor(pitch: pitch)
                 .task(id: Key(pitch: pitch, intervals: intervals(play), rotated: rotated)) {
@@ -101,10 +121,24 @@ struct RouteHeatmapSection: View {
                     .pickerStyle(.segmented)
                 }
                 if shown == .heatmap, let pitch, let heatmap = analysis.heatmap {
-                    heatmapView(heatmap, pitch: pitch, analysis: analysis, attack: attack, play: play, normalized: normalizedOn)
-                    Toggle("Laufweg anzeigen", isOn: $showTrail)
-                    if Self.canNormalize(play: play, attack: attack) {
+                    heatmapView(heatmap, pitch: pitch, analysis: analysis, attack: attack, play: play, normalized: normalizedOn,
+                                showsCenter: showsCenter)
+                    Toggle("Laufspur anzeigen", isOn: $showTrail)
+                    if halfToRotate != nil {
                         Toggle("Angriff immer nach oben (Seitenwechsel gedreht)", isOn: Binding(get: { normalized ?? true }, set: { normalized = $0 }))
+                    }
+                    if let zones = analysis.zones, analysis.quality.rating != .insufficient, zones.seconds > 0 {
+                        ZoneBreakdown(zones: zones, oriented: normalizedOn, limited: analysis.quality.rating == .limited,
+                                      showsLanes: pitch.isFullSize)
+                        // Trainer-Bild im Spiel nur einheitlich ausgerichtet – „Tor A/B“ sagt einem Trainer nichts.
+                        if play == nil || normalizedOn {
+                            shareButton(pitch: pitch, heatmap: heatmap, analysis: analysis, oriented: normalizedOn,
+                                        center: showsCenter ? zones.center : nil)
+                        } else {
+                            Text("Trainer-Bild: erst die Angriffsrichtung der 1. Halbzeit bestätigen und „Angriff immer nach oben“ einschalten.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } else {
                     RouteMap(segments: analysis.segments, pitch: pitch)
@@ -115,13 +149,19 @@ struct RouteHeatmapSection: View {
                 qualityRows(analysis.quality, onPitchShare: analysis.heatmap?.onPitchShare)
                 // Nur die für DIESES Spiel eingetragene Position – nie der Profil-Standard (E32), und nur als Kontext.
                 if let position = session.football?.position?.trimmingCharacters(in: .whitespaces), !position.isEmpty {
-                    LabeledContent("Eingetragene Position", value: PlayerProfile.positionTitles[position].map { "\(position) · \($0)" } ?? position)
+                    LabeledContent("Position (eingetragen)", value: PlayerProfile.positionTitles[position].map { "\(position) · \($0)" } ?? position)
+                }
+                if pitch != nil {
+                    Button("Mit anderer Einheit vergleichen", systemImage: "rectangle.split.2x1") { comparing = true }
+                        .sheet(isPresented: $comparing) {
+                            ComparisonPicker(session: session, others: others)
+                        }
                 }
             } else {
                 ProgressView()
             }
         } header: {
-            Text("Laufwege & Heatmap")
+            Text("Heatmap & Laufspur")
         } footer: {
             Text(footer(play: play, hasPitch: pitch != nil))
         }
@@ -146,7 +186,7 @@ struct RouteHeatmapSection: View {
     /// Bei „unzureichend“ keine Farbfläche (sähe genauer aus, als sie ist); bei „eingeschränkt“ der Grund direkt darunter.
     @ViewBuilder
     private func heatmapView(_ heatmap: Heatmap, pitch: Pitch, analysis: RouteAnalysis, attack: AttackDirection?,
-                             play: PlayIntervals?, normalized: Bool) -> some View {
+                             play: PlayIntervals?, normalized: Bool, showsCenter: Bool) -> some View {
         let quality = analysis.quality
         let drawn = quality.rating != .insufficient && heatmap.onPitchSeconds > 0
         VStack(spacing: 6) {
@@ -154,7 +194,8 @@ struct RouteHeatmapSection: View {
                 .font(.caption.bold())
                 .foregroundStyle(.secondary)
             if drawn {
-                HeatmapCanvas(heatmap: heatmap, pitch: pitch, trail: showTrail ? analysis.trail : nil)
+                HeatmapCanvas(heatmap: heatmap, pitch: pitch, trail: showTrail ? analysis.trail : nil,
+                              marks: showsCenter ? analysis.zones?.center.map { [.init(position: $0, label: nil)] } ?? [] : [])
                     .frame(maxHeight: 440)
             } else {
                 Text(quality.rating == .insufficient
@@ -169,18 +210,7 @@ struct RouteHeatmapSection: View {
                 .font(.caption.bold())
                 .foregroundStyle(.secondary)
             if drawn {
-                HStack(spacing: 6) {
-                    Text("wenig")
-                    LinearGradient(colors: [0.1, 0.4, 0.7, 1].map(HeatmapCanvas.color), startPoint: .leading, endPoint: .trailing)
-                        .frame(height: 6)
-                        .clipShape(.capsule)
-                    Text("viel Zeit")
-                }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                Text("Farben relativ zu dieser Ansicht · \(Int((heatmap.onPitchSeconds / 60).rounded())) min im Platzrahmen")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                HeatmapLegend(minutes: Int((heatmap.onPitchSeconds / 60).rounded()), showsCenter: showsCenter)
                 if quality.rating == .limited {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Image(systemName: "exclamationmark.circle.fill")
@@ -194,11 +224,36 @@ struct RouteHeatmapSection: View {
         .padding(.vertical, 4)
     }
 
-    /// Beschriftung oben/unten – Angriffsrichtung nur bestätigt und im Spiel, nie geraten. Normalisiert ist eine Halbzeit
-    /// gedreht, dann gibt es kein festes „Tor A/B“ mehr, nur Angriff oben und das eigene Tor unten.
+    /// Bild rendern (nur auf Tipp) und im Vorschau-Sheet mit dem iOS-Teilen-Menü anbieten.
+    @ViewBuilder
+    private func shareButton(pitch: Pitch, heatmap: Heatmap, analysis: RouteAnalysis, oriented: Bool, center: PitchPosition?) -> some View {
+        if let zones = analysis.zones, let card = TrainerShareCard(session: session, pitch: pitch, zones: zones, quality: analysis.quality,
+                                                                 oriented: oriented, period: periodTitle) {
+            Button("Bild für Trainer teilen", systemImage: "square.and.arrow.up") {
+                // Ohne Laufspur: im kleinen Bild nur Rauschen, das präziser wirkt, als es ist.
+                shareImage = TrainerShareImage.render(card: card, heatmap: heatmap, pitch: pitch, center: center)
+            }
+            .sheet(isPresented: Binding(get: { shareImage != nil }, set: { if !$0 { shareImage = nil } })) {
+                if let shareImage { SharePreviewSheet(image: shareImage) }
+            }
+        }
+    }
+
+    private var periodTitle: String {
+        guard PlayIntervals(session: session) != nil else { return session.kind.isMatch ? "ganze Aufzeichnung" : "ganze Einheit" }
+        return switch period {
+        case .play: "beide Halbzeiten"
+        case .firstHalf: "1. Halbzeit"
+        case .secondHalf: "2. Halbzeit"
+        case .warmup: "Aufwärmen"
+        }
+    }
+
+    /// Beschriftung oben/unten – Richtung nur bestätigt und im Spiel, nie geraten. Normalisiert ist eine Halbzeit gedreht:
+    /// dann oben das gegnerische, unten das eigene Tor statt „Tor A/B“.
     private func goalLabel(_ goal: String, up: Bool, attack: AttackDirection?, play: PlayIntervals?, normalized: Bool) -> String {
         guard let attack, let play, period != .warmup else { return goal }
-        if normalized { return up ? (period == .play ? "Angriff ↑ (beide Halbzeiten)" : "Angriff ↑") : "eigenes Tor" }
+        if normalized { return up ? "gegnerisches Tor · Angriff ↑" + (period == .play ? " (beide Halbzeiten)" : "") : "eigenes Tor" }
         let firstHalfUp = attack == .towardB
         let note: String? = switch period {
         case .firstHalf: up == firstHalfUp ? "Angriff" : nil
@@ -275,7 +330,9 @@ struct RouteHeatmapSection: View {
         } else if session.kind.isMatch {
             parts.append("Ohne Anpfiff-Zeitpunkt: ganze Aufzeichnung inkl. Aufwärmen.")
         }
-        if hasPitch { parts.append("Punkte bis 5 m außerhalb der Linien zählen am Rand, weiter draußen nicht.") }
+        if hasPitch {
+            parts.append("Punkte bis 5 m außerhalb der Linien zählen am Rand, weiter draußen nicht. Tor A/B wie beim Anlegen des Spielfelds (B oben).")
+        }
         return parts.joined(separator: " ")
     }
 
@@ -290,36 +347,150 @@ struct RouteHeatmapSection: View {
         }
         return chosen.compactMap { $0?.intersection(with: recording) }.filter { $0.duration > 0 }
     }
+}
 
-    /// Seitenwechsel darstellbar nur mit bestätigter Angriffsrichtung und beiden Halbzeiten – fehlt die Halbzeit-Markierung,
-    /// wäre sonst das ganze Spiel „1. Halbzeit“ und würde falsch gedreht.
-    private static func canNormalize(play: PlayIntervals?, attack: AttackDirection?) -> Bool {
-        attack != nil && play?.firstHalf != nil && play?.secondHalf != nil
+/// Zeitanteile je Drittel (oben = Tor B bzw. Angriff) und Korridor (links → rechts) – in 5-%-Schritten, ohne Bewertung.
+struct ZoneBreakdown: View {
+    let zones: ZoneStats
+    let oriented: Bool
+    let limited: Bool
+    /// Korridore nur auf dem Großfeld – auf kleineren Plätzen sind sie schmaler als der GPS-Fehler.
+    let showsLanes: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Zeitanteile").font(.subheadline.bold())
+                if limited { Text("· GPS eingeschränkt").font(.caption).foregroundStyle(.orange) }
+            }
+            ForEach(FieldZones.Third.allCases.reversed(), id: \.self) { third in
+                row(third.title(oriented: oriented), percent: zones.thirdPercents[third.rawValue])
+            }
+            if showsLanes {
+                Divider()
+                HStack(alignment: .bottom, spacing: 6) {
+                    ForEach(FieldZones.Lane.allCases, id: \.self) { lane in
+                        column(Self.short(lane), percent: zones.lanePercents[lane.rawValue])
+                    }
+                }
+                Text((oriented ? "Links/rechts aus Sicht der eigenen Angriffsrichtung." : "Links/rechts mit Blick auf Tor B.")
+                     + " Korridore auf 10 % gerundet (ein Halbraum ist nur ~11 m breit).")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 
-    /// Die Halbzeit, in der Richtung Tor A angegriffen wird – sie wird um 180° gedreht, damit der Angriff immer oben ist.
-    private static func rotatedHalf(play: PlayIntervals?, attack: AttackDirection?) -> [DateInterval] {
-        guard let play, let attack else { return [] }
-        return [attack == .towardB ? play.secondHalf : play.firstHalf].compactMap { $0 }
+    /// Balken aus dem gerundeten Wert – so zeigen Text und Balken dasselbe, und 0 % bleibt leer.
+    private func row(_ title: String, percent: Int) -> some View {
+        HStack {
+            Text(title).font(.subheadline).frame(width: 130, alignment: .leading)
+            ShareBar(share: Double(percent) / 100)
+            Text("≈ \(percent) %").font(.subheadline.monospacedDigit()).frame(width: 54, alignment: .trailing)
+        }
+    }
+
+    private func column(_ title: String, percent: Int) -> some View {
+        VStack(spacing: 4) {
+            VStack(spacing: 2) {
+                Spacer(minLength: 0)
+                Text("≈ \(percent) %").font(.caption.monospacedDigit())
+                if percent > 0 {
+                    RoundedRectangle(cornerRadius: 3).fill(HeatmapCanvas.color(0.75)).frame(height: 44 * Double(percent) / 100)
+                }
+            }
+            .frame(height: 64)
+            Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    static func short(_ lane: FieldZones.Lane) -> String {
+        switch lane {
+        case .left: "Flügel L"
+        case .leftHalfSpace: "Halbraum L"
+        case .center: "Mitte"
+        case .rightHalfSpace: "Halbraum R"
+        case .right: "Flügel R"
+        }
     }
 }
 
-/// Spielfeld senkrecht (Tor A unten, Tor B oben), Aufenthaltsdichte als Farbfläche, optional der Laufweg.
+struct ShareBar: View {
+    let share: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.1))
+                if share > 0 {
+                    Capsule().fill(HeatmapCanvas.color(0.75)).frame(width: max(4, proxy.size.width * min(share, 1)))
+                }
+            }
+        }
+        .frame(height: 8)
+    }
+}
+
+/// Legende: relative Dichte innerhalb dieser Ansicht – ausdrücklich keine absolute Größe.
+struct HeatmapLegend: View {
+    let minutes: Int
+    var showsCenter = true
+
+    var body: some View {
+        VStack(spacing: 3) {
+            HStack(spacing: 6) {
+                Text("wenig")
+                LinearGradient(colors: [0.05, 0.3, 0.55, 0.8, 1].map(HeatmapCanvas.color), startPoint: .leading, endPoint: .trailing)
+                    .frame(height: 6)
+                    .clipShape(.capsule)
+                Text("viel")
+            }
+            Text("hell = länger dort (relativ zu dieser Ansicht) · \(minutes) min auf dem Platz erfasst"
+                 + (showsCenter ? " · ◎ Schwerpunkt (Mittelwert – kann zwischen zwei Bereichen liegen)" : ""))
+                .multilineTextAlignment(.center)
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+    }
+}
+
+/// Spielfeld senkrecht (Tor A bzw. eigenes Tor unten), Aufenthaltsdichte als Farbfläche, optional Laufspur und Marker.
+/// Farbskala dunkel-violett → hell-gelb: Die Helligkeit trägt die Dichte, lesbar auch bei Rot-Grün-Schwäche und in Graustufen.
 struct HeatmapCanvas: View {
+    struct Mark {
+        let position: PitchPosition
+        /// z. B. „1“/„2“; nil = nur der Ring.
+        let label: String?
+    }
+
     let heatmap: Heatmap
     let pitch: Pitch
     let trail: [[PitchPosition]]?
+    var marks: [Mark] = []
 
-    private static let grass = Color(red: 0.15, green: 0.42, blue: 0.21)
+    /// Entsättigter Rasen – die Farbfläche soll sich abheben, nicht der Platz.
+    static let pitchColor = Color(red: 0.11, green: 0.17, blue: 0.14)
+    private static let stops: [(value: Double, red: Double, green: Double, blue: Double)] = [
+        (0, 0.20, 0.07, 0.36), (0.35, 0.55, 0.12, 0.42), (0.6, 0.88, 0.33, 0.22), (0.8, 0.98, 0.63, 0.10), (1, 0.99, 0.95, 0.60),
+    ]
 
-    /// Wenig → viel: Gelb → Rot, zunehmend deckend.
+    /// Wenig → viel: dunkel-violett → hell-gelb, zunehmend deckend.
     static func color(_ value: Double) -> Color {
-        Color(hue: 0.15 * (1 - value), saturation: 0.95, brightness: 1).opacity(0.35 + 0.55 * value)
+        let value = min(max(value, 0), 1)
+        let upper = stops.firstIndex { $0.value >= value } ?? stops.count - 1
+        let lower = max(0, upper - 1)
+        let a = stops[lower], b = stops[upper]
+        let t = b.value > a.value ? (value - a.value) / (b.value - a.value) : 0
+        return Color(red: a.red + (b.red - a.red) * t, green: a.green + (b.green - a.green) * t, blue: a.blue + (b.blue - a.blue) * t)
+            .opacity(0.35 + 0.6 * value)
     }
 
     var body: some View {
         Canvas { context, size in
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Self.grass))
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Self.pitchColor))
             let cellWidth = size.width / CGFloat(heatmap.columns), cellHeight = size.height / CGFloat(heatmap.rows)
             context.drawLayer { layer in
                 // Nur Darstellung: weicher Übergang zwischen den 2-m-Zellen, die Werte sind schon geglättet.
@@ -334,36 +505,43 @@ struct HeatmapCanvas: View {
                     }
                 }
             }
-            context.stroke(Self.markings(pitch: pitch, size: size), with: .color(.white.opacity(0.85)), lineWidth: 1.2)
-            if !Self.isFullSize(pitch) {
+            context.stroke(Self.markings(pitch: pitch, size: size), with: .color(.white.opacity(0.7)), lineWidth: 1.2)
+            if !pitch.isFullSize {
                 // Kleinfeld: nur eine gestrichelte Orientierungslinie – echte Markierungen wären erfunden.
                 var half = Path()
                 half.move(to: CGPoint(x: 0, y: size.height / 2))
                 half.addLine(to: CGPoint(x: size.width, y: size.height / 2))
-                context.stroke(half, with: .color(.white.opacity(0.4)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                context.stroke(half, with: .color(.white.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
             }
             if let trail {
                 for segment in trail {
                     var path = Path()
                     path.addLines(segment.map { CGPoint(x: $0.x * size.width, y: (1 - $0.y) * size.height) })
-                    context.stroke(path, with: .color(.white.opacity(0.7)), lineWidth: 1)
+                    context.stroke(path, with: .color(Color(red: 0.55, green: 0.85, blue: 1).opacity(0.75)), lineWidth: 1)
+                }
+            }
+            for mark in marks {
+                let point = CGPoint(x: mark.position.x * size.width, y: (1 - mark.position.y) * size.height)
+                let ring = Path(ellipseIn: CGRect(x: point.x - 8, y: point.y - 8, width: 16, height: 16))
+                context.stroke(ring, with: .color(.black.opacity(0.7)), lineWidth: 4)
+                context.stroke(ring, with: .color(.white), lineWidth: 2)
+                context.fill(Path(ellipseIn: CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4)), with: .color(.white))
+                if let label = mark.label {
+                    context.draw(Text(label).font(.caption2.bold()).foregroundStyle(.white), at: CGPoint(x: point.x + 14, y: point.y))
                 }
             }
         }
         .aspectRatio(pitch.width / pitch.length, contentMode: .fit)
         .clipShape(.rect(cornerRadius: 6))
-        .accessibilityLabel("Heatmap: Aufenthaltsdichte auf dem Spielfeld \(pitch.name)")
+        .accessibilityLabel("Heatmap: relative Aufenthaltsdichte auf dem Spielfeld \(pitch.name)")
     }
-
-    /// Großfeld: nur dort gibt es Mittellinie, Mittelkreis und Strafräume in Normmaßen.
-    private static func isFullSize(_ pitch: Pitch) -> Bool { pitch.length >= 90 && pitch.width >= 45 }
 
     /// Linien maßstäblich; außer dem Rahmen nur auf Großfeldern (sonst wären sie erfunden).
     private static func markings(pitch: Pitch, size: CGSize) -> Path {
         let scale = size.width / pitch.width // pt je m
         var path = Path(CGRect(origin: .zero, size: size).insetBy(dx: 0.6, dy: 0.6))
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        if isFullSize(pitch) {
+        if pitch.isFullSize {
             path.move(to: CGPoint(x: 0, y: size.height / 2))
             path.addLine(to: CGPoint(x: size.width, y: size.height / 2))
             path.addEllipse(in: CGRect(x: center.x - 9.15 * scale, y: center.y - 9.15 * scale, width: 18.3 * scale, height: 18.3 * scale))
@@ -378,5 +556,106 @@ struct HeatmapCanvas: View {
             }
         }
         return path
+    }
+}
+
+/// 1. HZ vs. 2. HZ (E38) – immer normalisiert, nur mit bestätigter Angriffsrichtung und beiden Halbzeiten.
+struct HalfComparisonSection: View {
+    let session: ActivitySession
+    let points: [RoutePoint]
+    let pauses: [DateInterval]
+    let recording: DateInterval
+
+    private struct Key: Hashable {
+        let pitch: Pitch
+        let attack: AttackDirection?
+    }
+
+    @State private var comparison: HalfComparison?
+
+    var body: some View {
+        let store = PitchStore.shared
+        let attack = store.assignments[session.id]?.attack
+        if let pitch = store.pitch(for: session.id), let play = PlayIntervals(session: session), play.firstHalf != nil, play.secondHalf != nil {
+            Section {
+                Group {
+                    if play.rotated(attack: attack) == nil {
+                        Text("Für den Vergleich oben die Angriffsrichtung der 1. Halbzeit bestätigen – nach dem Seitenwechsel sind die Halbzeiten sonst nicht vergleichbar.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else if let comparison {
+                        halves(comparison, pitch: pitch)
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .task(id: Key(pitch: pitch, attack: attack)) {
+                    comparison = await HalfComparison.compute(points: points, pauses: pauses, recording: recording, pitch: pitch,
+                                                              play: play, attack: attack)
+                }
+                if let comparison, play.rotated(attack: attack) != nil {
+                    table(comparison, lanes: pitch.isFullSize)
+                }
+            } header: {
+                Text("1. HZ vs. 2. HZ")
+            } footer: {
+                Text("Beide Halbzeiten mit Angriff nach oben; Farben je Halbzeit relativ. Nur Lage und Zeit – keine Bewertung. ◎ Schwerpunkt der Halbzeit (Mittelwert).")
+            }
+        }
+    }
+
+    private func halves(_ comparison: HalfComparison, pitch: Pitch) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            half("1. HZ", comparison.first, pitch: pitch)
+            half("2. HZ", comparison.second, pitch: pitch)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func half(_ title: String, _ side: HalfComparison.Side, pitch: Pitch) -> some View {
+        VStack(spacing: 4) {
+            Text("\(title) · \(Int((side.zones.seconds / 60).rounded())) min").font(.caption.bold())
+            if side.quality.rating == .insufficient || side.zones.seconds == 0 {
+                Text("GPS reicht nicht").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 120)
+            } else {
+                HeatmapCanvas(heatmap: side.heatmap, pitch: pitch, trail: nil,
+                              marks: side.zones.center.map { [.init(position: $0, label: nil)] } ?? [])
+                if side.quality.rating == .limited {
+                    Text("GPS eingeschränkt").font(.caption2).foregroundStyle(.orange)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func table(_ comparison: HalfComparison, lanes: Bool) -> some View {
+        let sides = [comparison.first, comparison.second, comparison.total]
+        return Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
+            GridRow {
+                Text("")
+                ForEach(["1. HZ", "2. HZ", "Gesamt"], id: \.self) { Text($0).font(.caption.bold()).gridColumnAlignment(.trailing) }
+            }
+            ForEach(FieldZones.Third.allCases.reversed(), id: \.self) { third in
+                GridRow {
+                    Text(third.title(oriented: true)).font(.caption)
+                    ForEach(sides.indices, id: \.self) { Text(Self.cell(sides[$0].zones.thirdPercents[third.rawValue], sides[$0])).font(.caption.monospacedDigit()) }
+                }
+            }
+            if lanes {
+                Divider().gridCellUnsizedAxes(.horizontal)
+                ForEach(FieldZones.Lane.allCases, id: \.self) { lane in
+                    GridRow {
+                        Text(lane.title).font(.caption)
+                        ForEach(sides.indices, id: \.self) {
+                            Text(Self.cell(sides[$0].zones.lanePercents[lane.rawValue], sides[$0])).font(.caption.monospacedDigit())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func cell(_ percent: Int, _ side: HalfComparison.Side) -> String {
+        side.quality.rating == .insufficient || side.zones.seconds == 0 ? "–" : "≈ \(percent) %"
     }
 }

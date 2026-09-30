@@ -9,6 +9,8 @@ struct SessionDetailView: View {
     let best: Double?
     /// Zentrale HFmax (`AthleteReferences`, E35); nil = keine Zonen.
     let maxHR: Reference<Double>?
+    /// Andere Einheiten – GPS-Fußballeinheiten daraus sind für den Heatmap-Vergleich wählbar.
+    var others: [ActivitySession] = []
     @State private var heartRates: [(date: Date, bpm: Double)]?
     @State private var route: [SpeedSample]?
     /// Dieselbe Route als Positionen (Heatmap, Karte) mit Pausen und tatsächlichem Beginn/Ende – einmal gelesen.
@@ -49,7 +51,9 @@ struct SessionDetailView: View {
                 Section("GPS & Sprints") { gps }
             }
             if let points, !points.isEmpty, let recording {
-                RouteHeatmapSection(session: session, points: points, pauses: pauses, recording: recording)
+                RouteHeatmapSection(session: session, points: points, pauses: pauses, recording: recording,
+                                    others: others.filter { $0.id != session.id && $0.kind.isFootball && $0.workoutID != nil })
+                HalfComparisonSection(session: session, points: points, pauses: pauses, recording: recording)
             }
             if let timeline = session.timeline, session.timelineAvailable {
                 Section("Timeline") {
@@ -130,9 +134,9 @@ struct SessionDetailView: View {
                 route = locations.map {
                     SpeedSample(date: $0.timestamp, speed: $0.speed, speedAccuracy: $0.speedAccuracy, horizontalAccuracy: $0.horizontalAccuracy)
                 }
-                points = locations.map { RoutePoint(date: $0.timestamp, position: GeoPoint($0.coordinate), horizontalAccuracy: $0.horizontalAccuracy) }
+                points = stored?.points ?? []
                 pauses = stored?.pauses ?? []
-                recording = stored.map { DateInterval(start: $0.start, end: max($0.start, $0.end)) }
+                recording = stored?.recording
             }
         } catch {
             unreadable = true

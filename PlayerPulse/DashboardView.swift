@@ -29,7 +29,7 @@ struct DashboardView: View {
                         // Ein eingetragenes, noch nicht angepfiffenes Spiel ist keine „letzte“ Einheit.
                         if let last = sessions.last(where: { $0.start <= .now }) {
                             NavigationLink {
-                                SessionDetailView(session: last, best: sprintBest?.speed, maxHR: references.maxHR)
+                                SessionDetailView(session: last, best: sprintBest?.speed, maxHR: references.maxHR, others: sessions)
                             } label: {
                                 LastSessionCard(session: last)
                             }

@@ -73,7 +73,8 @@ struct HistoryView: View {
             .navigationDestination(item: $detail) { id in
                 if let session = entries.first(where: { $0.id == id }) {
                     SessionDetailView(session: session, best: SprintStore.shared.best(sessions: entries.filter { !hidden.contains($0.id) })?.speed,
-                                      maxHR: AthleteReferences(profile: ProfileStore.shared.profile, health: health.history, hidden: hidden).maxHR)
+                                      maxHR: AthleteReferences(profile: ProfileStore.shared.profile, health: health.history, hidden: hidden).maxHR,
+                                      others: entries.filter { !hidden.contains($0.id) })
                 }
             }
             .toolbar {

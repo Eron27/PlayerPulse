@@ -28,17 +28,22 @@ nonisolated struct PositionTrack: Equatable, Sendable {
     let duration: TimeInterval
 
     init(points: [RoutePoint], intervals: [DateInterval], pauses: [DateInterval] = []) {
-        let inRange = points.filter { point in intervals.contains { point.date >= $0.start && point.date < $0.end } }
-            .sorted { $0.date < $1.date }
+        // Jeder Punkt mit seinem Zeitraum: Das Gewicht reicht nie über eine Zeitraumgrenze (sonst zählte z. B. ein Stück
+        // Halbzeitpause mit) – der letzte Punkt jedes Zeitraums gilt wie der letzte der Route 1 s.
+        let inRange = points.compactMap { point in
+            intervals.firstIndex { point.date >= $0.start && point.date < $0.end }.map { (point: point, interval: $0) }
+        }
+        .sorted { $0.point.date < $1.point.date }
         rawCount = inRange.count
-        rejectedCount = inRange.filter { !Self.isValid($0) }.count
-        var valid: [RoutePoint] = []
-        for point in inRange where Self.isValid(point) && point.date != valid.last?.date {
-            valid.append(point)
+        rejectedCount = inRange.filter { !Self.isValid($0.point) }.count
+        var valid: [(point: RoutePoint, interval: Int)] = []
+        for entry in inRange where Self.isValid(entry.point) && entry.point.date != valid.last?.point.date {
+            valid.append(entry)
         }
         samples = valid.indices.map { index in
-            let gap = index + 1 < valid.count ? valid[index + 1].date.timeIntervalSince(valid[index].date) : 1
-            return Sample(point: valid[index], seconds: min(gap, SpeedCleaning.maxGap))
+            let next = index + 1 < valid.count && valid[index + 1].interval == valid[index].interval ? valid[index + 1] : nil
+            let gap = next.map { $0.point.date.timeIntervalSince(valid[index].point.date) } ?? 1
+            return Sample(point: valid[index].point, seconds: min(gap, SpeedCleaning.maxGap))
         }
         duration = intervals.reduce(0) { total, interval in
             total + interval.duration - pauses.reduce(0) { $0 + (interval.intersection(with: $1)?.duration ?? 0) }
@@ -73,24 +78,20 @@ nonisolated struct Heatmap: Equatable, Sendable {
 
     /// `rotated`: Zeiträume, deren Punkte um 180° gedreht werden (Seitenwechsel, normalisierte Angriffsrichtung).
     init(track: PositionTrack, pitch: Pitch, rotated: [DateInterval] = []) {
+        self.init(samples: PitchSamples(track: track, pitch: pitch, rotated: rotated), pitch: pitch)
+    }
+
+    init(samples: PitchSamples, pitch: Pitch) {
         columns = max(1, Int((pitch.width / Self.cellSize).rounded()))
         rows = max(1, Int((pitch.length / Self.cellSize).rounded()))
         var grid = Array(repeating: 0.0, count: columns * rows)
-        var onPitch = 0.0, outside = 0.0
-        for sample in track.samples {
-            let position = PitchGeometry.position(sample.point.position, pitch: pitch)
-            guard PitchGeometry.placement(position, pitch: pitch) != .outside else {
-                outside += sample.seconds
-                continue
-            }
-            onPitch += sample.seconds
-            let shown = Self.isRotated(sample.point.date, rotated) ? position.rotated.clamped : position.clamped
-            let column = min(columns - 1, Int(shown.x * Double(columns)))
-            let row = min(rows - 1, Int(shown.y * Double(rows)))
+        for sample in samples.onPitch {
+            let column = min(columns - 1, Int(sample.position.x * Double(columns)))
+            let row = min(rows - 1, Int(sample.position.y * Double(rows)))
             grid[row * columns + column] += sample.seconds
         }
-        onPitchSeconds = onPitch
-        outsideSeconds = outside
+        onPitchSeconds = samples.onPitchSeconds
+        outsideSeconds = samples.outsideSeconds
         let smoothed = Self.blur(grid, columns: columns, rows: rows, sigma: Self.smoothing / Self.cellSize)
         let peak = smoothed.max() ?? 0
         values = peak > 0 ? smoothed.map { $0 / peak } : smoothed
@@ -112,7 +113,7 @@ nonisolated struct Heatmap: Equatable, Sendable {
         var previous: Date?
         for sample in track.samples {
             let position = PitchGeometry.position(sample.point.position, pitch: pitch)
-            let shown = isRotated(sample.point.date, rotated) ? position.rotated : position
+            let shown = PitchSamples.isRotated(sample.point.date, rotated) ? position.rotated : position
             if let previous, sample.point.date.timeIntervalSince(previous) <= trailGap, !segments.isEmpty {
                 segments[segments.count - 1].append(shown)
             } else {
@@ -124,10 +125,6 @@ nonisolated struct Heatmap: Equatable, Sendable {
     }
 
     static let trailGap: TimeInterval = 10
-
-    private static func isRotated(_ date: Date, _ intervals: [DateInterval]) -> Bool {
-        intervals.contains { date >= $0.start && date < $0.end }
-    }
 
     /// Trennbarer Gauß-Filter; am Rand auf die vorhandenen Zellen normiert, damit Randzonen nicht künstlich blasser werden.
     private static func blur(_ grid: [Double], columns: Int, rows: Int, sigma: Double) -> [Double] {
