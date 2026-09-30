@@ -11,6 +11,10 @@ struct SessionDetailView: View {
     let maxHR: Reference<Double>?
     @State private var heartRates: [(date: Date, bpm: Double)]?
     @State private var route: [SpeedSample]?
+    /// Dieselbe Route als Positionen (Heatmap, Karte) mit Pausen und tatsächlichem Beginn/Ende – einmal gelesen.
+    @State private var points: [RoutePoint]?
+    @State private var pauses: [DateInterval] = []
+    @State private var recording: DateInterval?
     @State private var unreadable = false
 
     var body: some View {
@@ -43,6 +47,9 @@ struct SessionDetailView: View {
             }
             if session.workoutID != nil {
                 Section("GPS & Sprints") { gps }
+            }
+            if let points, !points.isEmpty, let recording {
+                RouteHeatmapSection(session: session, points: points, pauses: pauses, recording: recording)
             }
             if let timeline = session.timeline, session.timelineAvailable {
                 Section("Timeline") {
@@ -107,13 +114,25 @@ struct SessionDetailView: View {
         }
     }
 
+    /// HF und Route getrennt: Scheitert eines, bleibt das andere sichtbar.
     private func load() async {
         do {
             if session.heartRate != nil, let end = session.end {
                 heartRates = try await HeartRateReader.samples(from: session.start, to: end)
             }
+        } catch {
+            unreadable = true
+        }
+        do {
             if let id = session.workoutID {
-                route = try await RouteReader.samples(workoutID: id)
+                let stored = try await RouteReader.route(workoutID: id)
+                let locations = stored?.locations ?? []
+                route = locations.map {
+                    SpeedSample(date: $0.timestamp, speed: $0.speed, speedAccuracy: $0.speedAccuracy, horizontalAccuracy: $0.horizontalAccuracy)
+                }
+                points = locations.map { RoutePoint(date: $0.timestamp, position: GeoPoint($0.coordinate), horizontalAccuracy: $0.horizontalAccuracy) }
+                pauses = stored?.pauses ?? []
+                recording = stored.map { DateInterval(start: $0.start, end: max($0.start, $0.end)) }
             }
         } catch {
             unreadable = true

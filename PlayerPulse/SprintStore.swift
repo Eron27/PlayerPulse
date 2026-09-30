@@ -158,12 +158,25 @@ nonisolated enum RouteReader {
     }
 
     /// Routenpunkte ohne Pausen (auch Positionen – für den Vergleich im Gerätetest). In der Pause zeichnet GPS weiter; diese
-    /// Punkte fallen hier für ALLE Auswertungen weg (Sprints, Bestwert, Details, Gerätetest, später Intensität).
+    /// Punkte fallen hier für ALLE Auswertungen weg (Sprints, Bestwert, Details, Gerätetest, Heatmap).
     @concurrent static func locations(workoutID: UUID) async throws -> [CLLocation] {
+        try await route(workoutID: workoutID)?.locations ?? []
+    }
+
+    /// Gespeicherte Route mit den Pausen und dem tatsächlichen Beginn/Ende des Workouts (für die GPS-Abdeckung).
+    struct StoredRoute: Sendable {
+        let locations: [CLLocation]
+        let pauses: [DateInterval]
+        let start: Date
+        let end: Date
+    }
+
+    /// nil = Workout nicht (mehr) in Health; Route ohne Punkte = leere `locations`.
+    @concurrent static func route(workoutID: UUID) async throws -> StoredRoute? {
         let workouts = try await HKSampleQueryDescriptor(
             predicates: [.workout(HKQuery.predicateForObject(with: workoutID))], sortDescriptors: []
         ).result(for: healthStore)
-        guard let workout = workouts.first else { return [] }
+        guard let workout = workouts.first else { return nil }
         let routes = try await HKSampleQueryDescriptor(
             predicates: [.workoutRoute(HKQuery.predicateForObjects(from: workout))], sortDescriptors: []
         ).result(for: healthStore)
@@ -180,6 +193,7 @@ nonisolated enum RouteReader {
             default: nil
             }
         }, end: workout.endDate)
-        return locations.filter { !WorkoutPauses.isPaused($0.timestamp, in: pauses) }
+        return StoredRoute(locations: locations.filter { !WorkoutPauses.isPaused($0.timestamp, in: pauses) }, pauses: pauses,
+                           start: workout.startDate, end: workout.endDate)
     }
 }

@@ -37,6 +37,7 @@ struct ContentView: View {
             ProfileStore.shared.flush()
             SprintStore.shared.flush()
             WorkoutDisplayStore.shared.flush()
+            PitchStore.shared.flush()
             await health.authorize() // einmal alle iPhone-Rechte, dann laden Historie und Trainings parallel
             async let history: Void = health.load()
             await store.observe()

@@ -65,6 +65,7 @@ final class TrainingStore {
         try await healthStore.delete([workout] + routes)
         FeedbackStore.shared.delete(id)
         MatchTimelineStore.shared.delete(id)
+        if PitchStore.shared.assignments[id] != nil { PitchStore.shared.assign(id, to: nil) }
     }
 
     /// Höchstens eine laufende Anfrage: Startet observe() neu, während der Dialog offen ist, wartet es auf dieselbe.

@@ -14,19 +14,14 @@ nonisolated struct SprintReport: Equatable {
         self.session = session
         self.best = best
         let threshold = SprintThresholds.sprint(best: best)
-        let end = session.end ?? .distantFuture
-        guard let timeline = session.timeline, let kickoff = timeline.kickoff else {
+        guard let play = PlayIntervals(session: session) else {
             main = SprintSummary(analysis: SpeedAnalysis(samples: samples), threshold: threshold)
             warmup = nil
             isSeparated = false
             return
         }
-        let matchEnd = timeline.matchEnd ?? end
-        var halves = [Self.interval(kickoff, timeline.firstHalfEnd ?? matchEnd)]
-        if let secondHalfStart = timeline.secondHalfStart { halves.append(Self.interval(secondHalfStart, matchEnd)) }
-        main = SprintSummary(analysis: SpeedAnalysis(samples: samples, intervals: halves.compactMap { $0 }), threshold: threshold)
-        let warmupInterval = Self.interval(timeline.warmupStart ?? session.start, kickoff)
-        warmup = warmupInterval.map { SprintSummary(analysis: SpeedAnalysis(samples: samples, intervals: [$0]), threshold: threshold) }
+        main = SprintSummary(analysis: SpeedAnalysis(samples: samples, intervals: play.halves), threshold: threshold)
+        warmup = play.warmup.map { SprintSummary(analysis: SpeedAnalysis(samples: samples, intervals: [$0]), threshold: threshold) }
         isSeparated = true
     }
 
@@ -34,6 +29,26 @@ nonisolated struct SprintReport: Equatable {
     var shareOfBest: Double? {
         guard best > 0 else { return nil }
         return main.maxSpeed.map { $0 / best }
+    }
+
+}
+
+/// Zeiträume einer Einheit aus der Timeline (E31) – eine Definition für Sprints und Heatmap: Spielzeit = 1. + 2. Halbzeit
+/// (ohne Aufwärmen, Halbzeitpause und Zeit nach dem Abpfiff); ohne Abpfiff läuft die letzte Hälfte bis zum Workout-Ende.
+/// nil ohne Timeline mit Anpfiff – dann gilt die ganze Aufzeichnung, Aufwärmen ist nicht trennbar. Halboffen [Beginn, Ende).
+nonisolated struct PlayIntervals: Equatable, Sendable {
+    let firstHalf: DateInterval?
+    let secondHalf: DateInterval?
+    let warmup: DateInterval?
+
+    var halves: [DateInterval] { [firstHalf, secondHalf].compactMap { $0 } }
+
+    init?(session: ActivitySession) {
+        guard let timeline = session.timeline, let kickoff = timeline.kickoff else { return nil }
+        let matchEnd = timeline.matchEnd ?? session.end ?? .distantFuture
+        firstHalf = Self.interval(kickoff, timeline.firstHalfEnd ?? matchEnd)
+        secondHalf = timeline.secondHalfStart.flatMap { Self.interval($0, matchEnd) }
+        warmup = Self.interval(timeline.warmupStart ?? session.start, kickoff)
     }
 
     private static func interval(_ start: Date, _ end: Date) -> DateInterval? {
