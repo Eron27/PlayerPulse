@@ -15,6 +15,9 @@ final class SprintStore {
         /// m/s; nil = keine GPS-Geschwindigkeit in dieser Einheit (nie geschätzt).
         let maxSpeed: Double?
         let date: Date
+        /// m, Median der Positionsgenauigkeit der Route – GPS-Qualität für die Performance-Auswertung (E39). Neu in
+        /// Phase 8 (nur angehängt): Ältere Einträge mit Geschwindigkeit, aber ohne diesen Wert werden einmal nachgerechnet.
+        var medianAccuracy: Double? = nil
     }
 
     struct Best: Equatable {
@@ -72,7 +75,7 @@ final class SprintStore {
         // Nur die Samples der neuesten Einheit mit GPS behalten (für `latest`) – nicht alle Routen im Speicher.
         var newest: (id: UUID, samples: [SpeedSample])?
         var changed = false
-        let missing = Array(football.filter { current($0.workoutID!) == nil }.reversed())
+        let missing = Array(football.filter { needsUpdate($0.workoutID!) }.reversed())
         for start in stride(from: 0, to: missing.count, by: Self.batchSize) {
             for session in missing[start..<min(start + Self.batchSize, missing.count)] {
                 guard let id = session.workoutID else { continue }
@@ -80,7 +83,8 @@ final class SprintStore {
                     let samples = try await read(id)
                     let maxSpeed = SpeedAnalysis(samples: samples).maxSpeed
                     if maxSpeed == nil, now.timeIntervalSince(session.start) < Self.noRouteGracePeriod { continue }
-                    entries[id] = Entry(workoutID: id, version: SpeedCleaning.version, maxSpeed: maxSpeed, date: session.start)
+                    entries[id] = Entry(workoutID: id, version: SpeedCleaning.version, maxSpeed: maxSpeed, date: session.start,
+                                        medianAccuracy: DeviceCheck.RouteStats(samples: samples).medianAccuracy)
                     changed = true
                     if newest == nil, maxSpeed != nil { newest = (id, samples) }
                 } catch {
@@ -115,8 +119,14 @@ final class SprintStore {
     }
 
     /// Cache-Eintrag der aktuellen Algorithmus-Version; ältere gelten als fehlend.
-    private func current(_ workoutID: UUID) -> Entry? {
+    func current(_ workoutID: UUID) -> Entry? {
         entries[workoutID].flatMap { $0.version == SpeedCleaning.version ? $0 : nil }
+    }
+
+    /// Fehlt, veraltet – oder mit Geschwindigkeit, aber noch ohne GPS-Genauigkeit (Einträge vor Phase 8).
+    private func needsUpdate(_ workoutID: UUID) -> Bool {
+        guard let entry = current(workoutID) else { return true }
+        return entry.maxSpeed != nil && entry.medianAccuracy == nil
     }
 
     /// Beim Aktivieren: gesperrte Datei nachladen, ungesicherte Änderungen schreiben.

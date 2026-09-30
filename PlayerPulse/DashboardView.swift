@@ -43,6 +43,9 @@ struct DashboardView: View {
                         // Nur Bewertungen, deren Workout noch in Apple Health existiert (PlayerPulse + Fußball anderer Apps).
                         FeedbackCard(summary: FeedbackSummary(sessions.compactMap { ratings[$0.id] }))
                         SectionHeader(title: "Leistung")
+                        PerformanceCard(inputs: .make(sessions: sessions, vo2max: health.history.vo2max, restingHR: health.history.restingHR,
+                                                      sprints: SprintStore.shared),
+                                        age: references.age)
                         SprintCard(best: sprintBest, report: SprintStore.shared.latest)
                         if health.isLoaded {
                             SectionHeader(title: "Verlauf")
@@ -439,6 +442,62 @@ private struct LoadStatus: View {
 }
 
 /// Persönliche Sprintbasis (E33): nur eigene Werte, keine Profivergleiche. Ohne GPS-Geschwindigkeit ein ehrlicher Hinweis.
+/// Athletic Performance Index (E39): längerfristiges Profil gegen die eigene Historie – getrennt von der Bereitschaft (heute).
+private struct PerformanceCard: View {
+    let inputs: PerformanceInputs
+    let age: Int?
+    @State private var report: PerformanceReport?
+
+    var body: some View {
+        Group {
+            if let report, report.current.score != nil {
+                NavigationLink {
+                    PerformanceDetailView(report: report, age: age)
+                } label: {
+                    content(report)
+                }
+                .buttonStyle(.plain)
+            } else if let report {
+                Card(title: "Performance", icon: "figure.run") {
+                    EmptyHint(icon: "chart.line.uptrend.xyaxis", title: "Noch kein Performance Index",
+                              message: (PerformanceFactorKind.allCases.compactMap { report.current.missing[$0] }.first ?? "")
+                                + " Gebraucht werden mindestens zwei Faktoren mit etwa 3–4 Monaten Verlauf, davon Cardio-Fitness (VO₂max) oder Sprints mit GPS.")
+                }
+            } else {
+                Card(title: "Performance", icon: "figure.run") { ProgressView() }
+            }
+        }
+        .task(id: inputs) { report = await PerformanceIntelligence.compute(inputs) }
+    }
+
+    private func content(_ report: PerformanceReport) -> some View {
+        Card(title: "Performance", icon: "figure.run") {
+            HStack(alignment: .firstTextBaseline) {
+                Text(report.current.displayScore.map(String.init) ?? "–")
+                    .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Athletic Performance Index").font(.headline)
+                    Text(report.current.score.map(PerformanceIntelligence.band) ?? "").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let change = report.change(weeks: 13) {
+                    let trend = PerformanceTrend(delta: change)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Image(systemName: trend.symbol).font(.headline)
+                        Text("90 Tage").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("Trend 90 Tage: \(trend.title)")
+                }
+            }
+            Text("Persönlich – gegenüber deinen letzten 12 Monaten").font(.caption).foregroundStyle(.secondary)
+            ConfidenceLabel(confidence: report.current.confidence, coverage: report.current.coverage)
+            Text("50 = dein Übliches · nur mit dir selbst verglichen · kein Alter, keine Gesundheitsaussage")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+    }
+}
+
 private struct SprintCard: View {
     let best: SprintStore.Best?
     let report: SprintReport?

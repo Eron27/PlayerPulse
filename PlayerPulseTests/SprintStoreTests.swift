@@ -161,7 +161,8 @@ final class SprintStoreTests {
         let store = makeStore()
         await store.update(sessions: [old, newer], now: now)
         #expect(Set(stub.calls) == [old.workoutID!, newer.workoutID!])
-        #expect(store.entries[old.workoutID!] == .init(workoutID: old.workoutID!, version: SpeedCleaning.version, maxSpeed: 8.5, date: old.start))
+        #expect(store.entries[old.workoutID!] == .init(workoutID: old.workoutID!, version: SpeedCleaning.version, maxSpeed: 8.5, date: old.start,
+                                                        medianAccuracy: 5)) // GPS-Genauigkeit der Route (E39)
         #expect(store.entries[newer.workoutID!]?.maxSpeed == 8)
         #expect(store.entries[newer.workoutID!]?.version == SpeedCleaning.version)
         #expect(byID(stored() ?? []) == byID(Array(store.entries.values)))
