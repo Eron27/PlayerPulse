@@ -70,19 +70,31 @@ final class AppDelegate: NSObject, UIApplicationDelegate, WCSessionDelegate {
     }
 }
 
-/// iPhone → Watch: die zentrale HFmax (E35). Application Context: nur der letzte Stand zählt, die Watch liest ihn beim
-/// Trainingsstart – auch nach Neustarts. Vor der Aktivierung gesetzt → nachgereicht, sobald WatchConnectivity bereit ist.
+/// iPhone → Watch: zentrale HFmax (E35), Bestgeschwindigkeit für Live-Sprints und Workout-Anzeige (E36) – immer
+/// gemeinsam als ein Application Context (er ersetzt jeweils den ganzen vorigen). Nur der letzte Stand zählt, die Watch
+/// sichert ihn lokal. Vor der Aktivierung gesetzt → nachgereicht, sobald WatchConnectivity bereit ist.
 enum WatchSync {
     static var maxHR: Reference<Double>? {
         didSet { if maxHR != oldValue { send() } }
+    }
+    /// m/s, persönliche Bestgeschwindigkeit (`SprintStore.best`) – die Watch leitet daraus dieselbe Sprintschwelle ab.
+    static var sprintBest: Double? {
+        didSet { if sprintBest != oldValue { send() } }
+    }
+    static var display = WorkoutDisplayStore.shared.display {
+        didSet { if display != oldValue { send() } }
+    }
+
+    static var context: [String: Any] {
+        MaxHeartRate.context(maxHR).merging(LiveSprints.context(best: sprintBest)) { $1 }.merging(display.context) { $1 }
     }
 
     static func send() {
         guard WCSession.isSupported(), WCSession.default.activationState == .activated, WCSession.default.isWatchAppInstalled else { return }
         do {
-            try WCSession.default.updateApplicationContext(MaxHeartRate.context(maxHR))
+            try WCSession.default.updateApplicationContext(context)
         } catch {
-            Log.sync.error("HFmax nicht an die Watch übergeben: \(error.localizedDescription, privacy: .public)")
+            Log.sync.error("Stand nicht an die Watch übergeben: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

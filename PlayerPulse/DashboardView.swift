@@ -15,6 +15,7 @@ struct DashboardView: View {
                                                          matches: Array(MatchStore.shared.matches.values), ratings: ratings,
                                                          hidden: HiddenWorkouts.shared.hidden, timelines: MatchTimelineStore.shared.timelines)
                     let profile = ProfileStore.shared.profile
+                    let sprintBest = SprintStore.shared.best(sessions: sessions)
                     let references = AthleteReferences(profile: profile, health: health.history, hidden: HiddenWorkouts.shared.hidden)
                     VStack(alignment: .leading, spacing: 12) {
                         ProfileHeader(profile: profile)
@@ -28,7 +29,7 @@ struct DashboardView: View {
                         // Ein eingetragenes, noch nicht angepfiffenes Spiel ist keine „letzte“ Einheit.
                         if let last = sessions.last(where: { $0.start <= .now }) {
                             NavigationLink {
-                                SessionDetailView(session: last, best: SprintStore.shared.best(sessions: sessions)?.speed, maxHR: references.maxHR)
+                                SessionDetailView(session: last, best: sprintBest?.speed, maxHR: references.maxHR)
                             } label: {
                                 LastSessionCard(session: last)
                             }
@@ -42,7 +43,7 @@ struct DashboardView: View {
                         // Nur Bewertungen, deren Workout noch in Apple Health existiert (PlayerPulse + Fußball anderer Apps).
                         FeedbackCard(summary: FeedbackSummary(sessions.compactMap { ratings[$0.id] }))
                         SectionHeader(title: "Leistung")
-                        SprintCard(best: SprintStore.shared.best(sessions: sessions), report: SprintStore.shared.latest)
+                        SprintCard(best: sprintBest, report: SprintStore.shared.latest)
                         if health.isLoaded {
                             SectionHeader(title: "Verlauf")
                             BaselineCard(sessions: sessions, health: health.history, references: references)
@@ -55,6 +56,7 @@ struct DashboardView: View {
                     }
                     // Dieselbe HFmax auf der Watch (Zonen live, HF-Belastung) – E35.
                     .task(id: references.maxHR) { WatchSync.maxHR = references.maxHR }
+                    .task(id: sprintBest?.speed) { WatchSync.sprintBest = sprintBest?.speed }
                 }
             }
             .navigationTitle("PlayerPulse")

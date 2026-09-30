@@ -19,7 +19,8 @@ nonisolated enum SpeedCleaning {
     /// Bei jeder Änderung der Filter/Regeln erhöhen – dann rechnet der Cache neu.
     /// 2: Höchstwert = höchster Punkt mit Nachbar (statt Fenster-Minimum), Spitzenregel gegen jeden vorhandenen Nachbarn.
     /// 3: Höchstpunkte strenger (3 m/s²) – ein Ausreißer 6,0 → 10,5 → 6,2 wird nicht mehr Bestgeschwindigkeit.
-    static let version = 3
+    /// 4: Pausen des Workouts zählen nicht (GPS läuft in der Pause weiter, `WorkoutPauses`).
+    static let version = 4
 
     /// Warum ein Punkt nicht zählt – für die Diagnose im Gerätetest.
     enum Reason: String, CaseIterable {
@@ -327,10 +328,84 @@ nonisolated struct SprintSummary: Equatable {
     var count: Int { sprints.count }
     var distance: Double { sprints.reduce(0) { $0 + $1.distance } }
     /// Gesamtdistanz durch Gesamtzeit aller Sprints; nil ohne Sprint.
-    var averageSpeed: Double? {
+    var averageSpeed: Double? { Self.averageSpeed(sprints) }
+
+    /// Eine Definition für iPhone und Watch (live).
+    static func averageSpeed(_ sprints: [SprintEffort]) -> Double? {
         let duration = sprints.reduce(0) { $0 + $1.duration }
-        return duration > 0 ? distance / duration : nil
+        return duration > 0 ? sprints.reduce(0) { $0 + $1.distance } / duration : nil
     }
     var longest: SprintEffort? { sprints.max { $0.distance < $1.distance } }
     var fastest: SprintEffort? { sprints.max { $0.peakSpeed < $1.peakSpeed } }
+}
+
+/// Pausen eines Workouts (Pause/Fortsetzen, E30): GPS zeichnet in der Pause weiter – diese Punkte zählen nirgends
+/// (Geschwindigkeit, Top-Speed, Sprints, spätere Intensität). Quelle am iPhone: Workout-Ereignisse in Health, auf der
+/// Watch: die Zustandswechsel der laufenden Session – dieselbe Regel.
+nonisolated enum WorkoutPauses {
+    /// Aus Ereignissen (beliebige Reihenfolge); doppelte Pausen/Fortsetzen zählen einmal, eine offene Pause läuft bis `end`.
+    static func intervals(_ events: [(date: Date, isPause: Bool)], end: Date) -> [DateInterval] {
+        var result: [DateInterval] = []
+        var pausedAt: Date?
+        for event in events.sorted(by: { $0.date < $1.date }) {
+            if event.isPause {
+                if pausedAt == nil { pausedAt = event.date }
+            } else if let start = pausedAt {
+                result.append(DateInterval(start: start, end: event.date))
+                pausedAt = nil
+            }
+        }
+        if let start = pausedAt { result.append(DateInterval(start: start, end: max(start, end))) }
+        return result
+    }
+
+    static func isPaused(_ date: Date, in pauses: [DateInterval]) -> Bool {
+        pauses.contains { $0.contains(date) }
+    }
+}
+
+/// Sprints live auf der Watch – VORLÄUFIG. Dieselbe Schwelle (`SprintThresholds` aus der Bestgeschwindigkeit vom iPhone)
+/// und dieselben Regeln wie am iPhone (E33), auf dem jüngsten Ausschnitt. Ein Sprint zählt erst, wenn er vorbei ist
+/// (langsamerer Punkt oder Lücke danach) und vollständig im Ausschnitt liegt – nie doppelt. Endgültig rechnet das iPhone
+/// nach dem Training aus der gespeicherten Route.
+nonisolated struct LiveSprints: Equatable {
+    /// m/s
+    let threshold: Double
+    private(set) var sprints: [SprintEffort] = []
+
+    init(best: Double) {
+        threshold = SprintThresholds.sprint(best: best)
+    }
+
+    var count: Int { sprints.count }
+    var last: SprintEffort? { sprints.last }
+    var averageSpeed: Double? { SprintSummary.averageSpeed(sprints) }
+
+    /// `recent`: jüngste Punkte (Pausen schon entfernt), mindestens so lang wie Fahrzeugregel + Sprint.
+    mutating func update(_ recent: [SpeedSample]) {
+        guard let oldest = recent.map(\.date).min(), let newest = recent.map(\.date).max(), oldest < newest else { return }
+        // Wie `SpeedAnalysis.live`: der neueste Punkt zählt erst, wenn sein Nachfolger da ist.
+        let analysis = SpeedAnalysis(samples: recent, intervals: [DateInterval(start: oldest, end: newest)])
+        // Fensteranfang = erster BEREINIGTER Punkt: Fiel der älteste weg (Genauigkeit, Spitze …), wäre ein Lauf ab dem
+        // zweiten sonst abgeschnitten und zählte fälschlich.
+        guard let first = analysis.segments.first?.first?.date, let settled = analysis.segments.first?.last?.date else { return }
+        let counted = sprints.last?.end ?? .distantPast
+        for effort in analysis.efforts(above: threshold, maxDuration: SpeedCleaning.maxHighSpeedDuration)
+            where effort.start > first && effort.end < settled && effort.start > counted {
+            sprints.append(effort)
+        }
+    }
+
+    // MARK: iPhone → Watch (Application Context, wie `MaxHeartRate`)
+
+    private static let bestKey = "sprintBest"
+
+    static func context(best: Double?) -> [String: Any] {
+        best.map { [bestKey: $0] } ?? [:]
+    }
+
+    /// Tolerant: fehlend, nicht endlich oder ≤ 0 → nil (dann keine Live-Sprints).
+    static func best(context: [String: Any]) -> Double? {
+        (context[bestKey] as? Double).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+    }
 }

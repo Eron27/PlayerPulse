@@ -67,18 +67,33 @@ private struct SyncStatus: View {
     }
 }
 
-/// Live wie in der Workout-App: in der Mitte die Messwerte, links (wischen) die Steuerung. Beenden nur dort und nur mit
-/// Bestätigung – ein Schweißtropfen oder ein Ellbogen im Zweikampf beendet nie ein Training.
+/// Live wie in der Workout-App: links die Steuerung, im Spiel dann die Spielseite, danach die Messwerte-Seiten aus der
+/// Konfiguration (E36). Beenden nur auf der Steuerung und nur mit Bestätigung.
 private struct LiveView: View {
-    private enum Page { case controls, metrics }
-    @State private var page = Page.metrics
+    private enum Page: Hashable { case controls, match, data(Int) }
+    private let manager = WorkoutManager.shared
+    @State private var page: Page?
 
     var body: some View {
-        TabView(selection: $page) {
-            ControlsPage { page = .metrics }.tag(Page.controls)
-            MetricsPage().tag(Page.metrics)
+        let pages = manager.display.pages
+        TabView(selection: Binding(get: { current(pageCount: pages.count) }, set: { page = $0 })) {
+            ControlsPage { page = start }.tag(Page.controls)
+            if let timeline = manager.timeline {
+                MatchPage(timeline: timeline).tag(Page.match)
+            }
+            ForEach(pages.indices, id: \.self) { index in
+                DataPage(fields: pages[index]).tag(Page.data(index))
+            }
         }
         .tabViewStyle(.page)
+    }
+
+    private var start: Page { manager.timeline == nil ? .data(0) : .match }
+
+    /// Neue Konfiguration mitten im Training: fällt die gewählte Seite weg, zurück zur Startseite – das Workout läuft weiter.
+    private func current(pageCount: Int) -> Page {
+        if case .data(let index) = page, index >= pageCount { return start }
+        return page ?? start
     }
 }
 
@@ -126,56 +141,124 @@ private struct ControlsPage: View {
     }
 }
 
-/// Gut lesbar im Lauf: Dauer groß, HF mit Zone, Distanz, Geschwindigkeit. Im Spiel oben Phase, Spieluhr und der nächste
-/// Phasen-Button (Anpfiff/Halbzeit/2. Halbzeit).
-private struct MetricsPage: View {
+/// Sekundentakt; gedimmt (Always On) nur jede volle Minute seit Workout-Start – watchOS dimmt und weckt selbst, neue
+/// Messwerte (HF, GPS) zeichnen ohnehin sofort neu.
+private struct Ticking<Content: View>: View {
+    @Environment(\.isLuminanceReduced) private var dimmed
+    @ViewBuilder let content: (Date, Bool) -> Content
+
+    var body: some View {
+        let start = WorkoutManager.shared.builder?.startDate ?? .now
+        TimelineView(.periodic(from: dimmed ? start : .now, by: dimmed ? 60 : 1)) { context in
+            content(max(context.date, .now), dimmed)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.horizontal, 6) // Abstand zur gewölbten Displaykante
+        }
+    }
+}
+
+/// Höchstens 4 Werte, groß, ohne Scrollen (45 mm): der erste als Hauptwert, oben Art bzw. „Pausiert“.
+private struct DataPage: View {
+    let fields: [WorkoutField]
     private let manager = WorkoutManager.shared
 
     var body: some View {
-        ScrollView {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                metrics(at: max(context.date, .now))
+        Ticking { now, dimmed in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(header).font(.system(size: 13, weight: .bold)).foregroundStyle(manager.isPaused ? .yellow : .secondary).lineLimit(1)
+                ForEach(Array(fields.enumerated()), id: \.element) { index, field in
+                    FieldRow(field: field, now: now, dimmed: dimmed, primary: index == 0)
+                }
             }
         }
     }
 
-    private func metrics(at now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if let timeline = manager.timeline {
-                MatchControls(timeline: timeline, now: now)
-            } else {
-                Label(manager.sessionType.title, systemImage: manager.sessionType.symbol)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Text(Duration.seconds(manager.builder?.elapsedTime(at: now) ?? 0).formatted(.time(pattern: .hourMinuteSecond)))
-                .font(.system(manager.timeline == nil ? .title : .title3, design: .rounded).monospacedDigit())
-                .foregroundStyle(manager.isPaused ? Color.secondary : Color.yellow)
-            if manager.isPaused {
-                Text("Pausiert – links fortsetzen").font(.footnote).foregroundStyle(.yellow)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Image(systemName: "heart.fill").foregroundStyle(.red)
-                Text(manager.heartRate > 0 ? "\(Int(manager.heartRate))" : "--")
-                Text("bpm").font(.footnote).foregroundStyle(.secondary)
-                if let zone = manager.maxHRReference.flatMap({ HeartRateZone.zone(bpm: manager.heartRate, maxHR: $0.value) }) {
-                    Text("Z\(zone)").font(.footnote.bold()).foregroundStyle(Self.color(zone))
-                }
-            }
-            Text(Format.km(manager.distance))
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(manager.currentSpeed.map(Format.kmh) ?? "--")
-                Text("km/h").font(.footnote).foregroundStyle(.secondary)
-                if let top = manager.topSpeed {
-                    Text("Top \(Format.kmh(top))").font(.footnote).foregroundStyle(.secondary)
-                }
+    /// Sprintwerte sind live nur vorläufig – das steht dort, wo sie angezeigt werden (kurz, passt auf 45 mm).
+    private var header: String {
+        if manager.isPaused { return "PAUSIERT" }
+        guard fields.contains(where: \.isSprint) else { return manager.sessionType.title.uppercased() }
+        return manager.sprints == nil ? "SPRINTS: KEIN BESTWERT" : "SPRINTS VORLÄUFIG"
+    }
+}
+
+/// Ein Wert: Zahl groß, Einheit und Name klein daneben. HF-Zone als farbiges Abzeichen mit Zonenleiste.
+private struct FieldRow: View {
+    let field: WorkoutField
+    let now: Date
+    let dimmed: Bool
+    let primary: Bool
+    private let manager = WorkoutManager.shared
+
+    var body: some View {
+        if field == .heartRateZone {
+            ZoneBadge(zone: manager.maxHRReference.flatMap { HeartRateZone.zone(bpm: manager.heartRate, maxHR: $0.value) })
+        } else {
+            let shown = value
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(shown.value)
+                    .font(.system(size: primary ? 40 : 28, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(shown.color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(shown.unit).font(.system(size: 15, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
+                Spacer(minLength: 2)
+                Text(shown.label).font(.system(size: 13, weight: .bold)).foregroundStyle(shown.labelColor).lineLimit(1)
             }
         }
-        .font(.system(.title3, design: .rounded).monospacedDigit())
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private static func color(_ zone: Int) -> Color {
+    private var value: (value: String, unit: String, label: String, color: Color, labelColor: Color) {
+        func speed(_ metersPerSecond: Double?) -> String { metersPerSecond.map(Format.kmh) ?? "--" }
+        let elapsed = manager.builder?.elapsedTime(at: now) ?? 0
+        let sprints = manager.sprints
+        return switch field {
+        case .duration:
+            (Duration.seconds(elapsed).formatted(.time(pattern: dimmed ? .hourMinute : .hourMinuteSecond)), "", "DAUER",
+             manager.isPaused ? .secondary : .yellow, .secondary)
+        case .heartRate: (manager.heartRate > 0 ? "\(Int(manager.heartRate))" : "--", "bpm", "HF", .primary, .red)
+        case .heartRateZone: ("", "", "", .primary, .secondary) // eigenes Abzeichen
+        case .distance: ((manager.distance / 1000).formatted(.number.precision(.fractionLength(2))), "km", "DISTANZ", .primary, .secondary)
+        case .currentSpeed: (speed(manager.currentSpeed), "km/h", "TEMPO", .primary, .secondary)
+        case .topSpeed: (speed(manager.topSpeed), "km/h", "TOP", .orange, .orange)
+        case .lastSprint: (sprints == nil ? "--" : speed(sprints?.last?.peakSpeed), "km/h", "LETZTER", .primary, .green)
+        case .sprintCount: (sprints.map { "\($0.count)" } ?? "--", "", "SPRINTS", .primary, .green)
+        case .averageSprintSpeed: (speed(sprints?.averageSpeed), "km/h", "Ø SPRINT", .primary, .green)
+        case .averageSpeed: (speed(WorkoutManager.averageSpeed(distance: manager.distance, duration: elapsed)), "km/h", "Ø TEMPO", .primary, .secondary)
+        case .energy: (manager.energy > 0 ? "\(Int(manager.energy))" : "--", "kcal", "KALORIEN", .primary, .secondary)
+        case .load: (manager.heartRate > 0 ? "\(Int(manager.load))" : "--", "", "BELASTUNG", .green, .green)
+        }
+    }
+}
+
+/// Zone groß und farbig („Z4“) plus Leiste Z1–Z5 – auf einen Blick, auch ohne Zahl zu lesen.
+private struct ZoneBadge: View {
+    @Environment(\.isLuminanceReduced) private var dimmed
+    let zone: Int?
+    /// Spielseite: nur das Abzeichen neben der HF (Platz für den Phasen-Button).
+    var showsBar = true
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(zone.map { "Z\($0)" } ?? "Z–")
+                .font(.system(size: 22, weight: .heavy, design: .rounded))
+                .foregroundStyle(zone == nil ? Color.primary : .black)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 2)
+                .background((zone.map(Self.color) ?? .gray).opacity(zone == nil ? 0.35 : dimmed ? 0.5 : 1), in: .capsule)
+            if showsBar {
+                HStack(alignment: .bottom, spacing: 3) {
+                    ForEach(1...5, id: \.self) { index in
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(Self.color(index).opacity(index == zone ? 1 : 0.3))
+                            .frame(height: index == zone ? 16 : 8)
+                    }
+                }
+                .frame(height: 16)
+            }
+        }
+    }
+
+    static func color(_ zone: Int) -> Color {
         switch zone {
         case 1: .gray
         case 2: .blue
@@ -186,47 +269,61 @@ private struct MetricsPage: View {
     }
 }
 
-/// Spiel: Phase, Uhr (Aufwärmen: seit Workout-Start; Spiel: Nettospielzeit; Halbzeit: deren Dauer) und je Phase nur der
-/// passende Button. Vor dem Anpfiff steht „Anpfiff“ allein und groß – erst er startet die Spielzeit (E31).
-private struct MatchControls: View {
+/// Spiel: Phase, Spieluhr groß (Aufwärmen: seit Start; Spiel: Nettospielzeit; Halbzeit: deren Dauer), HF mit Zone und
+/// unten der eine passende Button (Anpfiff/Halbzeit/2. Halbzeit, E31). Die Gesamtdauer steht auf den Messwerte-Seiten.
+private struct MatchPage: View {
     let timeline: MatchTimeline
-    /// Nach einem Tipp sofort die neue Phase zeigen, nicht erst beim nächsten Sekundentakt.
-    let now: Date
     private let manager = WorkoutManager.shared
 
     var body: some View {
-        let phase = timeline.phase(at: now)
-        VStack(alignment: .leading, spacing: 4) {
-            Text(Self.title(phase))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Text(Duration.seconds(Self.clock(timeline, phase, at: now)).formatted(.time(pattern: .minuteSecond)))
-                .font(.system(.title, design: .rounded).monospacedDigit())
-                .foregroundStyle(phase == .halftime ? .orange : phase == .warmup || phase == .notStarted ? .secondary : .yellow)
-            Group {
-                switch phase {
-                case .notStarted, .warmup:
-                    Button("Anpfiff") { manager.mark(.matchStart) }.tint(.green)
-                case .halftime:
-                    Button("2. Halbzeit") { manager.mark(.secondHalfStart) }.tint(.green)
-                case .firstHalf:
-                    Button("Halbzeit") { manager.mark(.firstHalfEnd) }.tint(.orange)
-                case .secondHalf, .ended:
-                    EmptyView()
+        Ticking { now, dimmed in
+            let phase = timeline.phase(at: now)
+            let clock = Self.clock(timeline, phase, at: now)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(manager.isPaused ? "PAUSIERT" : Self.title(phase))
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(manager.isPaused ? .yellow : .secondary)
+                // Gedimmt nur Minuten wie im Fußball (23'), sonst stünden eingefrorene Sekunden da.
+                Text(dimmed ? "\(Int((clock / 60).rounded(.up)))'" : Duration.seconds(clock).formatted(.time(pattern: .minuteSecond)))
+                    .font(.system(size: 44, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(phase == .halftime ? .orange : phase == .warmup || phase == .notStarted ? .secondary : .yellow)
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: "heart.fill").font(.system(size: 18)).foregroundStyle(.red)
+                    Text(manager.heartRate > 0 ? "\(Int(manager.heartRate))" : "--")
+                        .font(.system(size: 28, weight: .semibold, design: .rounded).monospacedDigit())
+                    Spacer(minLength: 4)
+                    ZoneBadge(zone: manager.maxHRReference.flatMap { HeartRateZone.zone(bpm: manager.heartRate, maxHR: $0.value) }, showsBar: false)
+                }
+                Spacer(minLength: 4)
+                if !dimmed, let action = Self.action(phase) {
+                    Button(action.title) { manager.mark(action.kind) }
+                        .font(.system(size: 18, weight: .bold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .buttonStyle(.bordered)
+                        .tint(action.color)
+                        // Doppeltipp-Sperre sichtbar: 3 s grau statt still verworfen.
+                        .disabled(now.timeIntervalSince(timeline.events.last?.date ?? .distantPast) < WorkoutManager.doubleTapInterval)
                 }
             }
-            .buttonStyle(.bordered)
-            .font(.headline)
+        }
+    }
+
+    private static func action(_ phase: MatchTimeline.Phase) -> (title: String, kind: MatchTimeline.Event.Kind, color: Color)? {
+        switch phase {
+        case .notStarted, .warmup: ("Anpfiff", .matchStart, .green)
+        case .firstHalf: ("Halbzeit", .firstHalfEnd, .orange)
+        case .halftime: ("2. Halbzeit", .secondHalfStart, .green)
+        case .secondHalf, .ended: nil
         }
     }
 
     private static func title(_ phase: MatchTimeline.Phase) -> String {
         switch phase {
-        case .notStarted, .warmup: "Aufwärmen"
-        case .firstHalf: "Spiel läuft · 1. Halbzeit"
-        case .halftime: "Halbzeitpause"
-        case .secondHalf: "Spiel läuft · 2. Halbzeit"
-        case .ended: "Abpfiff"
+        case .notStarted, .warmup: "AUFWÄRMEN"
+        case .firstHalf: "1. HALBZEIT"
+        case .halftime: "HALBZEITPAUSE"
+        case .secondHalf: "2. HALBZEIT"
+        case .ended: "ABPFIFF"
         }
     }
 
@@ -285,7 +382,7 @@ private struct SummaryView: View {
             Section(summary.type.title) {
                 LabeledContent("Dauer", value: Format.minutes(summary.duration))
                 LabeledContent("Distanz", value: Format.km(summary.distance))
-                LabeledContent("Ø Tempo", value: summary.averageSpeed.formatted(.number.precision(.fractionLength(1))) + " km/h")
+                LabeledContent("Ø Tempo", value: summary.averageSpeed.map { Format.kmh($0) + " km/h" } ?? "–")
                 LabeledContent("Max HF", value: Format.bpm(summary.maxHR))
                 LabeledContent("Ø HF", value: Format.bpm(summary.averageHR))
                 LabeledContent("Kalorien", value: "\(Int(summary.energy)) kcal")

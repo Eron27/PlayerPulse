@@ -157,7 +157,8 @@ nonisolated enum RouteReader {
         }
     }
 
-    /// Rohe Routenpunkte (auch Positionen – für den Vergleich im Gerätetest).
+    /// Routenpunkte ohne Pausen (auch Positionen – für den Vergleich im Gerätetest). In der Pause zeichnet GPS weiter; diese
+    /// Punkte fallen hier für ALLE Auswertungen weg (Sprints, Bestwert, Details, Gerätetest, später Intensität).
     @concurrent static func locations(workoutID: UUID) async throws -> [CLLocation] {
         let workouts = try await HKSampleQueryDescriptor(
             predicates: [.workout(HKQuery.predicateForObject(with: workoutID))], sortDescriptors: []
@@ -172,6 +173,13 @@ nonisolated enum RouteReader {
                 locations.append(location)
             }
         }
-        return locations
+        let pauses = WorkoutPauses.intervals((workout.workoutEvents ?? []).compactMap { event in
+            switch event.type {
+            case .pause: (date: event.dateInterval.start, isPause: true)
+            case .resume: (date: event.dateInterval.start, isPause: false)
+            default: nil
+            }
+        }, end: workout.endDate)
+        return locations.filter { !WorkoutPauses.isPaused($0.timestamp, in: pauses) }
     }
 }

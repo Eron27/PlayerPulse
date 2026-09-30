@@ -66,6 +66,17 @@ struct ProfileView: View {
                 }
                 Section {
                     NavigationLink {
+                        WorkoutDisplayView()
+                    } label: {
+                        Label("Workout-Anzeige auf der Watch", systemImage: "applewatch")
+                    }
+                } header: {
+                    Text("Apple Watch")
+                } footer: {
+                    Text("Welche Werte während des Trainings auf welcher Seite stehen.")
+                }
+                Section {
+                    NavigationLink {
                         DiagnosticsView(store: store)
                     } label: {
                         Label("Watch-Test: letzte Einheiten prüfen", systemImage: "stethoscope")

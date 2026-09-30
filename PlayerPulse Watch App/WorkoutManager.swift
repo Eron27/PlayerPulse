@@ -33,7 +33,8 @@ final class WorkoutManager: NSObject {
         let gpsAllowed: Bool
         var rpe: Int?
 
-        var averageSpeed: Double { duration > 0 ? distance / duration * 3.6 : 0 } // km/h
+        /// m/s; nil ohne Distanz.
+        var averageSpeed: Double? { WorkoutManager.averageSpeed(distance: distance, duration: duration) }
     }
 
     private(set) var phase = Phase.idle
@@ -47,6 +48,13 @@ final class WorkoutManager: NSObject {
     private(set) var currentSpeed: Double?
     private(set) var topSpeed: Double?
     private var recentSpeeds: [SpeedSample] = []
+    /// Live-Sprints (vorläufig, E36); nil ohne Bestgeschwindigkeit vom iPhone – dann keine Sprintwerte, nichts geschätzt.
+    private(set) var sprints: LiveSprints?
+    /// Pausen dieses Workouts – deren GPS-Punkte zählen live nirgends (wie am iPhone, `WorkoutPauses`).
+    private var pauses: [DateInterval] = []
+    private var pausedAt: Date?
+    /// Welche Werte auf welcher Seite stehen – vom iPhone, lokal gesichert, sonst Standard. Darf sich im Training ändern.
+    private(set) var display = WorkoutDisplay(context: PhoneContext.stored) ?? .standard
     /// Ausschnitt für die Live-Geschwindigkeit – lang genug für die Fahrzeugregel (> 10 s).
     static let liveSpeedWindow: TimeInterval = 30
     /// Laufende Match-Timeline (nur Spiel/Testspiel). Die ID der Einheit ist bis zum Speichern ein Platzhalter –
@@ -71,7 +79,8 @@ final class WorkoutManager: NSObject {
         sessionType = type
         UserDefaults.standard.set(type.rawValue, forKey: PlayerPulseMetadata.sessionType)
         heartRate = 0; energy = 0; distance = 0; load = 0; samples = []
-        isPaused = false; currentSpeed = nil; topSpeed = nil; recentSpeeds = []
+        isPaused = false; currentSpeed = nil; topSpeed = nil; recentSpeeds = []; pauses = []; pausedAt = nil
+        sprints = LiveSprints.best(context: PhoneContext.stored).map(LiveSprints.init(best:))
         do {
             try await HealthAccess.requestIfNeeded(healthStore)
             maxHRReference = resolveMaxHR()
@@ -161,8 +170,14 @@ final class WorkoutManager: NSObject {
         do {
             guard let session = try await healthStore.recoverActiveWorkoutSession() else { return }
             maxHRReference = resolveMaxHR()
+            sprints = LiveSprints.best(context: PhoneContext.stored).map(LiveSprints.init(best:))
             attach(session)
-            isPaused = session.state == .paused
+            setPaused(session.state == .paused, at: .now, haptic: false) // Pausenbeginn unbekannt → ab jetzt
+            // Live-Belastung nach dem Neustart nicht bei 0 beginnen: bisherige HF-Werte aus Health nachladen.
+            if let start = builder?.startDate, let stored = await heartRateSamples(from: start, to: .now), !stored.isEmpty {
+                samples = stored
+                load = TrainingLoad.edwards(stored, maxHR: maxHR)
+            }
             // Primär aus dem wiederhergestellten Workout; lokal gemerkte Art als Rückfall (auf dem Gerät noch unbestätigt).
             let stored = builder?.metadata[PlayerPulseMetadata.sessionType] as? String
                 ?? UserDefaults.standard.string(forKey: PlayerPulseMetadata.sessionType)
@@ -185,12 +200,42 @@ final class WorkoutManager: NSObject {
         UserDefaults.standard.set(timeline.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.timelineKey)
     }
 
+    /// Punkte aus Pausen (auch verspätet gelieferte) fallen vorher weg – GPS läuft in der Pause weiter.
     private func recordSpeeds(_ new: [SpeedSample]) {
-        guard let newest = new.map(\.date).max() else { return }
-        recentSpeeds = (recentSpeeds + new).filter { newest.timeIntervalSince($0.date) <= Self.liveSpeedWindow }
+        let paused = pauses + [pausedAt.map { DateInterval(start: $0, end: .distantFuture) }].compactMap { $0 }
+        let active = new.filter { !WorkoutPauses.isPaused($0.date, in: paused) }
+        guard let newest = active.map(\.date).max() else { return }
+        recentSpeeds = (recentSpeeds + active).filter { newest.timeIntervalSince($0.date) <= Self.liveSpeedWindow }
         let live = SpeedAnalysis.live(recentSpeeds)
         currentSpeed = live.current
         if let top = live.top { topSpeed = max(topSpeed ?? 0, top) }
+        sprints?.update(recentSpeeds)
+    }
+
+    /// Wechsel spürbar machen: Eine unbemerkte Pause kostet Sprintdaten (GPS-Punkte darin zählen nicht).
+    private func setPaused(_ paused: Bool, at date: Date, haptic: Bool = true) {
+        if haptic, paused != isPaused { WKInterfaceDevice.current().play(paused ? .stop : .start) }
+        if paused, pausedAt == nil {
+            pausedAt = date
+            currentSpeed = nil
+        } else if !paused, let start = pausedAt {
+            pauses.append(DateInterval(start: start, end: max(start, date)))
+            pausedAt = nil
+        }
+        isPaused = paused
+    }
+
+    /// Neuer Stand vom iPhone: lokal sichern; die Anzeige gilt sofort (auch im Training). HFmax und Sprintschwelle
+    /// bleiben bis zum Ende des laufenden Workouts, damit sich Werte nicht mitten in der Einheit verschieben.
+    func apply(_ context: [String: Any]) {
+        guard !context.isEmpty else { return }
+        PhoneContext.store(context)
+        if let display = WorkoutDisplay(context: context) { self.display = display }
+    }
+
+    /// m/s aus HealthKit-Distanz und -Dauer (beide ohne Pausen); nil ohne Distanz – live und in der Zusammenfassung.
+    static func averageSpeed(distance: Double, duration: TimeInterval) -> Double? {
+        duration > 0 && distance > 0 ? distance / duration : nil
     }
 
     private func attach(_ session: HKWorkoutSession) {
@@ -204,7 +249,7 @@ final class WorkoutManager: NSObject {
     }
 
     private func resolveMaxHR() -> Reference<Double>? {
-        MaxHeartRate.reference(context: WCSession.default.receivedApplicationContext)
+        MaxHeartRate.reference(context: PhoneContext.stored)
             ?? MaxHeartRate.resolve(test: nil, testDate: nil, workoutMaxima: [], age: age())
     }
 
@@ -287,7 +332,7 @@ final class WorkoutManager: NSObject {
 extension WorkoutManager: HKWorkoutSessionDelegate {
     nonisolated func workoutSession(_ session: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {
         Task { @MainActor in
-            isPaused = toState == .paused
+            setPaused(toState == .paused, at: date)
             if toState == .ended { await finish(at: date) }
         }
     }
@@ -309,5 +354,19 @@ extension WorkoutManager: HKLiveWorkoutBuilderDelegate {
         let energy = workoutBuilder.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
         let distance = workoutBuilder.statistics(for: HKQuantityType(.distanceWalkingRunning))?.sumQuantity()?.doubleValue(for: .meter())
         Task { @MainActor in record(sample, energy: energy, distance: distance) }
+    }
+}
+
+/// Letzter Stand vom iPhone (HFmax, Bestgeschwindigkeit, Anzeige – E35/E36), lokal gesichert: WatchConnectivity liefert
+/// ihn erst nach der Aktivierung, und das iPhone ist beim Training oft nicht erreichbar.
+enum PhoneContext {
+    private static let key = "phoneContext"
+
+    static var stored: [String: Any] {
+        UserDefaults.standard.dictionary(forKey: key) ?? [:]
+    }
+
+    static func store(_ context: [String: Any]) {
+        UserDefaults.standard.set(context, forKey: key)
     }
 }

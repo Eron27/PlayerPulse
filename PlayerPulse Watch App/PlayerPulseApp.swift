@@ -42,7 +42,16 @@ final class AppDelegate: NSObject, WKApplicationDelegate, WCSessionDelegate {
             Log.sync.error("WatchConnectivity-Aktivierung fehlgeschlagen: \(error.localizedDescription, privacy: .public)")
         }
         guard activationState == .activated else { return }
-        Task { @MainActor in Outboxes.resendPending() }
+        let context = session.receivedApplicationContext
+        Task { @MainActor in
+            Outboxes.resendPending()
+            WorkoutManager.shared.apply(context)
+        }
+    }
+
+    /// Neuer Stand vom iPhone (HFmax, Bestgeschwindigkeit, Anzeige) – auch mitten im Training.
+    nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        Task { @MainActor in WorkoutManager.shared.apply(applicationContext) }
     }
 
     nonisolated func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer, error: Error?) {
