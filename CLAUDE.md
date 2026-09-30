@@ -24,7 +24,7 @@ Gerätetest-Checkliste. Vor Änderungen lesen; neue Architekturentscheidungen al
 xcodebuild -scheme PlayerPulse -destination 'generic/platform=iOS Simulator' build
 xcodebuild -scheme "PlayerPulse Watch App" -destination 'generic/platform=watchOS Simulator' build
 xcodebuild test -scheme PlayerPulse -only-testing PlayerPulseTests -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
-xcodebuild test -scheme "PlayerPulse Watch App" -only-testing "PlayerPulse Watch AppTests" -destination 'platform=watchOS Simulator,name=Apple Watch SE 3 (44mm)'
+xcodebuild test -scheme "PlayerPulse Watch App" -only-testing "PlayerPulse Watch AppTests" -destination 'platform=watchOS Simulator,name=Apple Watch Series 9 (45mm)'
 ```
 
 ## Cloud Sessions

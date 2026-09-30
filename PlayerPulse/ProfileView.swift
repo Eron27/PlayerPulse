@@ -3,13 +3,20 @@ import SwiftUI
 /// Spielerprofil bearbeiten (E32). Alles freiwillig; gespeichert wird erst mit „Speichern“ – bereinigt, fehlend bleibt leer.
 struct ProfileView: View {
     let store: TrainingStore
+    let health: HealthHistoryStore
     @State private var draft = ProfileStore.shared.profile ?? PlayerProfile()
+    /// Eingetippter Text der Kommafelder – sonst würde „72,“ beim Tippen sofort zu „72“ und „72,5“ unmöglich.
+    @State private var decimalText: [String: String] = [:]
+    @State private var saved = false
+    @FocusState private var focus: String?
 
     var body: some View {
+        // Grau im leeren Feld: der Wert, der gerade gilt (Apple Health bzw. gemessene HFmax) – E35.
+        let references = AthleteReferences(profile: draft, health: health.history, hidden: HiddenWorkouts.shared.hidden)
         NavigationStack {
             Form {
                 Section {
-                    TextField("Name", text: text(\.name))
+                    TextField("Name", text: text(\.name)).focused($focus, equals: "Name")
                     Toggle("Geburtsdatum", isOn: Binding(
                         get: { draft.birthDate != nil },
                         set: { draft.birthDate = $0 ? (draft.birthDate ?? Calendar.current.date(byAdding: .year, value: -20, to: .now)) : nil }
@@ -18,12 +25,12 @@ struct ProfileView: View {
                         DatePicker("Geboren am", selection: Binding(get: { birthDate }, set: { draft.birthDate = $0 }),
                                    in: ...Date.now, displayedComponents: .date)
                     }
-                    number("Größe (cm)", $draft.heightCm)
-                    decimal("Gewicht (kg)", $draft.weightKg)
+                    number("Größe (cm)", $draft.heightCm, current: references.heightCm)
+                    decimal("Gewicht (kg)", $draft.weightKg, current: references.weightKg)
                 } header: {
                     Text("Spieler")
                 } footer: {
-                    Text("Alle Angaben sind freiwillig und bleiben auf diesem iPhone. Hat Apple Health ein Geburtsdatum, gilt dieses.")
+                    Text("Alle Angaben sind freiwillig und bleiben auf diesem iPhone. Geburtsdatum, Größe und Gewicht aus Apple Health haben Vorrang – grau steht, was gerade gilt.")
                 }
                 Section("Fußball") {
                     Picker("Bevorzugte Position", selection: $draft.preferredPosition) {
@@ -34,8 +41,8 @@ struct ProfileView: View {
                         Text("–").tag(PlayerProfile.Foot?.none)
                         ForEach(PlayerProfile.Foot.allCases, id: \.self) { Text($0.title).tag(PlayerProfile.Foot?.some($0)) }
                     }
-                    TextField("Mannschaft", text: text(\.team))
-                    TextField("Liga", text: text(\.league))
+                    TextField("Mannschaft", text: text(\.team)).focused($focus, equals: "Mannschaft")
+                    TextField("Liga", text: text(\.league)).focused($focus, equals: "Liga")
                 }
                 Section("Positionen") {
                     ForEach(MatchRecord.positions, id: \.self) { code in
@@ -43,19 +50,19 @@ struct ProfileView: View {
                     }
                 }
                 Section("Ziele & Trainingsfokus") {
-                    TextField("Persönliche Ziele", text: text(\.personalGoals), axis: .vertical)
+                    TextField("Persönliche Ziele", text: text(\.personalGoals), axis: .vertical).focused($focus, equals: "Ziele")
                     ForEach(PlayerProfile.TrainingFocus.allCases, id: \.self) { focus in
                         Toggle(focus.title, isOn: member(focus.rawValue, of: \.trainingFocus))
                     }
                 }
                 Section {
-                    number("HFmax (bpm)", $draft.maxHR)
-                    number("Ruhepuls-Basis (bpm)", $draft.restingHRBaseline)
-                    decimal("VO₂max-Basis (ml/kg·min)", $draft.vo2maxBaseline)
+                    number("HFmax (bpm)", $draft.maxHR, current: references.maxHR)
+                    number("Ruhepuls-Basis (bpm)", $draft.restingHRBaseline, current: references.restingHR)
+                    decimal("VO₂max-Basis (ml/kg·min)", $draft.vo2maxBaseline, current: references.vo2max)
                 } header: {
                     Text("Referenzwerte")
                 } footer: {
-                    Text("Nur eintragen, wenn bekannt – z. B. aus einem Leistungstest. Der Ruhepuls aus Apple Health hat Vorrang; der HFmax fließt erst später in die Belastung ein. Profilwerte erscheinen als „Profil“.")
+                    Text("HFmax: ein Testwert hier gilt immer – sonst der gemessene Höchstwert deiner Fußball- und Laufeinheiten, sonst 220 − Alter\(references.maxHR.map { " (aktuell \(Int($0.value.rounded())) bpm, \($0.source.title))" } ?? ""). Er gilt für HF-Zonen und die HF-Belastung neuer Einheiten, auch auf der Watch. Ruhepuls und VO₂max aus Apple Health haben Vorrang; eigene Werte sind Rückfall.")
                 }
                 Section {
                     NavigationLink {
@@ -70,17 +77,32 @@ struct ProfileView: View {
                 }
             }
             .navigationTitle("Profil")
+            // Ziffernblock hat keine Eingabetaste und verdeckt die Tab-Leiste: Wischen oder „Fertig“ schließt die Tastatur.
+            .scrollDismissesKeyboard(.interactively)
             // Später geladenes Profil (Datei war gesperrt) übernehmen – aber nur, solange nichts ungespeichert bearbeitet ist.
             .onChange(of: ProfileStore.shared.profile) { old, new in
-                if let new, Self.sameContent(draft, old ?? PlayerProfile()) { draft = new }
+                if let new, Self.sameContent(draft, old ?? PlayerProfile()) {
+                    draft = new
+                    decimalText = [:]
+                }
             }
             .toolbar {
-                Button("Speichern") {
-                    ProfileStore.shared.save(draft)
-                    draft = ProfileStore.shared.profile ?? draft
+                ToolbarItem(placement: .primaryAction) {
+                    Button(saved && !hasChanges ? "Gespeichert" : "Speichern") {
+                        focus = nil
+                        ProfileStore.shared.save(draft)
+                        draft = ProfileStore.shared.profile ?? draft
+                        decimalText = [:] // bereinigten Wert zeigen (Unplausibles wird leer)
+                        saved = true
+                    }
+                    .disabled(!hasChanges)
                 }
-                .disabled(!hasChanges)
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Fertig") { focus = nil }
+                }
             }
+            .sensoryFeedback(.success, trigger: ProfileStore.shared.profile?.updatedAt)
         }
     }
 
@@ -115,25 +137,30 @@ struct ProfileView: View {
     }
 
     /// Zahlen über Text, damit der Wert schon beim Tippen übernommen wird – die Ziffern-Tastatur hat keine Eingabetaste.
-    private func number(_ title: String, _ value: Binding<Int?>) -> some View {
-        field(title, Binding(get: { value.wrappedValue.map(String.init) ?? "" }, set: { value.wrappedValue = Int($0) }), .numberPad)
+    private func number(_ title: String, _ value: Binding<Int?>, current: Reference<Double>? = nil) -> some View {
+        field(title, Binding(get: { value.wrappedValue.map(String.init) ?? "" }, set: { value.wrappedValue = Int($0) }), .numberPad,
+              placeholder: current.map { "\(Int($0.value.rounded()))" })
     }
 
-    private func decimal(_ title: String, _ value: Binding<Double?>) -> some View {
+    private func decimal(_ title: String, _ value: Binding<Double?>, current: Reference<Double>? = nil) -> some View {
         field(title, Binding(
-            get: { value.wrappedValue.map { $0.formatted(.number.precision(.fractionLength(0...1)).grouping(.never)) } ?? "" },
-            set: { value.wrappedValue = Double($0.replacingOccurrences(of: ",", with: ".")) }
-        ), .decimalPad)
+            get: { decimalText[title] ?? value.wrappedValue.map { $0.formatted(.number.precision(.fractionLength(0...1)).grouping(.never)) } ?? "" },
+            set: {
+                decimalText[title] = $0
+                value.wrappedValue = PlayerProfile.parseDecimal($0)
+            }
+        ), .decimalPad, placeholder: current.map { $0.value.formatted(.number.precision(.fractionLength(0...1)).grouping(.never)) })
     }
 
-    private func field(_ title: String, _ text: Binding<String>, _ keyboard: UIKeyboardType) -> some View {
+    private func field(_ title: String, _ text: Binding<String>, _ keyboard: UIKeyboardType, placeholder: String? = nil) -> some View {
         HStack {
             Text(title)
             Spacer()
-            TextField("–", text: text)
+            TextField(placeholder ?? "–", text: text)
                 .keyboardType(keyboard)
                 .multilineTextAlignment(.trailing)
                 .frame(width: 80)
+                .focused($focus, equals: title)
         }
     }
 }

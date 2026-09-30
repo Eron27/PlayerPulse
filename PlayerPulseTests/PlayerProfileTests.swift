@@ -463,3 +463,35 @@ struct ProfilePositionTests {
         #expect(practice.position(profile: nil) == nil)
     }
 }
+
+// MARK: - Kommazahlen (Phase 7.10)
+
+struct PlayerProfileDecimalInputTests {
+    /// Deutsches Komma und Punkt, ganze Zahlen; Leerzeichen am Rand stören nicht.
+    @Test func acceptsCommaAndPoint() {
+        #expect(PlayerProfile.parseDecimal("72,5") == 72.5)
+        #expect(PlayerProfile.parseDecimal("72.5") == 72.5)
+        #expect(PlayerProfile.parseDecimal("72") == 72)
+        #expect(PlayerProfile.parseDecimal(" 72,5 ") == 72.5)
+        #expect(PlayerProfile.parseDecimal("72,") == 72) // Komma getippt, Nachkommastelle noch nicht
+    }
+
+    /// Leer oder kein Zahlenwert → nil (Feld bleibt leer), nie 0.
+    @Test func rejectsEmptyAndText() {
+        #expect(PlayerProfile.parseDecimal("") == nil)
+        #expect(PlayerProfile.parseDecimal(" ") == nil)
+        #expect(PlayerProfile.parseDecimal("abc") == nil)
+        #expect(PlayerProfile.parseDecimal("72,5,1") == nil)
+        #expect(PlayerProfile.parseDecimal("1.000,5") == nil) // Tausenderpunkt wird nicht geraten
+        #expect(PlayerProfile.parseDecimal("nan") == nil)
+        #expect(PlayerProfile.parseDecimal("inf") == nil)
+    }
+
+    /// Gelesen wird nur die Zahl – Grenzen prüft weiterhin `sanitized` (Gewicht 30…200 kg).
+    @Test func boundsStayWithSanitize() {
+        let heavy = PlayerProfile(weightKg: PlayerProfile.parseDecimal("250,5")).sanitized()
+        #expect(heavy.weightKg == nil)
+        let normal = PlayerProfile(weightKg: PlayerProfile.parseDecimal("72,5")).sanitized()
+        #expect(normal.weightKg == 72.5)
+    }
+}

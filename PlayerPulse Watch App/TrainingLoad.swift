@@ -22,8 +22,12 @@ nonisolated enum TrainingLoad {
         return weightedSeconds / 60
     }
 
-    // ponytail: 220 − Alter streut ±10 bpm; manueller HFmax-Wert kommt mit dem Spielerprofil.
-    static func maxHR(age: Int?) -> Double {
-        age.map { Double(220 - $0) } ?? 190
+    /// Nur für die HF-Belastung, wenn es gar keine HFmax gibt (kein Test, keine Messung, kein Geburtsdatum): wie bisher 190,
+    /// damit die Belastung vergleichbar bleibt. Zonen zeigen dann nichts (E35).
+    static let defaultMaxHR = 190.0
+
+    /// Die HFmax der Belastung – aus derselben Quelle wie die Zonen (`MaxHeartRate`).
+    static func maxHR(_ reference: Reference<Double>?) -> Double {
+        reference?.value ?? defaultMaxHR
     }
 }

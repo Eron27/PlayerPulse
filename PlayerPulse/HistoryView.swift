@@ -8,6 +8,7 @@ struct HistoryView: View {
     @State private var showHidden = false
     @State private var pending: PendingDeletion?
     @State private var deletionError: String?
+    @State private var detail: UUID?
 
     /// Löschen immer erst nach Bestätigung.
     private enum PendingDeletion: Identifiable {
@@ -44,7 +45,10 @@ struct HistoryView: View {
                     List {
                         Section {
                             ForEach(entries) { session in
+                                // Tipp öffnet die Details; das Bewertungsmenü in der Zeile bleibt eigenständig bedienbar.
                                 SessionRow(session: session)
+                                    .contentShape(.rect)
+                                    .onTapGesture { detail = session.id }
                                     .opacity(hidden.contains(session.id) ? 0.5 : 1)
                                     .swipeActions { actions(session, isHidden: hidden.contains(session.id)) }
                             }
@@ -66,6 +70,12 @@ struct HistoryView: View {
                 }
             }
             .navigationTitle("Historie")
+            .navigationDestination(item: $detail) { id in
+                if let session = entries.first(where: { $0.id == id }) {
+                    SessionDetailView(session: session, best: SprintStore.shared.best(sessions: entries.filter { !hidden.contains($0.id) })?.speed,
+                                      maxHR: AthleteReferences(profile: ProfileStore.shared.profile, health: health.history, hidden: hidden).maxHR)
+                }
+            }
             .toolbar {
                 if !hidden.isEmpty {
                     ToolbarItem(placement: .topBarLeading) {
@@ -189,6 +199,7 @@ private struct SessionRow: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
         }
         .padding(.vertical, 4)
     }

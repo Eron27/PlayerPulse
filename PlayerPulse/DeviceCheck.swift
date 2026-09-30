@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 
 /// Status einer PlayerPulse-Einheit für den ersten echten Watch-Test: Ist alles angekommen, was die Watch aufzeichnet?
@@ -42,7 +43,8 @@ nonisolated enum DeviceCheck {
 
     /// `route` nil = wird noch gelesen; `routeUnreadable` = Health nicht lesbar (z. B. gesperrt).
     static func lines(session: ActivitySession, rating: TrainingFeedback?, timeline: MatchTimeline?, route: RouteStats?,
-                      routeUnreadable: Bool = false, speedEntry: SprintStore.Entry?) -> [Line] {
+                      routeUnreadable: Bool = false, speedEntry: SprintStore.Entry?, speed: SpeedDiagnostics? = nil,
+                      positionMax: Double? = nil) -> [Line] {
         var lines = [Line(label: "Workout in Apple Health",
                           value: "ja · \(session.title), \(session.minutes.map { "\(Int($0.rounded())) min" } ?? "Dauer unbekannt")",
                           status: .ok)]
@@ -56,7 +58,43 @@ nonisolated enum DeviceCheck {
         } ?? Line(label: "RPE synchronisiert", value: "noch nicht angekommen (oder übersprungen)", status: .missing))
         lines.append(timelineLine(session: session, timeline: timeline))
         lines.append(speedLine(speedEntry))
+        if let speed, speed.rawCount > 0 { lines += speedLines(speed, positionMax: positionMax) }
         return lines
+    }
+
+    /// Warum die Höchstgeschwindigkeit so ausfällt (Bug-Suche bei Abweichungen zu anderen Apps) – nur im Gerätetest.
+    static func speedLines(_ speed: SpeedDiagnostics, positionMax: Double? = nil) -> [Line] {
+        func kmh(_ value: Double?) -> String { value.map { "\(Format.kmh($0)) km/h" } ?? "–" }
+        let reasons = SpeedCleaning.Reason.allCases.compactMap { reason in speed.rejected[reason].map { "\($0)× \(reason.title)" } }
+        let highest = speed.highestRejected.map { " · höchster verworfener Wert \(kmh($0.speed)) (\($0.reason.title))" } ?? ""
+        return [
+            Line(label: "Höchster Rohwert (GPS)", value: "\(kmh(speed.rawMax)) · \(speed.rawCount) Punkte, ungefiltert", status: .notNeeded),
+            Line(label: "Höchster plausibler Kandidat", value: "\(kmh(speed.highestCandidate)) · nach Genauigkeit, vor Fahrzeug-/Spitzenregel",
+                 status: .notNeeded),
+            Line(label: "Validierte Höchstgeschwindigkeit", value: kmh(speed.topSpeed), status: speed.topSpeed == nil ? .missing : .ok),
+            Line(label: "Verworfen", value: (reasons.isEmpty ? "nichts" : reasons.joined(separator: ", ")) + highest, status: .notNeeded),
+            Line(label: "Aus Positionsabständen (Vergleich)", value: kmh(positionMax) + " · ungefiltert, enthält GPS-Rauschen", status: .notNeeded),
+        ] + speed.topRaw.enumerated().map { index, point in
+            func neighbour(_ other: SpeedSample?, _ word: String) -> String {
+                other.map { "\(word) \(kmh($0.speed)) (\(abs($0.date.timeIntervalSince(point.sample.date)).formatted(.number.precision(.fractionLength(1)))) s)" } ?? "\(word) –"
+            }
+            let accuracy = point.sample.speedAccuracy.map { "±\($0.formatted(.number.precision(.fractionLength(1)))) m/s, " } ?? ""
+            return Line(label: "Rohpunkt \(index + 1)",
+                        value: "\(kmh(point.sample.speed)) (\(accuracy)±\(Int(point.sample.horizontalAccuracy.rounded())) m) · "
+                            + "\(neighbour(point.previous, "davor")) · \(neighbour(point.next, "danach")) · "
+                            + (point.reason.map { "verworfen: \($0.title)" } ?? "zählt"),
+                        status: .notNeeded)
+        }
+    }
+
+    /// Höchste Geschwindigkeit aus Positionsabständen aufeinanderfolgender Punkte (≤ 2,5 s) – nur Vergleich mit anderen Apps,
+    /// nie für Sprintwerte (E33: 1-Hz-Positionsrauschen).
+    static func positionMaxSpeed(_ locations: [CLLocation]) -> Double? {
+        let sorted = locations.filter { $0.horizontalAccuracy >= 0 }.sorted { $0.timestamp < $1.timestamp }
+        return zip(sorted, sorted.dropFirst()).compactMap { a, b in
+            let gap = b.timestamp.timeIntervalSince(a.timestamp)
+            return gap > 0 && gap <= SpeedCleaning.maxGap ? b.distance(from: a) / gap : nil
+        }.max()
     }
 
     /// Als Text zum Kopieren (z. B. für eine Fehlermeldung).

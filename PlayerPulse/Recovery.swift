@@ -127,6 +127,47 @@ nonisolated struct RecoveryFactor: Equatable {
     }
 }
 
+/// Wie stark ein Spiel/Testspiel nachwirkt (E34) – aus der tatsächlichen Belastung, nicht aus dem Etikett.
+/// Session-RPE ≥ 600 AU hoch, ≥ 300 mittel, sonst gering. Ohne RPE: Pflichtspiel vorsichtig hoch (wie bisher),
+/// Testspiel nach Spielzeit (eingetragene Minuten, sonst Timeline-Nettospielzeit, sonst Dauer): ab 60 min mittel.
+nonisolated enum MatchStrain: Equatable {
+    case high, moderate, low
+
+    static let highLoad = 600.0
+    static let moderateLoad = 300.0
+    static let friendlyMinutes = 60.0
+
+    init(session: ActivitySession) {
+        if let load = session.load(.sessionRPE)?.load {
+            self = load >= Self.highLoad ? .high : load >= Self.moderateLoad ? .moderate : .low
+        } else if session.kind == .match {
+            self = .high
+        } else {
+            // Eingetragene Einsatzminuten zuerst: die Timeline kennt keine späte Einwechslung.
+            let minutes = session.football?.minutesPlayed.map(Double.init)
+                ?? session.timeline?.playTime(at: session.end ?? .distantFuture).map { $0 / 60 } ?? session.minutes
+            self = (minutes ?? 0) >= Self.friendlyMinutes ? .moderate : .low
+        }
+    }
+
+    /// Abzug vom Belastungsfaktor nach Stunden seit Spielende.
+    func penalty(hours: Double) -> Double {
+        switch self {
+        case .high: hours < 24 ? 25 : hours < 48 ? 15 : hours < 72 ? 5 : 0
+        case .moderate: hours < 24 ? 10 : hours < 48 ? 5 : 0
+        case .low: 0
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .high: "hohe Belastung"
+        case .moderate: "mittlere Belastung"
+        case .low: "geringe Belastung"
+        }
+    }
+}
+
 /// „Wie bereit bin ich für meine nächste Fußballbelastung?“ – Score 0–100 aus den VERFÜGBAREN Faktoren.
 /// Fehlende Daten lassen einen Faktor wegfallen (Gewichte werden neu verteilt), sie zählen nie als schlecht.
 /// Trainingssteuerung, keine medizinische Aussage.
@@ -227,25 +268,17 @@ nonisolated struct Readiness {
     // MARK: Faktoren
 
     /// Hauptbelastung aus `FootballLoad` (Session-RPE → HF → Trainingsminuten, je Berechnung eine Messgröße).
-    /// Spiel < 72 h senkt zusätzlich (der 7-Tage-Quotient bildet die Zeit seit dem Spiel nicht ab).
+    /// Spiel < 72 h senkt zusätzlich je nach `MatchStrain` (der 7-Tage-Quotient bildet die Zeit seit dem Spiel nicht ab).
     private static func load(_ sessions: [ActivitySession], now: Date, calendar: Calendar) -> RecoveryFactor? {
         let football = FootballLoad(sessions: sessions, now: now, calendar: calendar)
-        // Aufgezeichnete Spiele ab Ende, Spiele ohne Uhr ab Anstoß (Ende unbekannt – nichts erfinden). Nur Bank (0 min) zählt nicht.
-        let matchEnds = sessions.filter { $0.kind.isMatch && $0.football?.minutesPlayed != 0 }.compactMap { match -> Date? in
-            guard match.source == .manual else { return match.end }
-            // Gerade erst angepfiffen/eingetragen: Spielende liegt rechnerisch in der Zukunft → ab jetzt zählen.
-            return match.start <= now ? min(match.start.addingTimeInterval(manualMatchDuration), now) : nil
-        }
-        let lastMatch = matchEnds
-            .map { now.timeIntervalSince($0) / 3600 }
-            .filter { $0 >= 0 }
-            .min()
-        let matchNote = "Spiel vor weniger als 24 h – Erholungsphase"
+        let match = recentMatch(sessions, now: now)
+        // Nur ein belastendes Spiel < 24 h macht den Faktor auffällig (Deckel) – ein lockeres Testspiel nicht.
+        let fresh = match.map { $0.strain == .high && $0.hours < 24 } ?? false
         guard let analysis = football.primary else {
-            // Ohne Belastungshistorie zählt nur ein frisches Spiel: der Tag danach ist nie „gute Bereitschaft“.
-            guard let hours = lastMatch, hours < 24 else { return nil }
+            // Ohne Belastungshistorie zählt nur ein frisches, belastendes Spiel: der Tag danach ist nie „gute Bereitschaft“.
+            guard let match, fresh else { return nil }
             return RecoveryFactor(kind: .load, score: 75, rating: .attention,
-                                  detail: "Spiel vor \(Int(hours)) h · noch keine Belastungshistorie", note: matchNote)
+                                  detail: "\(match.label) vor \(Int(match.hours)) h · noch keine Belastungshistorie", note: matchNote)
         }
         let percent = Double(analysis.percent ?? 0)
         // Gekoppelter Quotient: 130 % entsprechen ungekoppelt schon ~145 % – deshalb fällt die Kurve ab 110 % steil.
@@ -253,10 +286,10 @@ nonisolated struct Readiness {
         var score = curve
         var detail = analysis.percent == nil
             ? "keine Belastung in 4 Wochen"
-            : "\(Int(percent)) % deines Wochenschnitts (\(analysis.metric.title))"
-        if let hours = lastMatch, hours < 72 {
-            score -= hours < 24 ? 25 : hours < 48 ? 15 : 5
-            detail += " · Spiel vor \(Int(hours)) h"
+            : "letzte 7 Tage: \(Int(percent)) % deines Wochenschnitts (\(analysis.metric.title))"
+        if let match {
+            score -= match.penalty
+            detail += " · \(match.label) vor \(Int(match.hours)) h" + (match.strain == .high ? "" : " (\(match.strain.title))")
         }
         switch analysis.metric {
         case .minutes: detail += " · alle Workouts aus Apple Health"
@@ -264,12 +297,32 @@ nonisolated struct Readiness {
         case .sessionRPE: break // alle Fußballeinheiten: PlayerPulse, Spiele ohne Uhr, andere Apps
         }
         score = min(max(score, 0), 100)
-        // Tag nach dem Spiel: nie „gute“ Bereitschaft für die nächste Fußballbelastung – auffällig, damit der Deckel greift.
+        // Tag nach einem belastenden Spiel: nie „gute“ Bereitschaft – auffällig, damit der Deckel greift.
         // Ist die Belastung selbst schon hoch (Kurve < 60), bleibt der Standardhinweis „Hohe Belastung erkannt“.
-        if let hours = lastMatch, hours < 24 {
+        if fresh {
             return RecoveryFactor(kind: .load, score: score, rating: .attention, detail: detail, note: curve >= 60 ? matchNote : nil)
         }
         return RecoveryFactor(kind: .load, score: score, rating: rating(score, good: 80, normal: 60), detail: detail)
+    }
+
+    private static let matchNote = "Spiel vor weniger als 24 h – Erholungsphase"
+
+    /// Das Spiel/Testspiel der letzten 72 h mit dem größten Abzug. Aufgezeichnete Spiele ab Ende, Spiele ohne Uhr ab
+    /// Anstoß + 105 min (höchstens jetzt). Nur Bank (0 min) zählt nie.
+    private static func recentMatch(_ sessions: [ActivitySession], now: Date)
+        -> (hours: Double, strain: MatchStrain, penalty: Double, label: String)? {
+        sessions.filter { $0.kind.isMatch && $0.football?.minutesPlayed != 0 }.compactMap { match in
+            let end: Date? = match.source == .manual
+                // Gerade erst angepfiffen/eingetragen: Spielende liegt rechnerisch in der Zukunft → ab jetzt zählen.
+                ? (match.start <= now ? min(match.start.addingTimeInterval(manualMatchDuration), now) : nil)
+                : match.end
+            guard let end else { return nil }
+            let hours = now.timeIntervalSince(end) / 3600
+            guard hours >= 0, hours < 72 else { return nil }
+            let strain = MatchStrain(session: match)
+            return (hours, strain, strain.penalty(hours: hours), match.kind == .friendly ? "Testspiel" : "Spiel")
+        }
+        .max { ($0.penalty, -$0.hours) < ($1.penalty, -$1.hours) }
     }
 
     private static func sleep(_ nights: [DayValue], _ days: DayCounter) -> RecoveryFactor? {

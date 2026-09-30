@@ -9,6 +9,11 @@ nonisolated enum Format {
         "\(Int(seconds / 60)) min"
     }
 
+    /// m/s → „23,4“ (km/h, eine Nachkommastelle).
+    static func kmh(_ metersPerSecond: Double) -> String {
+        (metersPerSecond * 3.6).formatted(.number.precision(.fractionLength(1)))
+    }
+
     static func bpm(_ value: Double?) -> String {
         value.map { "\(Int($0)) bpm" } ?? "–"
     }

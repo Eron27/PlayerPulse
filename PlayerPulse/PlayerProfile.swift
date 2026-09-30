@@ -57,7 +57,7 @@ nonisolated struct PlayerProfile: Codable, Equatable {
 
     var name: String?
     /// Nur Rückfall: Apple Health (Geburtsdatum) hat Vorrang – ein Alter für alle, wie auf der Watch (TRIMP).
-    /// Geschlecht kommt nur aus Health. Gespeichert um 12 Uhr, damit ein Zeitzonenwechsel den Tag nicht verschiebt.
+    /// Geschlecht wird nicht genutzt und nicht erfasst. Gespeichert um 12 Uhr, damit ein Zeitzonenwechsel den Tag nicht verschiebt.
     var birthDate: Date?
     var heightCm: Int?
     var weightKg: Double?
@@ -72,7 +72,8 @@ nonisolated struct PlayerProfile: Codable, Equatable {
     var personalGoals: String?
     /// Rohwerte von `TrainingFocus`; unbekannte (neuere Version) bleiben erhalten.
     var trainingFocus: [String]
-    /// HFmax aus einem Test (schlägt 220 − Alter); die HF-Belastung nutzt ihn erst mit der Neuberechnung (E16).
+    /// HFmax aus einem Test – schlägt gemessene Werte und 220 − Alter (`MaxHeartRate`, E35); gilt für neue Einheiten,
+    /// gespeicherte HF-Belastungen bleiben Momentaufnahmen (E16).
     var maxHR: Int?
     /// Manueller Ruhepuls – nur Rückfall, solange Apple Health zu wenig Tage hat.
     var restingHRBaseline: Int?
@@ -144,6 +145,11 @@ nonisolated struct PlayerProfile: Codable, Equatable {
         birthDate.flatMap { calendar.dateComponents([.year], from: $0, to: date).year }.flatMap { $0 >= 0 ? $0 : nil }
     }
 
+    /// Kommazahl aus einem Eingabefeld: „72,5“ und „72.5“; leer, Text, NaN/∞ → nil.
+    static func parseDecimal(_ text: String) -> Double? {
+        Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")).flatMap { $0.isFinite ? $0 : nil }
+    }
+
     /// So wird gespeichert: Texte getrimmt (leer → nil), Zahlen außerhalb der Grenzen → nil, Geburtsdatum nur in der
     /// Vergangenheit und höchstens 100 Jahre (auf 12 Uhr); Listen ohne Leere und Duplikate, Reihenfolge bleibt, die bevorzugte
     /// Position zählt immer zu den Positionen. Nie korrigiert, nur geleert.
@@ -175,5 +181,45 @@ nonisolated struct PlayerProfile: Codable, Equatable {
         // NaN/∞ ließe JSONEncoder scheitern – dann würde das ganze Profil nie gespeichert.
         profile.performanceValues = performanceValues.filter(\.value.isFinite)
         return profile
+    }
+}
+
+/// Wirksame Referenzwerte mit Herkunft und Stand (E35): Apple Health vor Profil – das Profil ist Rückfall, wenn Health
+/// nichts hat. Ausnahme HFmax: Profil-Test → gemessen → 220 − Alter (`MaxHeartRate`, dieselbe Quelle wie auf der Watch).
+/// HRV, Schlaf und Trainingsminuten gibt es nur aus Health (Tageswerte mit Datum in `HealthHistory`).
+nonisolated struct AthleteReferences: Equatable {
+    let birthDate: Reference<Date>?
+    let heightCm: Reference<Double>?
+    let weightKg: Reference<Double>?
+    let restingHR: Reference<Double>?
+    let vo2max: Reference<Double>?
+    let maxHR: Reference<Double>?
+    let age: Int?
+
+    /// Gemessener HFmax aus allen Health-Workouts (auch PlayerPulse): nur Fußball und Laufen mit plausibler Dauer, ohne
+    /// ausgeblendete – überall dieselbe Grundlage (Übersicht, Historie, Profil, Watch).
+    init(profile: PlayerProfile?, health: HealthHistory, hidden: Set<UUID> = [], now: Date = .now,
+         calendar: Calendar = Calendar(identifier: .gregorian)) {
+        let profile = profile?.sanitized(now: now, calendar: calendar)
+        func manual(_ value: Double?) -> Reference<Double>? { value.map { Reference(value: $0, source: .profile, date: profile?.updatedAt) } }
+        func latest(_ values: [DayValue], _ valid: ClosedRange<Double>) -> Reference<Double>? {
+            values.last { $0.value.isFinite && valid.contains($0.value) }.map { Reference(value: $0.value, source: .health, date: $0.date) }
+        }
+        func checked(_ reference: Reference<Double>?, _ valid: ClosedRange<Double>) -> Reference<Double>? {
+            reference.flatMap { $0.value.isFinite && valid.contains($0.value) ? $0 : nil }
+        }
+        let healthBirth = health.birthDate.flatMap { $0 <= now ? Reference(value: $0, source: .health, date: nil) : nil }
+        birthDate = .first(healthBirth, profile?.birthDate.map { Reference(value: $0, source: .profile, date: profile?.updatedAt) })
+        age = birthDate.flatMap { calendar.dateComponents([.year], from: $0.value, to: now).year }
+            .flatMap { (0...PlayerProfile.maxAge).contains($0) ? $0 : nil }
+        let heights = Double(PlayerProfile.heightRange.lowerBound)...Double(PlayerProfile.heightRange.upperBound)
+        heightCm = .first(checked(health.height, heights), manual(profile?.heightCm.map(Double.init)))
+        weightKg = .first(checked(health.weight, PlayerProfile.weightRange), manual(profile?.weightKg))
+        restingHR = .first(latest(health.restingHR, HealthCleaning.restingHRRange), manual(profile?.restingHRBaseline.map(Double.init)))
+        vo2max = .first(latest(health.vo2max, HealthCleaning.vo2maxRange), manual(profile?.vo2maxBaseline))
+        let maxima = health.workouts
+            .filter { $0.sport != .other && !hidden.contains($0.id) } // Dauer ist schon plausibel (HistoricalWorkout)
+            .compactMap { workout in workout.maxHR.map { (date: workout.start, bpm: $0) } }
+        maxHR = MaxHeartRate.resolve(test: profile?.maxHR, testDate: profile?.updatedAt, workoutMaxima: maxima, age: age, now: now)
     }
 }

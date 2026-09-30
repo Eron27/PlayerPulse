@@ -588,7 +588,8 @@ struct MatchPenaltyTests {
         #expect(under72 > 0)
         #expect(try penalty(84) == 0)
         #expect(try penalty(-12) == 0) // Spiel nach `now` (Trend für vergangene Tage) zählt nicht
-        #expect(try penalty(12, type: .friendly) == under24)
+        // Seit 7.10 (E34): Testspiel ohne RPE nach Spielzeit – 90 min = mittlere Belastung (−10, nicht −25); MatchStrainTests.
+        #expect(try penalty(12, type: .friendly) == MatchStrain.moderate.penalty(hours: 12))
         #expect(try penalty(12, type: .training) == 0)
         #expect(try penalty(12, type: .individual) == 0)
     }

@@ -1,5 +1,6 @@
 import HealthKit
 import Observation
+import WatchConnectivity
 import WatchKit
 
 @Observable
@@ -41,6 +42,13 @@ final class WorkoutManager: NSObject {
     private(set) var energy: Double = 0
     private(set) var distance: Double = 0
     private(set) var load: Double = 0
+    private(set) var isPaused = false
+    /// m/s, live aus den GPS-Punkten (`SpeedAnalysis.live`); nil = kein GPS.
+    private(set) var currentSpeed: Double?
+    private(set) var topSpeed: Double?
+    private var recentSpeeds: [SpeedSample] = []
+    /// Ausschnitt für die Live-Geschwindigkeit – lang genug für die Fahrzeugregel (> 10 s).
+    static let liveSpeedWindow: TimeInterval = 30
     /// Laufende Match-Timeline (nur Spiel/Testspiel). Die ID der Einheit ist bis zum Speichern ein Platzhalter –
     /// die Workout-UUID gibt es erst nach finishWorkout.
     private(set) var timeline: MatchTimeline?
@@ -51,7 +59,9 @@ final class WorkoutManager: NSObject {
     private var session: HKWorkoutSession?
     private let route = RouteRecorder()
     private var samples: [TrainingLoad.Sample] = []
-    private var maxHR = TrainingLoad.maxHR(age: nil)
+    /// Zentrale HFmax (E35): vom iPhone aufgelöst (Test → gemessen → 220 − Alter), sonst hier 220 − Alter; nil = keine Zonen.
+    private(set) var maxHRReference: Reference<Double>?
+    private var maxHR: Double { TrainingLoad.maxHR(maxHRReference) }
     /// Laufende Timeline übersteht einen App-Absturz (recover liest sie zurück).
     private static let timelineKey = "matchTimelineInProgress"
 
@@ -61,9 +71,10 @@ final class WorkoutManager: NSObject {
         sessionType = type
         UserDefaults.standard.set(type.rawValue, forKey: PlayerPulseMetadata.sessionType)
         heartRate = 0; energy = 0; distance = 0; load = 0; samples = []
+        isPaused = false; currentSpeed = nil; topSpeed = nil; recentSpeeds = []
         do {
             try await HealthAccess.requestIfNeeded(healthStore)
-            maxHR = TrainingLoad.maxHR(age: age())
+            maxHRReference = resolveMaxHR()
             let configuration = HKWorkoutConfiguration()
             configuration.activityType = .soccer
             configuration.locationType = .outdoor
@@ -91,6 +102,18 @@ final class WorkoutManager: NSObject {
 
     func end() {
         session?.end()
+    }
+
+    /// Pause/Fortsetzen wie in der Workout-App (Dauer und Messung ruhen). Im Spiel zusätzlich ein Pause-Marker in der
+    /// Timeline (E30) – die Spieluhr richtet sich weiter nach Anpfiff/Halbzeit.
+    func togglePause() {
+        guard let session else { return }
+        if isPaused {
+            session.resume()
+        } else {
+            session.pause()
+            append(.pause)
+        }
     }
 
     /// Tipps kurz nach dem letzten Zeitpunkt gelten als Doppeltipp (Schweiß, Handschuh): Nach „Halbzeit“ liegt „2. Halbzeit“
@@ -137,8 +160,9 @@ final class WorkoutManager: NSObject {
     func recover() async {
         do {
             guard let session = try await healthStore.recoverActiveWorkoutSession() else { return }
-            maxHR = TrainingLoad.maxHR(age: age())
+            maxHRReference = resolveMaxHR()
             attach(session)
+            isPaused = session.state == .paused
             // Primär aus dem wiederhergestellten Workout; lokal gemerkte Art als Rückfall (auf dem Gerät noch unbestätigt).
             let stored = builder?.metadata[PlayerPulseMetadata.sessionType] as? String
                 ?? UserDefaults.standard.string(forKey: PlayerPulseMetadata.sessionType)
@@ -161,13 +185,27 @@ final class WorkoutManager: NSObject {
         UserDefaults.standard.set(timeline.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.timelineKey)
     }
 
+    private func recordSpeeds(_ new: [SpeedSample]) {
+        guard let newest = new.map(\.date).max() else { return }
+        recentSpeeds = (recentSpeeds + new).filter { newest.timeIntervalSince($0.date) <= Self.liveSpeedWindow }
+        let live = SpeedAnalysis.live(recentSpeeds)
+        currentSpeed = live.current
+        if let top = live.top { topSpeed = max(topSpeed ?? 0, top) }
+    }
+
     private func attach(_ session: HKWorkoutSession) {
         let builder = session.associatedWorkoutBuilder()
         builder.dataSource = HKLiveWorkoutDataSource(healthStore: healthStore, workoutConfiguration: session.workoutConfiguration)
         session.delegate = self
         builder.delegate = self
+        route.onSamples = { [weak self] in self?.recordSpeeds($0) }
         self.session = session
         self.builder = builder
+    }
+
+    private func resolveMaxHR() -> Reference<Double>? {
+        MaxHeartRate.reference(context: WCSession.default.receivedApplicationContext)
+            ?? MaxHeartRate.resolve(test: nil, testDate: nil, workoutMaxima: [], age: age())
     }
 
     private func age() -> Int? {
@@ -248,8 +286,10 @@ final class WorkoutManager: NSObject {
 
 extension WorkoutManager: HKWorkoutSessionDelegate {
     nonisolated func workoutSession(_ session: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {
-        guard toState == .ended else { return }
-        Task { @MainActor in await finish(at: date) }
+        Task { @MainActor in
+            isPaused = toState == .paused
+            if toState == .ended { await finish(at: date) }
+        }
     }
 
     nonisolated func workoutSession(_ session: HKWorkoutSession, didFailWithError error: Error) {

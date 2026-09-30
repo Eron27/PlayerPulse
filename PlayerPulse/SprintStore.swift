@@ -152,6 +152,13 @@ nonisolated enum RouteReader {
     /// Alle Routenpunkte als Geschwindigkeits-Samples; [] ohne Route. Wirft, wenn Health nicht lesbar ist.
     /// Abseits des Main Threads: eine 2-h-Route hat ~7000 Punkte.
     @concurrent static func samples(workoutID: UUID) async throws -> [SpeedSample] {
+        try await locations(workoutID: workoutID).map {
+            SpeedSample(date: $0.timestamp, speed: $0.speed, speedAccuracy: $0.speedAccuracy, horizontalAccuracy: $0.horizontalAccuracy)
+        }
+    }
+
+    /// Rohe Routenpunkte (auch Positionen – für den Vergleich im Gerätetest).
+    @concurrent static func locations(workoutID: UUID) async throws -> [CLLocation] {
         let workouts = try await HKSampleQueryDescriptor(
             predicates: [.workout(HKQuery.predicateForObject(with: workoutID))], sortDescriptors: []
         ).result(for: healthStore)
@@ -159,13 +166,12 @@ nonisolated enum RouteReader {
         let routes = try await HKSampleQueryDescriptor(
             predicates: [.workoutRoute(HKQuery.predicateForObjects(from: workout))], sortDescriptors: []
         ).result(for: healthStore)
-        var samples: [SpeedSample] = []
+        var locations: [CLLocation] = []
         for route in routes {
             for try await location in HKWorkoutRouteQueryDescriptor(route).results(for: healthStore) {
-                samples.append(SpeedSample(date: location.timestamp, speed: location.speed,
-                                           speedAccuracy: location.speedAccuracy, horizontalAccuracy: location.horizontalAccuracy))
+                locations.append(location)
             }
         }
-        return samples
+        return locations
     }
 }

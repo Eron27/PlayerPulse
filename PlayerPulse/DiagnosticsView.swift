@@ -8,6 +8,8 @@ import WatchConnectivity
 struct DiagnosticsView: View {
     let store: TrainingStore
     @State private var routes: [UUID: DeviceCheck.RouteStats] = [:]
+    @State private var speeds: [UUID: SpeedDiagnostics] = [:]
+    @State private var positionMax: [UUID: Double] = [:]
     @State private var unreadable: Set<UUID> = []
 
     private static let count = 3
@@ -61,13 +63,20 @@ struct DiagnosticsView: View {
         let title = "\(training.type.title) · \(training.date.formatted(date: .abbreviated, time: .shortened))"
         return (title, DeviceCheck.lines(session: session, rating: FeedbackStore.shared.feedback[training.id], timeline: session.timeline,
                                          route: routes[training.id], routeUnreadable: unreadable.contains(training.id),
-                                         speedEntry: SprintStore.shared.entries[training.id]))
+                                         speedEntry: SprintStore.shared.entries[training.id], speed: speeds[training.id],
+                                         positionMax: positionMax[training.id]))
     }
 
     private func loadRoutes() async {
         for training in store.trainings.prefix(Self.count) {
             do {
-                routes[training.id] = DeviceCheck.RouteStats(samples: try await RouteReader.samples(workoutID: training.id))
+                let locations = try await RouteReader.locations(workoutID: training.id)
+                let samples = locations.map {
+                    SpeedSample(date: $0.timestamp, speed: $0.speed, speedAccuracy: $0.speedAccuracy, horizontalAccuracy: $0.horizontalAccuracy)
+                }
+                routes[training.id] = DeviceCheck.RouteStats(samples: samples)
+                speeds[training.id] = SpeedCleaning.diagnose(samples)
+                positionMax[training.id] = DeviceCheck.positionMaxSpeed(locations)
                 unreadable.remove(training.id)
             } catch {
                 unreadable.insert(training.id)

@@ -113,7 +113,7 @@ nonisolated struct AthleteBaseline {
 
 }
 
-/// Diese Woche gegen den eigenen Durchschnitt – zurückhaltend formuliert, keine Bewertung „gut/schlecht“.
+/// Letzte 7 Tage (rollierend) gegen den eigenen Durchschnitt – zurückhaltend formuliert, keine Bewertung „gut/schlecht“.
 nonisolated struct WeekComparison: Equatable {
     enum Level {
         case above, usual, below
@@ -148,9 +148,9 @@ nonisolated struct WeekComparison: Equatable {
     /// „Trainingszeit“ statt „Belastung“: In PlayerPulse meint Belastung RPE oder HF (E4/E5), das hier ist reiner Umfang.
     var text: String {
         switch level {
-        case .above: "Diese Woche liegt deine Trainingszeit über deinem Durchschnitt (+\(percent) %)."
-        case .below: "Diese Woche liegt deine Trainingszeit unter deinem Durchschnitt (−\(percent) %)."
-        case .usual: "Diese Woche liegt deine Trainingszeit im üblichen Bereich."
+        case .above: "In den letzten 7 Tagen liegt deine Trainingszeit über deinem Durchschnitt (+\(percent) %)."
+        case .below: "In den letzten 7 Tagen liegt deine Trainingszeit unter deinem Durchschnitt (−\(percent) %)."
+        case .usual: "In den letzten 7 Tagen liegt deine Trainingszeit im üblichen Bereich."
         }
     }
 }

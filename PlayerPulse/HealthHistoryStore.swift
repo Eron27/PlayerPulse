@@ -56,7 +56,10 @@ final class HealthHistoryStore {
                                                valid: HealthCleaning.hrvRange, calendar: calendar),
                 vo2max: HealthCleaning.dailyMeans(sourced: try await quantities(.vo2Max, unit: HKUnit(from: "ml/kg*min")),
                                                   valid: HealthCleaning.vo2maxRange, calendar: calendar),
-                exerciseMinutes: try await dailySums(.appleExerciseTime, unit: .minute(), calendar: calendar)
+                exerciseMinutes: try await dailySums(.appleExerciseTime, unit: .minute(), calendar: calendar),
+                birthDate: (try? healthStore.dateOfBirthComponents()).flatMap(Calendar(identifier: .gregorian).date(from:)),
+                height: try await latest(.height, unit: .meterUnit(with: .centi)),
+                weight: try await latest(.bodyMass, unit: .gramUnit(with: .kilo))
             )
             loadedAt = .now
         } catch {
@@ -119,6 +122,14 @@ final class HealthHistoryStore {
         try await HKSampleQueryDescriptor(predicates: [.quantitySample(type: HKQuantityType(identifier))], sortDescriptors: [])
             .result(for: healthStore)
             .map { SourcedValue(date: $0.startDate, value: $0.quantity.doubleValue(for: unit), isWatch: Self.isWatch($0)) }
+    }
+
+    /// Jüngste Messung mit Datum (Größe, Gewicht).
+    private func latest(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit) async throws -> Reference<Double>? {
+        try await HKSampleQueryDescriptor(predicates: [.quantitySample(type: HKQuantityType(identifier))],
+                                          sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)], limit: 1)
+            .result(for: healthStore).first
+            .map { Reference(value: $0.quantity.doubleValue(for: unit), source: .health, date: $0.startDate) }
     }
 
     /// Tagessummen; Health führt die Quellen dabei nach seiner eigenen Priorität zusammen (Watch vor iPhone).

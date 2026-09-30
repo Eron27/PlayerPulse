@@ -3,7 +3,9 @@ import Testing
 @testable import PlayerPulse
 
 // Phase 7 (E13/E33): Sprintanalyse nur aus der GPS-Doppler-Geschwindigkeit der Route. Gefiltert wird erst hier (Rohdaten bleiben
-// in Health), nie geschätzt; ein einzelner Messpunkt ist nie ein Sprint oder eine Höchstgeschwindigkeit. Mit Timeline (E30/E31)
+// in Health), nie geschätzt; ein einzelner Messpunkt ist nie ein Sprint, ein isolierter (ohne Nachbarn) nie die Höchstgeschwindigkeit.
+// Version 2: Höchstgeschwindigkeit = höchster bereinigter Punkt mit Nachbar (kein Fenster-Minimum mehr). Version 3: ein Punkt
+// ÜBER allen Nachbarn ist schon ab 3 m/s² eine Spitze (sonst 6 m/s²). Mit Timeline (E30/E31)
 // zählen nur 1. + 2. Halbzeit als Spiel – Aufwärmen, Halbzeitpause und alles nach dem Abpfiff nicht.
 
 private let t0 = Date(timeIntervalSinceReferenceDate: 815_000_000)
@@ -174,23 +176,31 @@ struct SpeedCleaningTests {
         #expect(effort.peakSpeed == 4)
     }
 
-    /// Kein Filter für echte Tempowechsel: Sprung nur gegen EINEN Nachbarn bleibt (Antritt, Abstoppen).
+    /// Kein Filter für echte Tempowechsel: Sprung nur gegen EINEN von zwei Nachbarn bleibt (Antritt, Abstoppen).
+    /// Version 2: Der letzte Punkt hat nur EINEN Nachbarn – springt er gegen ihn, ist er eine Spitze (Spec 7.10).
     @Test func stepChangeIsKept() {
-        let samples = series([3, 3, 9.5, 9.5, 9.5, 3])
+        let samples = series([3, 3, 9.5, 9.5, 9.5, 3, 3])
         #expect(SpeedCleaning.clean(samples) == samples)
         #expect(SpeedAnalysis(samples: samples).maxSpeed == 9.5)
+        let endingOnJump = series([3, 3, 9.5, 9.5, 9.5, 3])
+        #expect(SpeedCleaning.clean(endingOnJump) == Array(endingOnJump.dropLast()))
+        #expect(SpeedAnalysis(samples: endingOnJump).maxSpeed == 9.5)
     }
 
-    /// Beschleunigung über die echte Zeit: 4 → 10,5 → 4 im 2-s-Abstand sind 3,25 m/s² – keine Spitze.
+    /// Beschleunigung über die echte Zeit: 4 → 9 → 4 im 2-s-Abstand sind 2,5 m/s² – keine Spitze; im 1-s-Abstand (5 m/s²) schon.
     @Test func accelerationUsesTimeBetweenPoints() {
-        let samples = series([4, 10.5, 4], step: 2)
+        let samples = series([4, 9, 4], step: 2)
         #expect(SpeedCleaning.clean(samples) == samples)
+        #expect(SpeedCleaning.clean(series([4, 9, 4])).map(\.speed) == [4, 4])
     }
 
-    /// Kurz vor der Grenze (≤ 6 m/s²) bleibt der Punkt.
+    /// Genau an der Grenze bleibt der Punkt: Höchstpunkt 3 m/s² (v3), Punkt unter/zwischen Nachbarn 6 m/s².
     @Test func spikeAtAccelerationLimitIsKept() {
-        let samples = series([4, 10, 4])
-        #expect(SpeedCleaning.clean(samples) == samples)
+        let peak = series([4, 7, 4])
+        #expect(SpeedCleaning.clean(peak) == peak)
+        let dip = series([10, 10, 4, 10, 10])
+        #expect(SpeedCleaning.clean(dip) == dip)
+        #expect(SpeedCleaning.clean(series([10, 10, 3.9, 10, 10])).map(\.speed) == [10, 10, 10, 10])
     }
 
     /// Über 11 m/s (39,6 km/h) ist GPS-Fehler – auch anhaltend; genau 11 bleibt.
@@ -229,8 +239,9 @@ struct SpeedCleaningTests {
         #expect(efforts.map(\.duration) == [2, 2])
         #expect(efforts.map(\.distance) == [16, 16])
 
-        let crossing = [sample(0, 5), sample(1, 9), sample(4, 9), sample(5, 5)] // 9 → 9 nur über 3 s Lücke
-        #expect(SpeedAnalysis(samples: crossing).maxSpeed == 5)
+        let crossing = [sample(0, 6.5), sample(1, 9), sample(4, 9), sample(5, 6.5)] // 9 → 9 nur über 3 s Lücke
+        // Version 2: 9 hat je einen Nachbarn (6,5; 2,5 m/s²) – Höchstwert ist der Punkt, kein Fenster über die Lücke.
+        #expect(SpeedAnalysis(samples: crossing).maxSpeed == 9)
         #expect(SpeedAnalysis(samples: crossing).efforts(above: 7).isEmpty)
     }
 
@@ -241,15 +252,20 @@ struct SpeedCleaningTests {
         #expect(SpeedAnalysis(samples: [sample(0, 9), sample(2.5, 9)]).maxSpeed == 9)
     }
 
-    /// Ein einzelner Punkt über der Schwelle ist nie ein Sprint und nie die Höchstgeschwindigkeit.
+    /// Ein einzelner Punkt über der Schwelle ist nie ein Sprint. Springt er steiler als 3 m/s² heraus (v3), ist er eine Spitze;
+    /// sanft erreicht (Version 2: kein Fenster-Minimum mehr) ist er die Höchstgeschwindigkeit.
     @Test func singlePointAboveThresholdNeverCounts() {
         let analysis = SpeedAnalysis(samples: series([3, 3, 8, 3, 3]))
         #expect(analysis.efforts(above: 7).isEmpty)
         #expect(analysis.maxSpeed == 3)
-        // Auch am Rand der Aufzeichnung (Randpunkte sind nie Spitzen, zählen aber allein trotzdem nicht).
+        let gentle = SpeedAnalysis(samples: series([3, 5.5, 8, 5.5, 3]))
+        #expect(gentle.efforts(above: 7).isEmpty)
+        #expect(gentle.maxSpeed == 8)
+        // Auch am Rand der Aufzeichnung.
         let edge = SpeedAnalysis(samples: series([3, 3, 8]))
         #expect(edge.efforts(above: 7).isEmpty)
         #expect(edge.maxSpeed == 3)
+        #expect(SpeedAnalysis(samples: series([3, 5.5, 8])).maxSpeed == 8)
     }
 }
 
@@ -262,7 +278,7 @@ struct SprintVehicleTests {
         let samples = series([3, 3, 4.5, 5, 7] + Array(repeating: car, count: 300) + [7, 5, 4.5, 3, 3])
         let analysis = SpeedAnalysis(samples: samples)
         #expect(analysis.efforts(above: 5).isEmpty)
-        #expect(analysis.maxSpeed == 3)
+        #expect(analysis.maxSpeed == 4.5) // Version 2: höchster Punkt mit Nachbar (vorher Fenster-Minimum 3)
         // Anfahren/Bremsen ab 18 km/h (5 m/s) gehören zur Fahrt und fallen mit weg; darunter bleibt alles.
         #expect(speeds(SpeedCleaning.clean(samples)) == [3, 3, 4.5, 4.5, 3, 3])
     }
@@ -305,11 +321,11 @@ struct SprintVehicleTests {
 // MARK: - Mehrere Sprints, Schwellen
 
 struct SprintSeparationTests {
-    /// Ein Punkt unter der Schwelle trennt zwei Sprints; Reihenfolge chronologisch.
+    /// Ein Punkt unter der Schwelle trennt zwei Sprints; Reihenfolge chronologisch. Spitze = höchster Punkt des Laufs (v2).
     @Test func dipBelowThresholdSplits() {
         let efforts = SpeedAnalysis(samples: series([8, 8.5, 6.9, 8, 8])).efforts(above: 7)
         #expect(efforts.map(\.start) == [t0, t0.addingTimeInterval(3)])
-        #expect(efforts.map(\.peakSpeed) == [8, 8])
+        #expect(efforts.map(\.peakSpeed) == [8.5, 8])
     }
 
     /// Genau auf der Schwelle zählt (≥), knapp darunter nicht.

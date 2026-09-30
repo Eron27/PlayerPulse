@@ -132,6 +132,11 @@ nonisolated struct HealthHistory {
     var vo2max: [DayValue] = []
     /// Trainingsminuten pro Tag laut Apple Health (grüner Ring).
     var exerciseMinutes: [DayValue] = []
+    /// Profilwerte aus Health (E35) – haben Vorrang vor dem manuellen Profil; nil = nicht in Health oder nicht freigegeben.
+    var birthDate: Date?
+    /// cm bzw. kg, jüngste Messung.
+    var height: Reference<Double>?
+    var weight: Reference<Double>?
 
     var recovery: RecoveryData {
         RecoveryData(sleepHours: sleepHours, restingHR: restingHR, hrv: hrv, vo2max: vo2max.last)

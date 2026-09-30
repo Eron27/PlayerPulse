@@ -60,10 +60,29 @@ final class AppDelegate: NSObject, UIApplicationDelegate, WCSessionDelegate {
         if let error {
             Log.sync.error("WatchConnectivity-Aktivierung fehlgeschlagen: \(error.localizedDescription, privacy: .public)")
         }
+        guard activationState == .activated else { return }
+        Task { @MainActor in WatchSync.send() }
     }
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
     /// Wechsel auf eine andere Uhr: neu aktivieren, damit deren Übertragungen ankommen.
     nonisolated func sessionDidDeactivate(_ session: WCSession) {
         session.activate()
+    }
+}
+
+/// iPhone → Watch: die zentrale HFmax (E35). Application Context: nur der letzte Stand zählt, die Watch liest ihn beim
+/// Trainingsstart – auch nach Neustarts. Vor der Aktivierung gesetzt → nachgereicht, sobald WatchConnectivity bereit ist.
+enum WatchSync {
+    static var maxHR: Reference<Double>? {
+        didSet { if maxHR != oldValue { send() } }
+    }
+
+    static func send() {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated, WCSession.default.isWatchAppInstalled else { return }
+        do {
+            try WCSession.default.updateApplicationContext(MaxHeartRate.context(maxHR))
+        } catch {
+            Log.sync.error("HFmax nicht an die Watch übergeben: \(error.localizedDescription, privacy: .public)")
+        }
     }
 }

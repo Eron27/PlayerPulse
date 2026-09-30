@@ -13,6 +13,8 @@ final class RouteRecorder: NSObject, CLLocationManagerDelegate {
     private var start = Date.distantPast
     /// Gespeicherte Punkte der laufenden/letzten Aufzeichnung – für den Gerätetest in der Zusammenfassung.
     private(set) var pointCount = 0
+    /// Live-Anzeige (Geschwindigkeit): dieselben Punkte, die in die Route gehen.
+    var onSamples: (([SpeedSample]) -> Void)?
 
     var isAuthorized: Bool { Self.canRecord(manager.authorizationStatus) }
 
@@ -75,6 +77,7 @@ final class RouteRecorder: NSObject, CLLocationManagerDelegate {
         }
         // Direkt in Aufrufreihenfolge einfügen (nicht über einzelne Tasks, die sich überholen könnten).
         pointCount += points.count
+        onSamples?(points.map { SpeedSample(date: $0.timestamp, speed: $0.speed, speedAccuracy: $0.speedAccuracy, horizontalAccuracy: $0.horizontalAccuracy) })
         routeBuilder?.insertRouteData(points) { _, error in
             if let error { Log.route.error("Routenpunkte nicht gespeichert: \(error.localizedDescription, privacy: .public)") }
         }

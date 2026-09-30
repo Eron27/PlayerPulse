@@ -15,6 +15,7 @@ struct DashboardView: View {
                                                          matches: Array(MatchStore.shared.matches.values), ratings: ratings,
                                                          hidden: HiddenWorkouts.shared.hidden, timelines: MatchTimelineStore.shared.timelines)
                     let profile = ProfileStore.shared.profile
+                    let references = AthleteReferences(profile: profile, health: health.history, hidden: HiddenWorkouts.shared.hidden)
                     VStack(alignment: .leading, spacing: 12) {
                         ProfileHeader(profile: profile)
                         SectionHeader(title: "Heute")
@@ -26,7 +27,12 @@ struct DashboardView: View {
                         SectionHeader(title: "Einheiten")
                         // Ein eingetragenes, noch nicht angepfiffenes Spiel ist keine „letzte“ Einheit.
                         if let last = sessions.last(where: { $0.start <= .now }) {
-                            LastSessionCard(session: last)
+                            NavigationLink {
+                                SessionDetailView(session: last, best: SprintStore.shared.best(sessions: sessions)?.speed, maxHR: references.maxHR)
+                            } label: {
+                                LastSessionCard(session: last)
+                            }
+                            .buttonStyle(.plain)
                         } else {
                             Card(title: "Letzte Einheit", icon: "soccerball") {
                                 EmptyHint(icon: "applewatch", title: "Noch keine Einheit",
@@ -39,7 +45,7 @@ struct DashboardView: View {
                         SprintCard(best: SprintStore.shared.best(sessions: sessions), report: SprintStore.shared.latest)
                         if health.isLoaded {
                             SectionHeader(title: "Verlauf")
-                            BaselineCard(sessions: sessions, health: health.history, profile: profile)
+                            BaselineCard(sessions: sessions, health: health.history, references: references)
                         }
                     }
                     .padding()
@@ -47,6 +53,8 @@ struct DashboardView: View {
                     .task(id: sessions.filter { $0.kind.isFootball && $0.workoutID != nil }) {
                         await SprintStore.shared.update(sessions: sessions)
                     }
+                    // Dieselbe HFmax auf der Watch (Zonen live, HF-Belastung) – E35.
+                    .task(id: references.maxHR) { WatchSync.maxHR = references.maxHR }
                 }
             }
             .navigationTitle("PlayerPulse")
@@ -122,9 +130,9 @@ private struct WeekCard: View {
     let week: WeekSummary
 
     var body: some View {
-        Card(title: "Diese Woche · alle Workouts", icon: "calendar") {
+        Card(title: "Kalenderwoche (Mo–So) · alle Workouts", icon: "calendar") {
             if week.sessions == 0 {
-                EmptyHint(icon: "calendar.badge.clock", title: "Diese Woche noch keine Einheit",
+                EmptyHint(icon: "calendar.badge.clock", title: "Diese Kalenderwoche noch keine Einheit",
                           message: "Workouts aus Apple Health und Spiele ohne Uhr erscheinen hier automatisch.")
             } else {
                 chart
@@ -244,7 +252,7 @@ private struct ReadinessCard: View {
 private struct BaselineCard: View {
     let sessions: [ActivitySession]
     let health: HealthHistory
-    let profile: PlayerProfile?
+    let references: AthleteReferences
     @State private var window = BaselineWindow.days90
 
     var body: some View {
@@ -284,8 +292,8 @@ private struct BaselineCard: View {
                     }
                     .frame(height: 100)
                 }
-                if let references = Self.references(profile) {
-                    Text(references).font(.caption).foregroundStyle(.secondary)
+                if let line = Self.references(references) {
+                    Text(line).font(.caption).foregroundStyle(.secondary)
                 }
                 Text("Basis: \(baseline.coveredDays) Tage Apple-Health-Daten · fehlende Tage zählen nicht")
                     .font(.caption2)
@@ -298,15 +306,14 @@ private struct BaselineCard: View {
         value.formatted(.number.precision(.fractionLength(1)))
     }
 
-    /// Manuelle Referenzwerte aus dem Profil – nur Anzeige, getrennt von den Health-Normalwerten (E32).
-    private static func references(_ profile: PlayerProfile?) -> String? {
-        guard let profile else { return nil }
+    /// HFmax mit Quelle; Ruhepuls/VO₂max nur, wenn sie aus dem Profil kommen (Health-Werte stehen schon oben) – E32/E35.
+    private static func references(_ references: AthleteReferences) -> String? {
         let parts = [
-            profile.restingHRBaseline.map { "Ruhepuls \($0) bpm" },
-            profile.vo2maxBaseline.map { "VO₂max \(decimal($0))" },
-            profile.maxHR.map { "HFmax \($0) bpm (noch nicht verrechnet)" },
+            references.maxHR.map { "HFmax \(Int($0.value.rounded())) bpm (\($0.source.title))" },
+            references.restingHR.flatMap { $0.source == .profile ? "Ruhepuls \(Int($0.value)) bpm (Profil)" : nil },
+            references.vo2max.flatMap { $0.source == .profile ? "VO₂max \(decimal($0.value)) (Profil)" : nil },
         ].compactMap { $0 }
-        return parts.isEmpty ? nil : "Profil: " + parts.joined(separator: " · ")
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// Üblicher Bereich, Sportarten und Fitness in einer Zeile – nur was vorhanden ist.
@@ -355,7 +362,7 @@ private struct LoadStatus: View {
                     .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
                 VStack(alignment: .leading) {
                     Text(analysis.metric.title).font(.headline)
-                    Text("letzte 7 Tage").font(.caption).foregroundStyle(.secondary)
+                    Text("letzte 7 Tage (rollierend)").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 VStack(alignment: .trailing) {
@@ -438,7 +445,7 @@ private struct SprintCard: View {
         Card(title: "Sprints", icon: "bolt.fill") {
             if let best {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(Self.kmh(best.speed))
+                    Text(Format.kmh(best.speed))
                         .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
                     Text("km/h · deine Bestgeschwindigkeit").font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -447,7 +454,7 @@ private struct SprintCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let report {
-                    details(report)
+                    SprintReportView(report: report)
                 }
             } else {
                 EmptyHint(icon: "location.slash", title: "Noch keine GPS-Geschwindigkeit",
@@ -456,15 +463,23 @@ private struct SprintCard: View {
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func details(_ report: SprintReport) -> some View {
+/// Sprintwerte einer Einheit gegen die Bestgeschwindigkeit – in der Übersicht (letzte Einheit) und in der Detailansicht.
+struct SprintReportView: View {
+    let report: SprintReport
+    /// Übersicht: Titel der gemeinten Einheit zeigen.
+    var showsSession = true
+
+    var body: some View {
         let main = report.main
         VStack(alignment: .leading, spacing: 2) {
-            Text("Letzte Einheit: \(report.session.title), \(report.session.start.formatted(date: .abbreviated, time: .omitted))")
-                .font(.subheadline.weight(.semibold))
+            if showsSession {
+                Text("Letzte Einheit: \(report.session.title), \(report.session.start.formatted(date: .abbreviated, time: .omitted))")
+                    .font(.subheadline.weight(.semibold))
+            }
             if let max = main.maxSpeed {
-                Text("Höchstgeschwindigkeit \(Self.kmh(max)) km/h" + (report.shareOfBest.map { " (\(Int(($0 * 100).rounded())) % deiner Bestleistung)" } ?? ""))
+                Text("Höchstgeschwindigkeit \(Format.kmh(max)) km/h" + (report.shareOfBest.map { " (\(Int(($0 * 100).rounded())) % deiner Bestleistung)" } ?? ""))
                     .font(.subheadline)
             } else {
                 // Keine falsche Null (E3): ohne GPS-Punkte in der Spielzeit keine Sprintwerte.
@@ -479,7 +494,7 @@ private struct SprintCard: View {
             // Aufwärmen und Spiel getrennt (E31): oben nur Spielzeit; die Dauer macht eine vergessene 2. Halbzeit sichtbar.
             let playMinutes = report.session.timeline?.playTime(at: report.session.end ?? .now).map { Int(($0 / 60).rounded()) }
             Text("Nur Spielzeit" + (playMinutes.map { " (\($0) min)" } ?? "") + " – ohne Aufwärmen und Halbzeitpause." + (report.warmup.map {
-                " Aufwärmen: \($0.count) \($0.count == 1 ? "Sprint" : "Sprints")" + ($0.maxSpeed.map { ", max \(Self.kmh($0)) km/h" } ?? "")
+                " Aufwärmen: \($0.count) \($0.count == 1 ? "Sprint" : "Sprints")" + ($0.maxSpeed.map { ", max \(Format.kmh($0)) km/h" } ?? "")
             } ?? ""))
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -488,7 +503,7 @@ private struct SprintCard: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        Text("Sprint = mind. 1 s ab \(Self.kmh(main.threshold)) km/h (80 % deiner Bestgeschwindigkeit, mind. 18 km/h) · Watch-GPS, Ausreißer gefiltert · nur deine eigenen Werte")
+        Text("Sprint = mind. 1 s ab \(Format.kmh(main.threshold)) km/h (80 % deiner Bestgeschwindigkeit, mind. 18 km/h) · Watch-GPS, Ausreißer gefiltert · nur deine eigenen Werte")
             .font(.caption2)
             .foregroundStyle(.tertiary)
     }
@@ -498,18 +513,14 @@ private struct SprintCard: View {
             GridRow {
                 Stat(label: "Sprints", value: "\(main.count)")
                 Stat(label: "Sprintdistanz", value: "\(Int(main.distance.rounded())) m")
-                Stat(label: "Ø Sprinttempo", value: main.averageSpeed.map { "\(Self.kmh($0)) km/h" } ?? "–")
+                Stat(label: "Ø Sprinttempo", value: main.averageSpeed.map { "\(Format.kmh($0)) km/h" } ?? "–")
             }
             GridRow {
                 Stat(label: "Längster Sprint", value: main.longest.map { "\(Int($0.distance.rounded())) m" } ?? "–")
-                Stat(label: "Schnellster Sprint", value: main.fastest.map { "\(Self.kmh($0.peakSpeed)) km/h" } ?? "–")
-                Stat(label: "Sprint ab", value: "\(Self.kmh(main.threshold)) km/h")
+                Stat(label: "Schnellster Sprint", value: main.fastest.map { "\(Format.kmh($0.peakSpeed)) km/h" } ?? "–")
+                Stat(label: "Sprint ab", value: "\(Format.kmh(main.threshold)) km/h")
             }
         }
-    }
-
-    private static func kmh(_ metersPerSecond: Double) -> String {
-        (metersPerSecond * 3.6).formatted(.number.precision(.fractionLength(1)))
     }
 }
 
@@ -605,7 +616,7 @@ private struct ProfileHeader: View {
     }
 }
 
-private struct Stat: View {
+struct Stat: View {
     let label: String
     let value: String
     var highlight = false

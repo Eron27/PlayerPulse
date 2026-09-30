@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import Testing
 @testable import PlayerPulse
@@ -97,5 +98,47 @@ struct DeviceCheckTests {
     @Test func reportListsEveryLineWithSymbol() {
         let lines = [DeviceCheck.Line(label: "A", value: "1", status: .ok), DeviceCheck.Line(label: "B", value: "2", status: .missing)]
         #expect(DeviceCheck.report(title: "Spiel", lines: lines) == "Spiel\n✓ A: 1\n✗ B: 2")
+    }
+}
+
+// MARK: - Geschwindigkeits-Diagnose (Phase 7.10)
+
+struct DeviceCheckSpeedTests {
+    /// Rohwert, Kandidat, validierter Wert, Gründe, Positionsvergleich und die drei höchsten Rohpunkte – in dieser Reihenfolge.
+    @Test func speedLinesExplainTheTopSpeed() {
+        let diagnostics = SpeedCleaning.diagnose(samples([3, 3, 3, 5.2, 7.2, 3, 3, 4, 10.5, 4]))
+        let lines = DeviceCheck.speedLines(diagnostics, positionMax: 8)
+        #expect(lines.map(\.label) == ["Höchster Rohwert (GPS)", "Höchster plausibler Kandidat", "Validierte Höchstgeschwindigkeit",
+                                        "Verworfen", "Aus Positionsabständen (Vergleich)", "Rohpunkt 1", "Rohpunkt 2", "Rohpunkt 3"])
+        #expect(status(lines, "Validierte Höchstgeschwindigkeit") == .ok)
+        #expect(lines[3].value.contains("1× Einzelspitze") && lines[3].value.contains("höchster verworfener Wert"))
+        #expect(lines[5].value.contains("verworfen: Einzelspitze"))
+        #expect(lines[6].value.hasSuffix("zählt"))
+        #expect(DeviceCheck.speedLines(SpeedCleaning.diagnose(samples([3, 3, 3]))).first { $0.label == "Verworfen" }?.value == "nichts")
+    }
+
+    /// Ohne gültigen Top-Speed fehlt er sichtbar; eine leere Route bringt keine Diagnosezeilen.
+    @Test func missingTopSpeedAndEmptyRoute() {
+        #expect(status(DeviceCheck.speedLines(SpeedCleaning.diagnose(samples([8]))), "Validierte Höchstgeschwindigkeit") == .missing)
+        let session = ActivitySession(training: training(), rating: nil)
+        let lines = DeviceCheck.lines(session: session, rating: nil, timeline: nil, route: nil, speedEntry: nil, speed: SpeedCleaning.diagnose([]))
+        #expect(!lines.contains { $0.label == "Validierte Höchstgeschwindigkeit" })
+    }
+
+    /// Positionsgeschwindigkeit nur zum Vergleich: aufeinanderfolgende gültige Punkte (≤ 2,5 s), nie über Lücken/Doppelte.
+    @Test func positionMaxSpeed() {
+        func location(_ seconds: TimeInterval, metersNorth: Double, accuracy: Double = 5) -> CLLocation {
+            CLLocation(coordinate: CLLocationCoordinate2D(latitude: 48.137 + metersNorth / 111_195, longitude: 11.575), altitude: 520,
+                       horizontalAccuracy: accuracy, verticalAccuracy: 3, timestamp: start.addingTimeInterval(seconds))
+        }
+        let run = [location(0, metersNorth: 0), location(1, metersNorth: 5), location(2, metersNorth: 11)]
+        let expected = run[2].distance(from: run[1]) // ~6 m in 1 s
+        #expect(DeviceCheck.positionMaxSpeed(run.reversed()) == expected)
+        // Lücke 3 s, ungültige Genauigkeit und gleicher Zeitstempel zählen nicht.
+        let noisy = [location(0, metersNorth: 0), location(3, metersNorth: 60), location(4, metersNorth: 200, accuracy: -1),
+                     location(4, metersNorth: 61)]
+        #expect(DeviceCheck.positionMaxSpeed(noisy) == noisy[3].distance(from: noisy[1]))
+        #expect(DeviceCheck.positionMaxSpeed([]) == nil)
+        #expect(DeviceCheck.positionMaxSpeed([location(0, metersNorth: 0)]) == nil)
     }
 }
