@@ -23,6 +23,9 @@ struct DashboardView: View {
                     let references = AthleteReferences(profile: profile, health: health.history, hidden: HiddenWorkouts.shared.hidden)
                     let context = SessionContext(sessions: sessions, best: sprintBest?.speed, maxHR: references.maxHR)
                     let available = RangePicker.available(sessions: sessions, health: health.history)
+                    let performanceInputs = PerformanceInputs.make(sessions: sessions, vo2max: health.history.vo2max,
+                                                                   restingHR: health.history.restingHR, sprints: SprintStore.shared,
+                                                                   tests: Array(PerformanceTestStore.shared.tests.values))
                     VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                         if health.loadFailed {
                             Card(title: "Apple Health", icon: "exclamationmark.triangle.fill") {
@@ -31,6 +34,11 @@ struct DashboardView: View {
                         }
                         ForEach(DashboardLayoutStore.shared.layout.visible, id: \.self) { card in
                             switch card {
+                            case .insights:
+                                if health.isLoaded {
+                                    InsightsCard(sessions: sessions, health: health.history, performanceInputs: performanceInputs,
+                                                 context: context, available: available)
+                                }
                             case .readiness:
                                 ReadinessCard(sessions: sessions, health: health.history.recent().recovery,
                                               wellness: Array(WellnessStore.shared.entries.values), profile: profile)
@@ -58,9 +66,7 @@ struct DashboardView: View {
                                 FeedbackCard(summary: FeedbackSummary(sessions.compactMap { ratings[$0.id] }))
                                     .cardLink { FeedbackDetailView(context: context) }
                             case .performance:
-                                PerformanceCard(inputs: .make(sessions: sessions, vo2max: health.history.vo2max, restingHR: health.history.restingHR,
-                                                              sprints: SprintStore.shared, tests: Array(PerformanceTestStore.shared.tests.values)),
-                                                age: references.age, sessions: sessions)
+                                PerformanceCard(inputs: performanceInputs, age: references.age, sessions: sessions)
                             case .tests:
                                 PerformanceTestsCard(tests: Array(PerformanceTestStore.shared.tests.values))
                                     .cardLink { PerformanceTestsView(sessions: sessions) }

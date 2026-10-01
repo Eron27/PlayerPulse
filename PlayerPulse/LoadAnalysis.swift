@@ -141,11 +141,11 @@ nonisolated struct LoadAnalysis {
         case .recovery:
             return level + " – eine ruhige Phase, in der sich dein Körper erholen kann."
         case .normal:
-            return level + " – im ausgewogenen Bereich von \(Self.recoveryBelow)–\(Self.highAbove) %."
+            return level + " – im Bereich deines Üblichen (PlayerPulse-Grenzen \(Self.recoveryBelow)–\(Self.highAbove) %)."
         case .high where previous == 0:
-            return level + ". Nach einer Pause ist schon eine normale Einheit ein großer Sprung – steigere dich schrittweise."
+            return level + ". Nach einer Pause wirkt schon eine normale Woche rechnerisch wie ein großer Sprung."
         case .high:
-            return level + " – deutlich darüber. Schnelle Belastungssprünge gelten in der Sportwissenschaft als Risikofaktor."
+            return level + " – deutlich über deinem Üblichen (PlayerPulse-Grenze \(Self.highAbove) %). Ein Grund, auf die Erholung zu achten – keine Verletzungsprognose."
         }
     }
 }

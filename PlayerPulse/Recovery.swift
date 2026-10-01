@@ -85,6 +85,13 @@ nonisolated struct RecoveryFactor: Equatable {
     let detail: String
     /// Eigener Hinweis statt des Standardtexts der Art (z. B. nach einem Spiel).
     var note: String?
+    /// Rohzahlen für Insights (Phase 10, E44): Messwert, eigener Normalwert (nil = kein persönlicher Vergleich) und
+    /// Anzahl der Tage im Vergleich. Nur angehängt – Bewertung und Text bleiben unverändert.
+    var value: Double? = nil
+    var usual: Double? = nil
+    var basisDays: Int = 0
+    /// Tage seit der Messung (0 = heute).
+    var age: Int = 0
 
     var title: String { kind.title }
 
@@ -336,7 +343,7 @@ nonisolated struct Readiness {
             + (age == 1 ? " · Nacht auf gestern" : "")
         // Ohne eigenen Schnitt (< 5 Nächte) gilt der 8-h-Richtwert – dann nicht „unter deinem Durchschnitt“ behaupten.
         return RecoveryFactor(kind: .sleep, score: score, rating: rating(score, good: 95, normal: 80), detail: detail,
-                              note: average == nil ? "Kurze Nacht" : nil)
+                              note: average == nil ? "Kurze Nacht" : nil, value: last, usual: average, basisDays: baseline.count, age: age)
     }
 
     /// Vergleichswert: eigener Schnitt aus Health (≥ 7 Tage); nur ohne ihn der Ruhepuls-Basiswert aus dem Profil.
@@ -355,7 +362,8 @@ nonisolated struct Readiness {
         let beats = Int(last.rounded()) - Int(average.rounded())
         let comparison = beats == 0 ? "im Normalbereich" : "\(abs(beats)) \(beats > 0 ? "über" : "unter") deinem Normalwert"
         return RecoveryFactor(kind: .restingHR, score: score, rating: rating,
-                              detail: "\(Int(last.rounded())) bpm · \(comparison) (\(fromProfile ? "Profil" : "Ø") \(Int(average.rounded())))")
+                              detail: "\(Int(last.rounded())) bpm · \(comparison) (\(fromProfile ? "Profil" : "Ø") \(Int(average.rounded())))",
+                              value: last, usual: fromProfile ? nil : average, basisDays: baseline.count, age: age)
     }
 
     private static func hrv(_ values: [DayValue], _ days: DayCounter) -> RecoveryFactor? {
@@ -370,7 +378,8 @@ nonisolated struct Readiness {
         let score = piecewise(1 - ratio, [(0.10, 100), (0.35, 30)])
         let rating: RecoveryFactor.Rating = ratio >= 0.90 ? .good : ratio >= 0.80 ? .normal : .attention
         return RecoveryFactor(kind: .hrv, score: score, rating: rating,
-                              detail: "\(Int(current.rounded())) ms · \(relative(current, to: average)) (Ø \(Int(average.rounded())))")
+                              detail: "\(Int(current.rounded())) ms · \(relative(current, to: average)) (Ø \(Int(average.rounded())))",
+                              value: current, usual: average, basisDays: baseline.count)
     }
 
     /// Tägliche Wellness: heute, sonst gestern. Jede Frage gegen IHREN eigenen Schnitt (≥ 5 Werte) – Tagesmittel verschiedener

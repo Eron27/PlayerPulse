@@ -3,12 +3,18 @@ import Testing
 @testable import PlayerPulse
 
 // Phase 9.9 (E43): Übersicht anpassen – Reihenfolge, ein-/ausblenden, Standard. Gespeichert in dashboard.json.
+// Phase 10 (E44): neue erste Karte „Heute für dich“ (insights). Die Tests prüfen die Regel („neue Karte an ihrer
+// Standardposition“) statt fester Indizes; `phase99` = die Karten, die eine Datei aus Phase 9.9 kennen kann.
+
+/// Karten bis Phase 9.9 in Standardreihenfolge – alles außer der in Phase 10 ergänzten Karte.
+private let phase99 = DashboardCard.allCases.filter { $0 != .insights }
 
 struct DashboardLayoutTests {
-    /// Rohwerte stehen in dashboard.json: nur anhängen, nie umbenennen.
+    /// Rohwerte stehen in dashboard.json: nie umbenennen. „insights“ kam in Phase 10 neu hinzu und steht im Standard vorn.
     @Test func cardRawValuesAreStable() {
-        #expect(DashboardCard.allCases.map(\.rawValue)
+        #expect(phase99.map(\.rawValue)
                 == ["readiness", "wellness", "load", "week", "lastSession", "feedback", "performance", "tests", "sprints", "baseline"])
+        #expect(DashboardCard.allCases.map(\.rawValue) == ["insights"] + phase99.map(\.rawValue))
         #expect(Set(DashboardCard.allCases.map(\.title)).count == DashboardCard.allCases.count)
     }
 
@@ -52,16 +58,46 @@ struct DashboardLayoutTests {
     @Test func missingCardGoesBehindItsStandardPredecessor() {
         let custom: [DashboardCard] = [.baseline, .sprints, .readiness, .load, .week, .lastSession, .feedback, .performance, .tests]
         let layout = DashboardLayout(order: custom, hidden: []).sanitized()
-        #expect(layout.order == [.baseline, .sprints, .readiness, .wellness, .load, .week, .lastSession, .feedback, .performance, .tests])
+        #expect(layout.order.filter { $0 != .insights }
+                == [.baseline, .sprints, .readiness, .wellness, .load, .week, .lastSession, .feedback, .performance, .tests])
+        #expect(layout.order.first == .insights) // ohne Vorgänger im Standard → ganz vorn
     }
 
-    /// Neue Karten einer späteren Version (hier: Datei kennt nur die ersten 8) landen an ihrer Standardposition und sind sichtbar.
+    /// Neue Karten einer späteren Version (hier: Datei kennt nur die ersten 8 aus Phase 9.9) landen an ihrer Standardposition
+    /// und sind sichtbar.
     @Test func newCardsAppearAtStandardPositionAndVisible() {
-        let old = DashboardLayout(order: Array(DashboardCard.allCases.prefix(8)).reversed(), hidden: [.week]).sanitized()
-        // Vorgänger von sprints im Standard ist tests (in der umgedrehten Liste vorn) → direkt dahinter, baseline hinter sprints.
-        #expect(old.order == [.tests, .sprints, .baseline, .performance, .feedback, .lastSession, .week, .load, .wellness, .readiness])
-        #expect(old.visible.contains(.sprints) && old.visible.contains(.baseline))
+        let old = DashboardLayout(order: Array(phase99.prefix(8)).reversed(), hidden: [.week]).sanitized()
+        // Vorgänger von sprints im Standard ist tests (in der umgedrehten Liste vorn) → direkt dahinter, baseline hinter sprints;
+        // insights hat keinen Vorgänger → ganz vorn.
+        #expect(old.order == [.insights, .tests, .sprints, .baseline, .performance, .feedback, .lastSession, .week, .load, .wellness, .readiness])
+        #expect(old.visible.contains(.sprints) && old.visible.contains(.baseline) && old.visible.contains(.insights))
         #expect(old.hidden == [.week])
+    }
+
+    /// Phase 10: „Heute für dich“ ist im Standard die erste sichtbare Karte.
+    @Test func insightsIsFirstInStandard() {
+        #expect(DashboardLayout.standard.order.first == .insights)
+        #expect(DashboardLayout.standard.visible.first == .insights)
+    }
+
+    /// Alter Stand (Phase 9.9) in Standard- oder eigener Reihenfolge: insights vorn ergänzt, sonst alles unverändert.
+    @Test func phase99LayoutsGetInsightsInFront() {
+        let orders: [[DashboardCard]] = [phase99, phase99.reversed(), [.baseline, .load, .readiness]]
+        for order in orders {
+            let layout = DashboardLayout(order: order, hidden: [.week, .tests]).sanitized()
+            #expect(layout.order.first == .insights)
+            #expect(layout.order.filter(order.contains) == order) // eigene Reihenfolge bleibt
+            #expect(layout.order.count == DashboardCard.allCases.count)
+            #expect(layout.visible.first == .insights)
+            #expect(layout.hidden == [.week, .tests])
+        }
+    }
+
+    /// Bewusst ausgeblendet bleibt ausgeblendet – auch an erster Stelle.
+    @Test func hiddenInsightsStayHidden() {
+        let layout = DashboardLayout(order: DashboardCard.allCases, hidden: [.insights]).sanitized()
+        #expect(layout.order.first == .insights)
+        #expect(layout.visible.first == .readiness)
     }
 
     /// Leere Reihenfolge → Standardreihenfolge (nie eine leere Übersicht).
@@ -98,7 +134,17 @@ struct DashboardLayoutCodableTests {
     /// Nur Reihenfolge (z. B. von Hand gekürzt): Reihenfolge gilt, fehlende Karten an Standardposition.
     @Test func onlyOrderKey() throws {
         let layout = try decode(#"{"order":["baseline","readiness"]}"#)
-        #expect(layout.order == [.baseline, .readiness, .wellness, .load, .week, .lastSession, .feedback, .performance, .tests, .sprints])
+        #expect(layout.order.filter { $0 != .insights }
+                == [.baseline, .readiness, .wellness, .load, .week, .lastSession, .feedback, .performance, .tests, .sprints])
+        #expect(layout.order.first == .insights)
+    }
+
+    /// Echte dashboard.json aus Phase 9.9 (ohne „insights“): Karte vorn ergänzt und sichtbar, eigene Auswahl bleibt.
+    @Test func phase99FileWithoutInsights() throws {
+        let layout = try decode(#"{"order":["readiness","wellness","load","week","lastSession","feedback","performance","tests","sprints","baseline"],"hidden":["week","feedback"]}"#)
+        #expect(layout.order == [.insights] + phase99)
+        #expect(layout.hidden == [.week, .feedback])
+        #expect(layout.visible.first == .insights)
     }
 
     /// Nur ausgeblendete Karten: Standardreihenfolge, die genannten Karten aus.
@@ -231,6 +277,17 @@ final class DashboardLayoutStoreTests {
         _ = try write("")
         #expect(relaunch() == .standard)
         #expect(try backups().count == 1)
+    }
+
+    /// Alte dashboard.json (Phase 9.9) beim Start: insights vorn, Datei unverändert und nicht beiseitegelegt.
+    @Test func phase99FileGetsInsightsOnRelaunch() throws {
+        let bytes = try write(#"{"order":["baseline","sprints","readiness"],"hidden":["week"]}"#)
+        let layout = relaunch()
+        #expect(layout.visible.first == .insights)
+        #expect(Array(layout.order.prefix(4)) == [.insights, .baseline, .sprints, .readiness])
+        #expect(layout.hidden == [.week])
+        #expect(try Data(contentsOf: fileURL) == bytes) // erst beim nächsten Speichern geschrieben
+        #expect(try backups().isEmpty)
     }
 
     /// Unbekannte Karte in der Datei: tolerant gelesen, nichts beiseitegelegt.

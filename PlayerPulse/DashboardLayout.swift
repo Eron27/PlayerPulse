@@ -3,10 +3,13 @@ import SwiftUI
 
 /// Karten der Übersicht (Phase 9.9, E43). Rohwerte gespeichert – nie umbenennen, nur anhängen.
 nonisolated enum DashboardCard: String, CaseIterable, Codable, Sendable {
+    /// „Heute für dich“ (E44) zuerst – neue Karten erscheinen bei alten Dateien an ihrer Standardposition.
+    case insights
     case readiness, wellness, load, week, lastSession, feedback, performance, tests, sprints, baseline
 
     var title: String {
         switch self {
+        case .insights: "Heute für dich"
         case .readiness: "Bereitschaft"
         case .wellness: "Wellness"
         case .load: "Wochenbelastung"
@@ -22,6 +25,7 @@ nonisolated enum DashboardCard: String, CaseIterable, Codable, Sendable {
 
     var symbol: String {
         switch self {
+        case .insights: "lightbulb.fill"
         case .readiness: "heart.text.square.fill"
         case .wellness: "face.smiling"
         case .load: "chart.bar.fill"
