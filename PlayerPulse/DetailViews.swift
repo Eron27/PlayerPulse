@@ -290,8 +290,7 @@ struct WeekChart: View {
                 AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true)
             }
         }
-        .frame(height: 120)
-        .accessibilityLabel("Trainingsminuten je Tag dieser Kalenderwoche")
+        .chartContainer(.medium, label: "Trainingsminuten je Tag dieser Kalenderwoche")
     }
 }
 
@@ -401,8 +400,7 @@ struct BaselineDetailView: View {
                             BarMark(x: .value("Monat", month.month, unit: .month), y: .value("Minuten", month.minutes))
                                 .foregroundStyle(.green.gradient)
                         }
-                        .frame(height: 120)
-                        .accessibilityLabel("Trainingsminuten je Monat")
+                        .chartContainer(.medium, label: "Trainingsminuten je Monat")
                     }
                 }
                 Section {

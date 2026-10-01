@@ -161,7 +161,7 @@ struct LoadingState: View {
 
 /// Diagramm-Container: einheitliche Höhe je Stufe und immer ein Accessibility-Label (Charts sind sonst stumm).
 enum ChartSize: CGFloat {
-    case compact = 90, regular = 140, large = 160
+    case compact = 90, medium = 120, regular = 140, large = 160
 }
 
 extension View {
