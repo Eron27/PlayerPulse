@@ -100,8 +100,7 @@ struct ReadinessDetailView: View {
                             .foregroundStyle(.green)
                     }
                     .chartYScale(domain: 0...100)
-                    .frame(height: 140)
-                    .accessibilityLabel("Bereitschaft der letzten 14 Tage")
+                    .chartContainer(.regular, label: "Bereitschaft der letzten 14 Tage")
                     if let trend = Readiness.trend(days.map(\.score)) {
                         LabeledContent("Trend", value: trend.title)
                     }

@@ -186,8 +186,7 @@ struct PerformanceDetailView: View {
                 .foregroundStyle(.secondary)
         }
         .chartYScale(domain: 0...100)
-        .frame(height: 160)
-        .accessibilityLabel("Wöchentlicher Verlauf des Performance Index")
+        .chartContainer(.large, label: "Wöchentlicher Verlauf des Performance Index")
         .overlay(alignment: .bottomLeading) {
             if report.history.contains(where: { $0.score != nil && $0.sources != sources }) {
                 Text("Grau: andere Faktoren oder Quellen – nicht direkt vergleichbar").font(.caption2).foregroundStyle(.secondary)

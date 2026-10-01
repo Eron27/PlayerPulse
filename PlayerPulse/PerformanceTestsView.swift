@@ -192,8 +192,7 @@ private struct SeriesChart: View {
                 .foregroundStyle(.green)
         }
         .chartYScale(domain: .automatic(includesZero: false, reversed: series.type == .sprint30))
-        .frame(height: 140)
-        .accessibilityLabel("Verlauf \(series.type.title), \(series.title)")
+        .chartContainer(.regular, label: "Verlauf \(series.type.title), \(series.title)")
     }
 }
 
@@ -356,9 +355,9 @@ struct QualityLabel: View {
     let quality: TestQuality
 
     var body: some View {
-        Label(quality.level.title, systemImage: quality.level.symbol)
-            .font(.subheadline.bold())
-            .foregroundStyle(quality.level == .standardized ? Color.green : .orange)
+        // Gemeinsamer Status-Chip (Symbol + Text, nie nur Farbe).
+        StatusChip(title: quality.level.title, symbol: quality.level.symbol,
+                   color: quality.level == .standardized ? .green : .orange)
     }
 }
 

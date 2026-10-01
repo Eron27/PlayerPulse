@@ -148,6 +148,30 @@ struct EmptyHint: View {
     }
 }
 
+/// Einheitlicher Ladezustand: immer mit Text, was gerade lädt (VoiceOver liest ihn mit).
+struct LoadingState: View {
+    var text = "Lade Daten …"
+
+    var body: some View {
+        ProgressView(text)
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, minHeight: 60)
+    }
+}
+
+/// Diagramm-Container: einheitliche Höhe je Stufe und immer ein Accessibility-Label (Charts sind sonst stumm).
+enum ChartSize: CGFloat {
+    case compact = 90, regular = 140, large = 160
+}
+
+extension View {
+    func chartContainer(_ size: ChartSize = .regular, label: String) -> some View {
+        frame(height: size.rawValue)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(label)
+    }
+}
+
 /// Nutzerfreundliche Texte statt technischer Fehlermeldungen (E3: nichts verschweigen, aber verständlich).
 enum UserMessage {
     static let healthLocked = "Apple Health ist gerade nicht lesbar – meist, weil das iPhone gesperrt ist. Entsperren und erneut öffnen."

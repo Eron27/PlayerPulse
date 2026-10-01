@@ -329,7 +329,7 @@ private struct PerformanceCard: View {
                 }
                 .cardLink { PerformanceDetailView(report: report, age: age, sessions: sessions) }
             } else {
-                Card(title: "Performance", icon: "figure.run") { ProgressView() }
+                Card(title: "Performance", icon: "figure.run") { LoadingState(text: "Berechne Performance Index …") }
             }
         }
         .task(id: inputs) { report = await PerformanceIntelligence.compute(inputs) }
