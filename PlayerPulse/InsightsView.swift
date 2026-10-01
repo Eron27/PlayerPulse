@@ -37,14 +37,20 @@ struct InsightsCard: View {
                         }
                     }
                     Text(main.title).font(.headline)
-                    Text(main.deviation).font(.subheadline.monospacedDigit()).lineLimit(2)
+                    // Messwert und Vorschlag sichtbar getrennt – je mit eigenem Symbol, nicht nur über die Farbe.
+                    Label(main.deviation, systemImage: "ruler")
+                        .font(.subheadline.monospacedDigit()).lineLimit(2)
                     if let suggestion = main.suggestion {
-                        Text(suggestion).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                        Label(suggestion, systemImage: "arrow.turn.down.right")
+                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
-                ForEach(report.secondary) { insight in
-                    Label(insight.title, systemImage: Self.symbol(insight.domain))
-                        .font(.subheadline)
+                if !report.secondary.isEmpty {
+                    Divider()
+                    ForEach(report.secondary) { insight in
+                        Label(insight.title, systemImage: Self.symbol(insight.domain))
+                            .font(.subheadline)
+                    }
                 }
             } else {
                 if report.buildingUp {

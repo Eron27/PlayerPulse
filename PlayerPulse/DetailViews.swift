@@ -71,6 +71,8 @@ struct ReadinessDetailView: View {
                 Section("Faktoren") {
                     ForEach(today.factors, id: \.kind) { factor in
                         HStack(alignment: .firstTextBaseline) {
+                            // Eigenes Symbol je Faktor – Schlaf, Ruhepuls und HRV auf einen Blick getrennt.
+                            Image(systemName: Self.symbol(factor.kind)).foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(factor.title).font(.subheadline.weight(.semibold))
                                 Text(factor.detail).font(.caption).foregroundStyle(.secondary)
@@ -116,6 +118,17 @@ struct ReadinessDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { InfoButton(explanation: Explanations.readiness(today)) }
         .sheet(isPresented: $showWellness) { WellnessSheet(day: todayKey, existing: todayEntry) }
+    }
+
+    private static func symbol(_ kind: RecoveryFactor.Kind) -> String {
+        switch kind {
+        case .load: "chart.bar.fill"
+        case .sleep: "bed.double.fill"
+        case .restingHR: "heart.fill"
+        case .hrv: "waveform.path.ecg"
+        case .wellness: "face.smiling"
+        case .feel: "hand.raised.fill"
+        }
     }
 }
 
