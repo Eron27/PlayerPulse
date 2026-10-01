@@ -54,6 +54,11 @@ final class AppDelegate: NSObject, WKApplicationDelegate, WCSessionDelegate {
         Task { @MainActor in WorkoutManager.shared.apply(applicationContext) }
     }
 
+    /// Sensor-Prototyp: übertragene Messdatei aus dem Temp-Ordner entfernen (bei Fehler bleibt sie, System versucht erneut).
+    nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
+        if error == nil { try? FileManager.default.removeItem(at: fileTransfer.file.fileURL) }
+    }
+
     nonisolated func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer, error: Error?) {
         // Als Sendable-Wert über die Actor-Grenze, dann wieder als userInfo an den passenden Ausgang.
         if let feedback = TrainingFeedback(userInfo: userInfoTransfer.userInfo) {

@@ -38,6 +38,7 @@ struct DiagnosticsView: View {
                     }
                 }
             }
+            MotionPrototypeSection()
             Section("Verbindung") {
                 ForEach(Self.connection, id: \.label) { line in
                     LabeledContent(line.label, value: line.value)

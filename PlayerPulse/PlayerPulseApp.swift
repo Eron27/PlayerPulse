@@ -56,6 +56,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, WCSessionDelegate {
         Log.sync.info("Empfangen: \(what, privacy: .public)\(changed ? "" : " (unverändert)", privacy: .public)")
     }
 
+    /// Sensor-Prototyp (E41): Messdatei der Watch in den Gerätetest-Ordner – synchron, danach löscht WatchConnectivity sie.
+    nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        guard file.metadata?[MotionRecording.transferKey] as? Bool == true else { return }
+        MotionPrototypeFiles.receive(file.fileURL)
+    }
+
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         if let error {
             Log.sync.error("WatchConnectivity-Aktivierung fehlgeschlagen: \(error.localizedDescription, privacy: .public)")

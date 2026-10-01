@@ -26,6 +26,7 @@ struct ContentView: View {
 private struct StartView: View {
     private let manager = WorkoutManager.shared
     @State private var showSubmax = false
+    @AppStorage(MotionPrototypeMode.defaultsKey) private var motionMode = MotionPrototypeMode.off
 
     var body: some View {
         ScrollView {
@@ -51,6 +52,11 @@ private struct StartView: View {
                 .buttonStyle(.bordered)
                 SyncStatus()
                     .padding(.top, 4)
+                // Messmodus Sensor-Prototyp (E41) – A/B-Vergleich für Akku und Datenqualität, Standard „Aus“.
+                Picker("Sensor-Prototyp", selection: $motionMode) {
+                    ForEach(MotionPrototypeMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .font(.caption2)
             }
         }
         .disabled(manager.phase.isStarting)
@@ -497,6 +503,18 @@ private struct SummaryView: View {
                 if !summary.isTest {
                     LabeledContent("GPS", value: summary.gpsAllowed ? (summary.gpsPoints > 0 ? "\(summary.gpsPoints) Punkte" : "keine Punkte")
                                                                     : "keine Berechtigung")
+                }
+            }
+            if let motion = summary.motion {
+                Section("Sensor-Prototyp") {
+                    LabeledContent("Modus", value: motion.mode.title)
+                    LabeledContent("Akku", value: motion.batteryStart.flatMap { start in motion.batteryEnd.map { "\(Int((start * 100).rounded())) → \(Int(($0 * 100).rounded())) %" } } ?? "–")
+                    LabeledContent("CPU", value: motion.cpuSeconds.map { "\(Int($0.rounded())) s" } ?? "–")
+                    if let summary = motion.motion {
+                        LabeledContent("Rate", value: summary.effectiveRate.map { "\(Int($0.rounded())) Hz" } ?? "–")
+                        LabeledContent("Lücken", value: "\(summary.gaps)")
+                    }
+                    Text("Auswertung am iPhone: Profil › Gerätetest").font(.caption2).foregroundStyle(.secondary)
                 }
             }
             if let timeline = summary.timeline, !timeline.displayEntries.isEmpty {

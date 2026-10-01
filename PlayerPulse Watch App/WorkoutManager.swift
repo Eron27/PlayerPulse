@@ -35,6 +35,8 @@ final class WorkoutManager: NSObject {
         /// Leistungstest (E40): ohne RPE und ohne GPS; Auswertung sofort auf der Uhr, gespeichert am iPhone.
         var isTest = false
         var submax: SubmaxResult?
+        /// Sensor-Prototyp (E41), nur im Messmodus.
+        var motion: MotionRecording?
 
         /// m/s; nil ohne Distanz.
         var averageSpeed: Double? { WorkoutManager.averageSpeed(distance: distance, duration: duration) }
@@ -73,6 +75,8 @@ final class WorkoutManager: NSObject {
     private let healthStore = HKHealthStore()
     private var session: HKWorkoutSession?
     private let route = RouteRecorder()
+    /// Sensor-Prototyp (E41): nur im Messmodus A/B aktiv, nie bei Leistungstests.
+    private let motion = MotionRecorder()
     private var samples: [TrainingLoad.Sample] = []
     /// Zentrale HFmax (E35): vom iPhone aufgelöst (Test → gemessen → 220 − Alter), sonst hier 220 − Alter; nil = keine Zonen.
     private(set) var maxHRReference: Reference<Double>?
@@ -107,10 +111,12 @@ final class WorkoutManager: NSObject {
             // Spiel: Workout-Start = Aufwärmbeginn; den Anpfiff setzt erst der Button (E31).
             setTimeline(type.isMatch && test == nil ? MatchTimeline(activitySessionID: UUID(), events: [.init(date: start, kind: .warmupStart, source: .watch)]) : nil)
             if test != nil { startTestTimer(from: 0) }
+            motion.begin(mode: test == nil ? MotionRecorder.mode : .off, workoutStart: start)
             phase = .running
         } catch {
             errorMessage = error.localizedDescription
             stopTestTimer()
+            motion.discard()
             self.test = nil
             setTimeline(nil)
             route.stop()
@@ -256,6 +262,7 @@ final class WorkoutManager: NSObject {
     private func recordSpeeds(_ new: [SpeedSample]) {
         let paused = pauses + [pausedAt.map { DateInterval(start: $0, end: .distantFuture) }].compactMap { $0 }
         let active = new.filter { !WorkoutPauses.isPaused($0.date, in: paused) }
+        motion.note(active)
         guard let newest = active.map(\.date).max() else { return }
         recentSpeeds = (recentSpeeds + active).filter { newest.timeIntervalSince($0.date) <= Self.liveSpeedWindow }
         let live = SpeedAnalysis.live(recentSpeeds)
@@ -317,6 +324,7 @@ final class WorkoutManager: NSObject {
         if let sample, sample.date > (samples.last?.date ?? .distantPast) {
             samples.append(sample)
             heartRate = sample.bpm
+            motion.note(heartRate: sample.bpm, at: sample.date)
             load = TrainingLoad.edwards(samples, maxHR: maxHR)
         }
         if let energy { self.energy = energy }
@@ -327,6 +335,7 @@ final class WorkoutManager: NSObject {
         guard let builder else { return }
         route.stop()
         stopTestTimer()
+        motion.stopSensors()
         do {
             try await builder.endCollection(at: date)
             var stored: [TrainingLoad.Sample] = []
@@ -358,7 +367,8 @@ final class WorkoutManager: NSObject {
                 // Dieselbe Auswertung wie am iPhone (Shared) – dort wird aus Apple Health gespeichert.
                 submax: test == SubmaxProtocol.id
                     ? SubmaxAnalysis.analyze(samples: (stored.isEmpty ? samples : stored).map { ($0.date, $0.bpm) }, start: builder.startDate ?? date)
-                    : nil
+                    : nil,
+                motion: motion.end(workoutID: workout?.uuid)
             )
             // Timeline an die Einheit hängen (Workout-UUID) und wie die RPE über den Ausgang ans iPhone.
             if let timeline, let workoutID = workout?.uuid {
@@ -368,6 +378,7 @@ final class WorkoutManager: NSObject {
             phase = summary.workoutID == nil || summary.isTest ? .summary(summary) : .rating(summary)
         } catch {
             errorMessage = "Training konnte nicht gespeichert werden: \(error.localizedDescription)"
+            motion.discard()
             phase = .idle
         }
         setTimeline(nil)
