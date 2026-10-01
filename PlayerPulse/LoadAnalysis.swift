@@ -241,3 +241,31 @@ nonisolated struct FootballLoad {
         }.joined(separator: " · ")
     }
 }
+
+/// Belastung je Kalenderwoche (Mo–So) über einen frei wählbaren Zeitraum (E43) – genau EINE Messgröße, nie gemischt.
+/// Wochen ab der ersten Einheit (bzw. Zeitraumbeginn) bis zur Woche des Endes; Wochen ohne Einheit zählen 0 (wie in
+/// `LoadAnalysis`: Tage ohne Training sind Ruhetage, keine Lücken).
+nonisolated enum LoadHistory {
+    struct Week: Equatable, Sendable {
+        /// Montag 0 Uhr.
+        let start: Date
+        let load: Double
+    }
+
+    static func weekly(_ entries: [LoadEntry], in interval: DateInterval?, now: Date = .now,
+                       calendar: Calendar = Calendar(identifier: .iso8601)) -> [Week] {
+        let end = min(interval?.end ?? now, now)
+        let inRange = entries.filter { $0.date < end && $0.date >= (interval?.start ?? .distantPast) }
+        guard let first = interval?.start ?? inRange.map(\.date).min(),
+              var week = calendar.dateInterval(of: .weekOfYear, for: first)?.start else { return [] }
+        let sums = Dictionary(grouping: inRange) { calendar.dateInterval(of: .weekOfYear, for: $0.date)?.start ?? $0.date }
+            .mapValues { $0.reduce(0) { $0 + $1.load } }
+        var weeks: [Week] = []
+        while week < end {
+            weeks.append(Week(start: week, load: sums[week] ?? 0))
+            guard let next = calendar.date(byAdding: .weekOfYear, value: 1, to: week) else { break }
+            week = next
+        }
+        return weeks
+    }
+}

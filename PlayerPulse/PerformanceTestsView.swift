@@ -37,6 +37,7 @@ struct PerformanceTestsView: View {
             }
         }
         .navigationTitle("Leistungstests")
+        .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $newTest) { type in
             NavigationStack { TestForm(test: PerformanceTest(type: type)) }
         }
@@ -133,6 +134,7 @@ struct TestTypeView: View {
             ExplanationSection(explanation: type.explanation)
         }
         .navigationTitle(type.title)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button("Eintragen", systemImage: "plus") { newTest = PerformanceTest(type: type) }
         }
@@ -476,7 +478,7 @@ struct TestForm: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Sichern") {
+                Button("Speichern") {
                     PerformanceTestStore.shared.save(filled)
                     dismiss()
                 }

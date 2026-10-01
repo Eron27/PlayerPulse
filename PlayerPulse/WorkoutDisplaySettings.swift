@@ -49,48 +49,98 @@ final class WorkoutDisplayStore {
     }
 }
 
-/// Seiten und Werte der Watch-Anzeige wählen und ordnen. Änderungen gelten sofort – auch im laufenden Training, sobald
-/// die Watch erreichbar ist.
+/// Seiten und Werte der Watch-Anzeige wählen und ordnen (E36, Phase 9.9): Vorschau als kleine Watch-Seiten, Werte direkt
+/// zwischen Seiten verschieben, Seiten ordnen. Änderungen gelten sofort – auch im laufenden Training, sobald die Watch erreichbar ist.
 struct WorkoutDisplayView: View {
     @State private var display = WorkoutDisplayStore.shared.display
 
     var body: some View {
         List {
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(display.pages.indices, id: \.self) { WatchPagePreview(fields: display.pages[$0], index: $0) }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+            } header: {
+                Text("Vorschau")
+            } footer: {
+                Text("Links von Seite 1 liegt immer die Steuerung, im Spiel davor die Spielseite (Phase, Spieluhr, Anpfiff/Halbzeit).")
+            }
             ForEach(display.pages.indices, id: \.self) { page in
                 Section {
                     ForEach(display.pages[page], id: \.self) { field in
-                        Label(field.title, systemImage: field.symbol)
+                        HStack {
+                            FieldLabel(field: field)
+                            Spacer()
+                            Menu {
+                                ForEach(display.pages.indices.filter { $0 != page }, id: \.self) { target in
+                                    Button(display.isFull(target) ? "Seite \(target + 1) (voll)" : "Auf Seite \(target + 1) verschieben",
+                                           systemImage: "arrow.right.doc.on.clipboard") {
+                                        update { $0 = $0.moving(field, toPage: target) }
+                                    }
+                                    .disabled(display.isFull(target))
+                                }
+                                Button("Entfernen", systemImage: "minus.circle", role: .destructive) {
+                                    update { $0.pages[page].removeAll { $0 == field } }
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44)
+                            }
+                            .accessibilityLabel("\(field.title): verschieben oder entfernen")
+                        }
                     }
                     .onMove { source, destination in update { $0.pages[page].move(fromOffsets: source, toOffset: destination) } }
                     .onDelete { offsets in update { display in display.pages[page].remove(atOffsets: offsets) } }
-                    if display.pages[page].count < WorkoutDisplay.maxFieldsPerPage, !display.unused.isEmpty {
+                    if !display.isFull(page), !display.unused.isEmpty {
                         Menu {
                             ForEach(display.unused, id: \.self) { field in
-                                Button(field.title, systemImage: field.symbol) { update { $0.pages[page].append(field) } }
+                                Button(field.isSprint ? "\(field.title) – vorläufig" : field.title, systemImage: field.symbol) {
+                                    update { $0.pages[page].append(field) }
+                                }
                             }
                         } label: {
                             Label("Wert hinzufügen", systemImage: "plus.circle")
                         }
                     }
                 } header: {
-                    Text("Seite \(page + 1)")
-                } footer: {
-                    if page == 0 {
-                        Text("Startseite im Training. Im Spiel liegt davor die Spielseite (Phase, Spieluhr, Anpfiff/Halbzeit), links immer die Steuerung.")
+                    HStack {
+                        Text(page == 0 ? "Seite 1 · Startseite" : "Seite \(page + 1)")
+                        Spacer()
+                        Menu {
+                            if page > 0 {
+                                Button("Als Startseite", systemImage: "star") { update { $0 = $0.movingPage(from: page, to: 0) } }
+                                Button("Nach vorne", systemImage: "arrow.left") { update { $0 = $0.movingPage(from: page, to: page - 1) } }
+                            }
+                            if page < display.pages.count - 1 {
+                                Button("Nach hinten", systemImage: "arrow.right") { update { $0 = $0.movingPage(from: page, to: page + 1) } }
+                            }
+                            if display.pages.count > 1 {
+                                Button("Seite löschen", systemImage: "trash", role: .destructive) { update { $0 = $0.removingPage(page) } }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityLabel("Seite \(page + 1) ordnen oder löschen")
                     }
+                } footer: {
+                    Text("\(display.pages[page].count) von \(WorkoutDisplay.maxFieldsPerPage) Werten" + (display.isFull(page) ? " – Seite voll" : ""))
                 }
             }
             Section {
-                if display.pages.count < WorkoutDisplay.maxPages, let field = display.unused.first {
-                    Button("Seite hinzufügen", systemImage: "plus.rectangle.on.rectangle") { update { $0.pages.append([field]) } }
+                if display.pages.count < WorkoutDisplay.maxPages, !display.unused.isEmpty {
+                    Button("Seite hinzufügen", systemImage: "plus.rectangle.on.rectangle") { update { $0 = $0.addingPage() } }
                 }
                 Button("Standard wiederherstellen", systemImage: "arrow.counterclockwise") { update { $0 = .standard } }
                     .disabled(display == .standard)
             } footer: {
-                Text("Höchstens \(WorkoutDisplay.maxFieldsPerPage) Werte pro Seite – auf der Watch ohne Scrollen lesbar. Sprintwerte live sind vorläufig; die endgültige Auswertung rechnet das iPhone nach dem Training aus der GPS-Route.")
+                Text("Höchstens \(WorkoutDisplay.maxPages) Seiten mit je \(WorkoutDisplay.maxFieldsPerPage) Werten – auf der Watch ohne Scrollen lesbar. „Vorläufig“: Sprintwerte live sind eine erste Schätzung; die endgültige Auswertung rechnet das iPhone nach dem Training aus der GPS-Route.")
             }
         }
         .navigationTitle("Workout-Anzeige")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar { EditButton() }
     }
 
@@ -100,5 +150,47 @@ struct WorkoutDisplayView: View {
         change(&changed)
         WorkoutDisplayStore.shared.save(changed)
         display = WorkoutDisplayStore.shared.display
+    }
+}
+
+/// Wert mit Symbol; Live-Sprintwerte als „vorläufig“ gekennzeichnet.
+private struct FieldLabel: View {
+    let field: WorkoutField
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label(field.title, systemImage: field.symbol)
+            if field.isSprint { StatusChip(title: "vorläufig", symbol: "hourglass", color: .orange) }
+        }
+    }
+}
+
+/// Grobe Watch-Seite (keine pixelgenaue Vorschau): schwarz, abgerundet, Werte untereinander, erster groß.
+private struct WatchPagePreview: View {
+    let fields: [WorkoutField]
+    let index: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(index == 0 ? "1 · START" : "\(index + 1)")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(index == 0 ? .green : .gray)
+            ForEach(Array(fields.enumerated()), id: \.element) { position, field in
+                HStack(spacing: 4) {
+                    Image(systemName: field.symbol).font(position == 0 ? .caption : .caption2)
+                    Text(field.title).font(position == 0 ? .caption.weight(.semibold) : .caption2).lineLimit(1)
+                    if field.isSprint { Text("*").font(.caption2).foregroundStyle(.orange) }
+                }
+                .foregroundStyle(.white)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(width: 130, height: 150, alignment: .topLeading)
+        .background(.black, in: .rect(cornerRadius: 28))
+        .overlay(RoundedRectangle(cornerRadius: 28).stroke(.gray.opacity(0.5), lineWidth: 2))
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Seite \(index + 1)\(index == 0 ? ", Startseite" : ""): \(fields.map(\.title).joined(separator: ", "))")
     }
 }

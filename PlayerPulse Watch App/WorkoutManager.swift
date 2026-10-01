@@ -8,7 +8,10 @@ final class WorkoutManager: NSObject {
     static let shared = WorkoutManager()
 
     enum Phase {
-        case idle, starting, running
+        case idle
+        /// 3-2-1 vor dem Start (E42) – noch kein Workout, Abbrechen hinterlässt nichts.
+        case countdown(SessionType)
+        case starting, running
         /// Workout ist gespeichert, jetzt fragt die Uhr nach der eigenen Einschätzung (RPE).
         case rating(Summary)
         case summary(Summary)
@@ -43,6 +46,12 @@ final class WorkoutManager: NSObject {
     }
 
     private(set) var phase = Phase.idle
+    /// Laufender Start-Countdown (E42).
+    private(set) var countdown: StartCountdown?
+    private var countdownTimer: Timer?
+    private var countdownStage: StartCountdown.Stage?
+    /// Hinweis ohne Fehler, z. B. „Fehlstart – nicht gespeichert“.
+    var notice: String?
     private(set) var sessionType = SessionType.training
     /// Laufender Leistungstest (Protokoll-ID, E40); nil = normale Einheit.
     private(set) var test: String?
@@ -84,8 +93,66 @@ final class WorkoutManager: NSObject {
     /// Laufende Timeline übersteht einen App-Absturz (recover liest sie zurück).
     private static let timelineKey = "matchTimelineInProgress"
 
-    func start(_ type: SessionType, test: String? = nil) async {
+    /// Countdown 3 → 2 → 1 → START, danach `start` (E42). Ein Tipp (`startNow`) startet sofort, `cancelCountdown` bricht ab.
+    func prepare(_ type: SessionType) {
         guard case .idle = phase else { return }
+        phase = .countdown(type)
+        countdown = StartCountdown(begin: .now)
+        countdownStage = nil
+        tickCountdown()
+        countdownTimer?.invalidate()
+        countdownTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tickCountdown() }
+        }
+    }
+
+    /// Tipp auf die Countdown-Anzeige: sofort starten – derselbe Start wie nach 1-2-3.
+    func startNow() {
+        guard case .countdown(let type) = phase, countdown?.startNow() == true else { return }
+        launch(type)
+    }
+
+    /// Abbruch vor dem Start: kein Workout, keine Health-Einheit, keine RPE, nichts gespeichert.
+    func cancelCountdown() {
+        guard case .countdown = phase, countdown?.cancel() == true else { return }
+        stopCountdown()
+        phase = .idle
+    }
+
+    private func tickCountdown() {
+        guard case .countdown(let type) = phase, var current = countdown else { return }
+        let stage = current.stage(at: .now)
+        if stage != countdownStage, case .count = stage {
+            WKInterfaceDevice.current().play(.click)
+        }
+        countdownStage = stage
+        if current.tick(at: .now) {
+            countdown = current
+            launch(type)
+        } else {
+            countdown = current
+        }
+    }
+
+    private func launch(_ type: SessionType) {
+        stopCountdown()
+        WKInterfaceDevice.current().play(.start)
+        Task { await start(type) }
+    }
+
+    private func stopCountdown() {
+        countdownTimer?.invalidate()
+        countdownTimer = nil
+        countdown = nil
+        countdownStage = nil
+    }
+
+    func start(_ type: SessionType, test: String? = nil) async {
+        switch phase {
+        case .idle, .countdown: break
+        default: return
+        }
+        stopCountdown() // auch bei direktem Start: kein Countdown-Timer läuft weiter
         phase = .starting
         sessionType = type
         self.test = test
@@ -336,6 +403,19 @@ final class WorkoutManager: NSObject {
         route.stop()
         stopTestTimer()
         motion.stopSensors()
+        // Fehlstart (E42): zu kurz für eine echte Einheit → verwerfen, ohne Workout, RPE, Belastung oder Timeline.
+        if WorkoutLifecycle.outcome(activeDuration: builder.elapsedTime(at: date)) == .discard {
+            try? await builder.endCollection(at: date)
+            builder.discardWorkout()
+            motion.discard()
+            notice = "Fehlstart – unter \(Int(WorkoutLifecycle.minimumDuration)) s, nicht gespeichert."
+            phase = .idle
+            setTimeline(nil)
+            test = nil
+            session = nil
+            self.builder = nil
+            return
+        }
         do {
             try await builder.endCollection(at: date)
             var stored: [TrainingLoad.Sample] = []

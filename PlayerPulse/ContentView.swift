@@ -4,6 +4,7 @@ struct ContentView: View {
     @State private var store = TrainingStore()
     @State private var health = HealthHistoryStore()
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(Appearance.key) private var appearance = Appearance.dark
 
     var body: some View {
         TabView {
@@ -18,7 +19,7 @@ struct ContentView: View {
             }
         }
         .tint(.green)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(appearance.colorScheme)
         // Neue Einheit (z. B. frisch von der Watch) → Historie sofort aktualisieren, nicht erst nach einer Stunde.
         // Erstes Laden der Trainings (nil → ID) nicht: Das übernimmt der parallele Start-Load.
         .onChange(of: store.trainings.first?.id) { old, _ in
@@ -39,6 +40,8 @@ struct ContentView: View {
             WorkoutDisplayStore.shared.flush()
             PitchStore.shared.flush()
             PerformanceTestStore.shared.flush()
+            DashboardLayoutStore.shared.flush()
+            SessionNoteStore.shared.flush()
             await health.authorize() // einmal alle iPhone-Rechte, dann laden Historie und Trainings parallel
             async let history: Void = health.load()
             await store.observe()
@@ -68,12 +71,19 @@ struct DataContainer<Content: View>: View {
     var body: some View {
         // Trainings nicht lesbar, aber Health-Historie da (Schlaf, Herzwerte, Workouts): trotzdem anzeigen.
         if let error = store.errorMessage, health.history.isEmpty {
-            ContentUnavailableView("Health nicht lesbar", systemImage: "exclamationmark.triangle", description: Text(error))
+            ContentUnavailableView {
+                Label("Apple Health nicht lesbar", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(UserMessage.health(error))
+            } actions: {
+                Button("Erneut versuchen") { Task { await store.observe() } }
+                Link("Health-App öffnen", destination: URL(string: "x-apple-health://")!)
+            }
         } else {
             switch DataState.of(trainingsLoaded: store.isLoaded || store.errorMessage != nil, hasTrainings: !store.trainings.isEmpty, historyLoaded: health.isLoaded,
                                 hasHistory: !health.history.isEmpty, hasMatches: !MatchStore.shared.matches.isEmpty) {
             case .loading:
-                ProgressView()
+                ProgressView("Lade Apple-Health-Daten …")
             case .empty:
                 ContentUnavailableView(
                     "Noch keine Daten",

@@ -9,11 +9,17 @@ struct ContentView: View {
         Group {
             switch manager.phase {
             case .idle, .starting: StartView()
+            case .countdown(let type): CountdownView(type: type)
             case .running:
                 if manager.test == nil { LiveView() } else { TestLiveView() }
             case .rating: RatingView()
             case .summary(let summary): SummaryView(summary: summary)
             }
+        }
+        .alert("Nicht gespeichert", isPresented: Binding(get: { manager.notice != nil }, set: { if !$0 { manager.notice = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(manager.notice ?? "")
         }
         .alert("Fehler", isPresented: Binding(get: { manager.errorMessage != nil }, set: { if !$0 { manager.errorMessage = nil } })) {
             Button("OK") {}
@@ -34,7 +40,7 @@ private struct StartView: View {
                 Text("Fußball starten").font(.headline)
                 ForEach(SessionType.allCases) { type in
                     Button {
-                        Task { await manager.start(type) }
+                        manager.prepare(type)
                     } label: {
                         Label(type.title, systemImage: type.symbol)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -65,6 +71,44 @@ private struct StartView: View {
                 showSubmax = false
                 Task { await manager.start(.individual, test: SubmaxProtocol.id) }
             }
+        }
+    }
+}
+
+/// 3 → 2 → 1 → START (E42). Tipp auf die Anzeige startet sofort; Abbrechen hinterlässt kein Workout.
+private struct CountdownView: View {
+    let type: SessionType
+    private let manager = WorkoutManager.shared
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.1)) { context in
+            let stage = manager.countdown?.stage(at: context.date) ?? .go
+            VStack(spacing: 6) {
+                Button {
+                    manager.startNow()
+                } label: {
+                    VStack(spacing: 2) {
+                        Text(Self.text(stage))
+                            .font(.system(size: stage == .go ? 44 : 72, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(stage == .go ? .green : .yellow)
+                            .contentTransition(.numericText(countsDown: true))
+                        Text("\(type.title) · tippen = sofort starten").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Start in \(Self.text(stage)). Tippen startet sofort.")
+                Button("Abbrechen", role: .cancel) { manager.cancelCountdown() }
+                    .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private static func text(_ stage: StartCountdown.Stage) -> String {
+        switch stage {
+        case .count(let value): "\(value)"
+        case .go: "START"
         }
     }
 }

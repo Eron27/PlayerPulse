@@ -424,7 +424,7 @@ struct ShareBar: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.1))
+                Capsule().fill(Color.secondary.opacity(0.2))
                 if share > 0 {
                     Capsule().fill(HeatmapCanvas.color(0.75)).frame(width: max(4, proxy.size.width * min(share, 1)))
                 }

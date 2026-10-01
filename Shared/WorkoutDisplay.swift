@@ -113,3 +113,48 @@ nonisolated extension WorkoutDisplay: Codable {
         try container.encode(pages.map { $0.map(\.rawValue) }, forKey: .pages)
     }
 }
+
+// MARK: Bearbeiten am iPhone (Phase 9.9) – jede Operation liefert einen bereinigten Stand, nie leer.
+
+nonisolated extension WorkoutDisplay {
+    /// Seite, auf der ein Wert steht.
+    func page(of field: WorkoutField) -> Int? {
+        pages.firstIndex { $0.contains(field) }
+    }
+
+    func isFull(_ page: Int) -> Bool {
+        pages.indices.contains(page) && pages[page].count >= Self.maxFieldsPerPage
+    }
+
+    /// Wert ans Ende einer anderen Seite verschieben. Volle oder unbekannte Zielseite → unverändert (nie still verlieren).
+    func moving(_ field: WorkoutField, toPage target: Int) -> WorkoutDisplay {
+        guard let source = page(of: field), source != target, pages.indices.contains(target), !isFull(target) else { return self }
+        var changed = self
+        changed.pages[source].removeAll { $0 == field }
+        changed.pages[target].append(field)
+        return changed.sanitized()
+    }
+
+    /// Seite an eine andere Position; Position 0 ist die Startseite im Training.
+    func movingPage(from source: Int, to destination: Int) -> WorkoutDisplay {
+        guard pages.indices.contains(source), pages.indices.contains(destination), source != destination else { return self }
+        var changed = self
+        let page = changed.pages.remove(at: source)
+        changed.pages.insert(page, at: destination)
+        return changed.sanitized()
+    }
+
+    /// Seite löschen – ihre Werte werden wieder frei. Die letzte Seite bleibt immer.
+    func removingPage(_ index: Int) -> WorkoutDisplay {
+        guard pages.count > 1, pages.indices.contains(index) else { return self }
+        var changed = self
+        changed.pages.remove(at: index)
+        return changed.sanitized()
+    }
+
+    /// Neue Seite mit dem ersten freien Wert (eine leere Seite gäbe es nach dem Bereinigen nicht).
+    func addingPage() -> WorkoutDisplay {
+        guard pages.count < Self.maxPages, let field = unused.first else { return self }
+        return WorkoutDisplay(pages: pages + [[field]]).sanitized()
+    }
+}

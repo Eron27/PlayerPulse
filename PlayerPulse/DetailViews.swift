@@ -1,0 +1,474 @@
+import Charts
+import SwiftUI
+
+/// Alles, was eine Einheiten-Zeile braucht, um ins Detail zu führen (E43) – einmal im Dashboard gebaut.
+struct SessionContext {
+    let sessions: [ActivitySession]
+    /// Persönliche Bestgeschwindigkeit (m/s).
+    let best: Double?
+    let maxHR: Reference<Double>?
+}
+
+/// Eine Einheit als Zeile → Session-Detail.
+struct SessionLinkRow: View {
+    let session: ActivitySession
+    let context: SessionContext
+    /// Rechte Spalte, z. B. „Session-RPE 420“ oder „27,4 km/h“.
+    var trailing: String?
+
+    var body: some View {
+        NavigationLink {
+            SessionDetailView(session: session, best: context.best, maxHR: context.maxHR, others: context.sessions)
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(session.title, systemImage: session.kind.sessionType.symbol).font(.subheadline.weight(.semibold))
+                    Text(session.start.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let trailing { Text(trailing).font(.subheadline.monospacedDigit()) }
+            }
+        }
+    }
+}
+
+// MARK: Bereitschaft
+
+struct ReadinessDetailView: View {
+    let sessions: [ActivitySession]
+    let health: RecoveryData
+    let wellness: [WellnessEntry]
+    let profile: PlayerProfile?
+    @State private var showWellness = false
+
+    var body: some View {
+        let today = Readiness(sessions: sessions, health: health, wellness: wellness, profile: profile)
+        let days = (0..<14).map { offset -> (date: Date, score: Int?) in
+            let date = Calendar.current.date(byAdding: .day, value: -offset, to: .now) ?? .now
+            return (date, Readiness(sessions: sessions, health: health, wellness: wellness, profile: profile, now: date).score)
+        }
+        let todayKey = WellnessEntry.dayKey(.now, calendar: Calendar(identifier: .iso8601))
+        let todayEntry = wellness.first { $0.day == todayKey }
+        List {
+            Section {
+                if let score = today.score, let status = today.status {
+                    HStack(alignment: .firstTextBaseline) {
+                        BigNumber(value: "\(score)")
+                        Text("/ 100").foregroundStyle(.secondary)
+                        Spacer()
+                        ReadinessStatusChip(status: status)
+                    }
+                    .accessibilityElement(children: .combine)
+                    Text(today.headline).font(.subheadline)
+                } else {
+                    EmptyHint(icon: "hourglass", title: "Noch zu wenig Daten für eine Einschätzung",
+                              message: "Es fehlen: \(today.missing.map(\.title).joined(separator: ", ")). Schlaf, Ruhepuls und HRV misst die Apple Watch über Nacht; bewertete Einheiten ergänzen die Belastung.")
+                }
+            } footer: {
+                Text(ScoreExplanation.disclaimer)
+            }
+            if !today.factors.isEmpty {
+                Section("Faktoren") {
+                    ForEach(today.factors, id: \.kind) { factor in
+                        HStack(alignment: .firstTextBaseline) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(factor.title).font(.subheadline.weight(.semibold))
+                                Text(factor.detail).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            RatingChip(rating: factor.rating, title: factor.summary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+            if !today.missing.isEmpty {
+                Section {
+                    ForEach(today.missing, id: \.self) { Text($0.title) }
+                } header: {
+                    Text("Fehlt heute")
+                } footer: {
+                    Text("Fehlende Faktoren zählen nie als schlecht – die übrigen werden anteilig gewichtet.")
+                }
+            }
+            if days.contains(where: { $0.score != nil }) {
+                Section("Letzte 14 Tage") {
+                    Chart(days.filter { $0.score != nil }, id: \.date) { day in
+                        LineMark(x: .value("Tag", day.date, unit: .day), y: .value("Bereitschaft", day.score ?? 0))
+                            .foregroundStyle(.green)
+                        PointMark(x: .value("Tag", day.date, unit: .day), y: .value("Bereitschaft", day.score ?? 0))
+                            .foregroundStyle(.green)
+                    }
+                    .chartYScale(domain: 0...100)
+                    .frame(height: 140)
+                    .accessibilityLabel("Bereitschaft der letzten 14 Tage")
+                    if let trend = Readiness.trend(days.map(\.score)) {
+                        LabeledContent("Trend", value: trend.title)
+                    }
+                }
+            }
+            Section {
+                Button(todayEntry == nil ? "Wellness heute eintragen" : "Wellness heute ändern", systemImage: "face.smiling") { showWellness = true }
+            } footer: {
+                Text("Fünf kurze Fragen (Müdigkeit, Schlafqualität, Muskelkater, Stress, Stimmung) – freiwillig, fließen mit 15 % ein.")
+            }
+        }
+        .navigationTitle("Bereitschaft")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { InfoButton(explanation: Explanations.readiness(today)) }
+        .sheet(isPresented: $showWellness) { WellnessSheet(day: todayKey, existing: todayEntry) }
+    }
+}
+
+struct ReadinessStatusChip: View {
+    let status: Readiness.Status
+
+    var body: some View {
+        switch status {
+        case .good: StatusChip(title: status.title, symbol: "checkmark.circle.fill", color: .green)
+        case .moderate: StatusChip(title: status.title, symbol: "minus.circle.fill", color: .yellow)
+        case .low: StatusChip(title: status.title, symbol: "exclamationmark.triangle.fill", color: .orange)
+        }
+    }
+}
+
+private struct RatingChip: View {
+    let rating: RecoveryFactor.Rating
+    let title: String
+
+    var body: some View {
+        switch rating {
+        case .good: StatusChip(title: title, symbol: "checkmark", color: .green)
+        case .normal: StatusChip(title: title, symbol: "minus", color: .yellow)
+        case .attention: StatusChip(title: title, symbol: "exclamationmark", color: .orange)
+        }
+    }
+}
+
+// MARK: Belastung
+
+struct LoadStatusChip: View {
+    let status: LoadAnalysis.Status?
+
+    var body: some View {
+        switch status {
+        case .recovery: StatusChip(title: "Erholung", symbol: "leaf.fill", color: .blue)
+        case .normal: StatusChip(title: "Normal", symbol: "checkmark.circle.fill", color: .green)
+        case .high: StatusChip(title: "Hohe Belastung", symbol: "exclamationmark.triangle.fill", color: .orange)
+        case nil: StatusChip(title: "Noch kein Status", symbol: "hourglass")
+        }
+    }
+}
+
+struct LoadDetailView: View {
+    let context: SessionContext
+    let available: ClosedRange<Date>
+    @State private var range = HistoryRange.window(.days90)
+
+    private static let weekLabels = ["vor 3 Wo.", "vor 2 Wo.", "vor 1 Wo.", "7 Tage"]
+
+    var body: some View {
+        let load = FootballLoad(sessions: context.sessions)
+        let week = WeekSummary(sessions: context.sessions)
+        List {
+            if let analysis = load.shown {
+                Section {
+                    HStack(alignment: .firstTextBaseline) {
+                        BigNumber(value: Format.load(analysis.acute))
+                        VStack(alignment: .leading) {
+                            Text(analysis.metric.title).font(.headline)
+                            Text("letzte 7 Tage (rollierend)").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    HStack {
+                        LoadStatusChip(status: analysis.status)
+                        if analysis.isProvisional { StatusChip(title: "vorläufig", symbol: "hourglass") }
+                    }
+                    Grid(alignment: .leading) {
+                        GridRow {
+                            Stat(label: "Ø Woche", value: analysis.chronic > 0 ? Format.load(analysis.chronic) : "–")
+                            Stat(label: "7 Tage davor", value: Format.load(analysis.previous))
+                            Stat(label: "Veränderung", value: analysis.change.map { Int(($0 * 100).rounded()).formatted(.number.sign(strategy: .always())) + " %" } ?? "–")
+                        }
+                    }
+                    Text(analysis.explanation).font(.subheadline).foregroundStyle(.secondary)
+                    Chart(Array(analysis.weeklyLoads.enumerated()), id: \.offset) { index, value in
+                        BarMark(x: .value("Woche", Self.weekLabels[index]), y: .value(analysis.metric.title, value))
+                            .foregroundStyle(index == 3 ? Color.green.gradient : Color.gray.opacity(0.5).gradient)
+                            .cornerRadius(4)
+                    }
+                    .frame(height: 140)
+                    .accessibilityLabel("Belastung der letzten 4 Wochen")
+                } footer: {
+                    Text([load.basis, load.supplementaryText].compactMap { $0 }.joined(separator: "\n"))
+                }
+                if analysis.acuteByType.count > 1 && analysis.metric != .minutes {
+                    Section("Davon (7 Tage)") {
+                        ForEach(SessionType.allCases.filter { analysis.acuteByType[$0] != nil }, id: \.self) { type in
+                            LabeledContent(type.title, value: Format.load(analysis.acuteByType[type]))
+                        }
+                    }
+                }
+                Section {
+                    RangePicker(range: $range, available: available)
+                    let weeks = LoadHistory.weekly(context.sessions.filter { $0.kind.isFootball || analysis.metric != .sessionRPE }
+                                                       .compactMap { $0.load(analysis.metric) },
+                                                   in: range.interval())
+                    if weeks.isEmpty {
+                        Text("Keine Einheiten in diesem Zeitraum.").foregroundStyle(.secondary)
+                    } else {
+                        Chart(weeks, id: \.start) { week in
+                            BarMark(x: .value("Woche", week.start, unit: .weekOfYear), y: .value(analysis.metric.title, week.load))
+                                .foregroundStyle(Color.green.gradient)
+                        }
+                        .frame(height: 160)
+                        .accessibilityLabel("\(analysis.metric.title) je Woche, \(range.title)")
+                    }
+                } header: {
+                    Text("Verlauf je Woche")
+                } footer: {
+                    Text("Immer dieselbe Messgröße wie oben (\(analysis.metric.title)) – nie gemischt.")
+                }
+            } else {
+                Section {
+                    EmptyHint(icon: "chart.bar", title: "Noch keine Belastung erfasst",
+                              message: "Fußball-Hauptbelastung ist die Session-RPE: Bewerte nach jeder Einheit, wie anstrengend sie war (RPE × Minuten).")
+                }
+            }
+            Section("Kalenderwoche (Mo–So) · alle Workouts") {
+                Grid(alignment: .leading) {
+                    GridRow {
+                        Stat(label: "Einheiten", value: "\(week.sessions)")
+                        Stat(label: "Zeit", value: Format.minutes(week.duration))
+                        Stat(label: "Distanz", value: Format.km(week.distance))
+                    }
+                }
+                WeekChart(week: week)
+            }
+            let recent = context.sessions.filter { $0.start >= Calendar.current.date(byAdding: .day, value: -LoadAnalysis.days, to: .now) ?? .distantPast }
+            if !recent.isEmpty {
+                Section("Einheiten der letzten \(LoadAnalysis.days) Tage") {
+                    ForEach(recent.reversed()) { session in
+                        SessionLinkRow(session: session, context: context, trailing: Self.trailing(session))
+                    }
+                }
+            }
+        }
+        .navigationTitle("Belastung")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { InfoButton(explanation: Explanations.load(load)) }
+    }
+
+    private static func trailing(_ session: ActivitySession) -> String? {
+        if let rpe = session.load(.sessionRPE) { return "S-RPE \(Format.load(rpe.load))" }
+        if let hr = session.heartRate?.load { return "HF \(Format.load(hr))" }
+        return session.minutes.map { "\(Int($0)) min" }
+    }
+}
+
+struct WeekChart: View {
+    let week: WeekSummary
+
+    var body: some View {
+        Chart(week.days, id: \.date) { day in
+            BarMark(x: .value("Tag", day.date, unit: .day), y: .value("Minuten", day.minutes))
+                .foregroundStyle(.green.gradient)
+                .cornerRadius(4)
+        }
+        .chartXAxis {
+            AxisMarks(values: .stride(by: .day)) { _ in
+                AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true)
+            }
+        }
+        .frame(height: 120)
+        .accessibilityLabel("Trainingsminuten je Tag dieser Kalenderwoche")
+    }
+}
+
+// MARK: Sprints
+
+struct SprintDetailView: View {
+    let context: SessionContext
+    let available: ClosedRange<Date>
+    @State private var range = HistoryRange.window(.all)
+
+    var body: some View {
+        let best = SprintStore.shared.best(sessions: context.sessions)
+        let measured = context.sessions.filter { $0.kind.isFootball && range.contains($0.start) }.compactMap { session -> (session: ActivitySession, speed: Double, accuracy: Double?)? in
+            guard let id = session.workoutID, let entry = SprintStore.shared.current(id), let speed = entry.maxSpeed else { return nil }
+            return (session, speed, entry.medianAccuracy)
+        }
+        List {
+            Section {
+                if let best {
+                    HStack(alignment: .firstTextBaseline) {
+                        BigNumber(value: Format.kmh(best.speed))
+                        Text("km/h · Bestgeschwindigkeit").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Text("erreicht am \(best.date.formatted(date: .abbreviated, time: .omitted))"
+                         + (best.isProvisional ? " · vorläufig, Basis: \(best.sessions) \(best.sessions == 1 ? "Einheit" : "Einheiten") mit GPS" : ""))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    EmptyHint(icon: "location.slash", title: "Noch keine GPS-Geschwindigkeit", message: UserMessage.noGPS)
+                }
+            } footer: {
+                Text("Nur deine eigenen Werte aus der Watch-GPS-Route – keine Profivergleiche.")
+            }
+            if let report = SprintStore.shared.latest {
+                Section("Letzte Einheit mit GPS") { SprintReportView(report: report) }
+            }
+            Section {
+                RangePicker(range: $range, available: available)
+                if measured.isEmpty {
+                    Text("Keine Fußball-Einheit mit GPS-Geschwindigkeit in diesem Zeitraum.").foregroundStyle(.secondary)
+                } else {
+                    Chart(measured, id: \.session.id) { item in
+                        PointMark(x: .value("Datum", item.session.start), y: .value("km/h", item.speed * 3.6))
+                            .foregroundStyle((item.accuracy ?? .infinity) <= RouteQuality.limitedAccuracy ? Color.green : .gray)
+                            .symbol((item.accuracy ?? .infinity) <= RouteQuality.limitedAccuracy ? .circle : .triangle)
+                    }
+                    .frame(height: 160)
+                    .accessibilityLabel("Höchstgeschwindigkeit je Einheit, \(range.title)")
+                }
+            } header: {
+                Text("Höchstgeschwindigkeit je Einheit")
+            } footer: {
+                Text("Kreis: gute GPS-Qualität (Genauigkeit bis 15 m) · Dreieck: eingeschränkt – mit Vorsicht lesen.")
+            }
+            if !measured.isEmpty {
+                Section("Einheiten") {
+                    ForEach(measured.reversed(), id: \.session.id) { item in
+                        SessionLinkRow(session: item.session, context: context, trailing: "\(Format.kmh(item.speed)) km/h")
+                    }
+                }
+            }
+        }
+        .navigationTitle("Sprints")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            InfoButton(explanation: Explanations.sprint)
+            InfoButton(explanation: Explanations.gpsQuality)
+        }
+    }
+}
+
+// MARK: Normalwert
+
+struct BaselineDetailView: View {
+    let sessions: [ActivitySession]
+    let health: HealthHistory
+    let references: AthleteReferences
+    @State private var range = HistoryRange.window(.days90)
+
+    var body: some View {
+        let available = RangePicker.available(sessions: sessions, health: health)
+        let baseline: AthleteBaseline = switch range {
+        case .window(let window): AthleteBaseline(sessions: sessions, health: health, window: window)
+        case .custom(let start, let end): AthleteBaseline(sessions: sessions, health: health, from: start, through: end)
+        }
+        List {
+            Section {
+                RangePicker(range: $range, available: available)
+            } footer: {
+                Text("Eigener Zeitraum: nur zwischen deinen ersten Daten und heute wählbar.")
+            }
+            if baseline.coveredDays == 0 {
+                Section {
+                    EmptyHint(icon: "calendar.badge.exclamationmark", title: "Keine Daten in diesem Zeitraum",
+                              message: "Wähle einen längeren Zeitraum – oder trage die Watch über Nacht, damit Schlaf, Ruhepuls und HRV entstehen.")
+                }
+            } else {
+                Section("Training") {
+                    LabeledContent("Einheiten", value: "\(baseline.sessions)")
+                    LabeledContent("Einheiten/Woche", value: baseline.sessionsPerWeek.map(Self.decimal) ?? "–")
+                    LabeledContent("Minuten/Woche", value: baseline.minutesPerWeek.map { "\(Int($0.rounded()))" } ?? "–")
+                    LabeledContent("Ø Dauer", value: baseline.averageSessionMinutes.map { "\(Int($0.rounded())) min" } ?? "–")
+                    ForEach(HistoricalWorkout.Sport.allCases, id: \.self) { sport in
+                        if let count = baseline.sessionsBySport[sport] { LabeledContent(sport.title, value: "\(count)") }
+                    }
+                    if baseline.months.count > 1 {
+                        Chart(baseline.months, id: \.month) { month in
+                            BarMark(x: .value("Monat", month.month, unit: .month), y: .value("Minuten", month.minutes))
+                                .foregroundStyle(.green.gradient)
+                        }
+                        .frame(height: 120)
+                        .accessibilityLabel("Trainingsminuten je Monat")
+                    }
+                }
+                Section {
+                    LabeledContent("Schlaf", value: baseline.sleep.map { "Ø \(Self.decimal($0.mean)) h (\(Self.decimal($0.low))–\(Self.decimal($0.high)))" } ?? "–")
+                    LabeledContent("Ruhepuls", value: baseline.restingHR.map { "Ø \(Int($0.mean.rounded())) bpm (\(Int($0.low.rounded()))–\(Int($0.high.rounded())))" } ?? "–")
+                    LabeledContent("HRV", value: baseline.hrv.map { "Ø \(Int($0.mean.rounded())) ms" } ?? "–")
+                    LabeledContent("Aktivität", value: baseline.exerciseMinutes.map { "Ø \(Int($0.mean.rounded())) min/Tag" } ?? "–")
+                    if let vo2 = baseline.vo2maxLatest {
+                        LabeledContent("VO₂max", value: Self.decimal(vo2.value) + (baseline.vo2maxChange.map { " (\($0 >= 0 ? "+" : "−")\(Self.decimal(abs($0))))" } ?? ""))
+                    }
+                } header: {
+                    Text("Erholung & Fitness")
+                } footer: {
+                    Text("In Klammern dein üblicher Bereich (10.–90. Perzentil) – erst ab 7 Tagen mit Werten. Basis: \(baseline.coveredDays) Tage, fehlende Tage zählen nicht.")
+                }
+                Section("Referenzwerte") {
+                    LabeledContent("HFmax", value: references.maxHR.map { "\(Int($0.value.rounded())) bpm (\($0.source.title))" } ?? "–")
+                }
+            }
+        }
+        .navigationTitle("Dein Normalwert")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private static func decimal(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(1)))
+    }
+}
+
+// MARK: RPE
+
+struct FeedbackDetailView: View {
+    let context: SessionContext
+
+    var body: some View {
+        let start = Calendar.current.date(byAdding: .day, value: -FeedbackSummary.days, to: .now) ?? .distantPast
+        let football = context.sessions.filter { $0.kind.isFootball && $0.start >= start && $0.start <= .now }
+        let rated = football.filter { $0.rating != nil }
+        List {
+            Section {
+                if rated.isEmpty {
+                    EmptyHint(icon: "hand.raised", title: "Noch keine Bewertungen in 28 Tagen",
+                              message: "Nach dem Training fragt die Uhr nach deiner Einschätzung. Hier kannst du jede Einheit nachträglich bewerten.")
+                } else {
+                    Chart(rated, id: \.id) { session in
+                        PointMark(x: .value("Datum", session.start), y: .value("RPE", session.rating?.rpe ?? 0))
+                            .foregroundStyle(.orange)
+                    }
+                    .chartYScale(domain: 1...10)
+                    .frame(height: 140)
+                    .accessibilityLabel("RPE der Einheiten der letzten 28 Tage")
+                }
+            } footer: {
+                Text("\(rated.count) von \(football.count) Fußballeinheiten bewertet (28 Tage).")
+            }
+            let unrated = football.filter { $0.rating == nil }
+            if !unrated.isEmpty {
+                Section {
+                    ForEach(unrated.reversed()) { SessionLinkRow(session: $0, context: context, trailing: "bewerten") }
+                } header: {
+                    Text("Noch ohne Bewertung")
+                } footer: {
+                    Text("Im Detail einer Einheit über „Ergänzen“ bewerten. Ohne Bewertung fehlt die Session-RPE – sie wird nie geschätzt.")
+                }
+            }
+            if !rated.isEmpty {
+                Section("Bewertet") {
+                    ForEach(rated.reversed()) { session in
+                        SessionLinkRow(session: session, context: context, trailing: session.rating.map { "RPE \($0.rpe)" })
+                    }
+                }
+            }
+        }
+        .navigationTitle("Eigene Einschätzung")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { InfoButton(explanation: Explanations.rpe) }
+    }
+}

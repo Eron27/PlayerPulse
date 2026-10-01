@@ -1,8 +1,164 @@
 import SwiftUI
 
-/// Spielerprofil bearbeiten (E32). Alles freiwillig; gespeichert wird erst mit „Speichern“ – bereinigt, fehlend bleibt leer.
+/// Profil-Tab (Phase 9.9, E43): persönliche Daten und App-Einstellungen getrennt – Profil · Gesundheit & Daten ·
+/// Apple Watch · App. Jede Einstellung genau an einer Stelle.
 struct ProfileView: View {
     let store: TrainingStore
+    let health: HealthHistoryStore
+    @AppStorage(Appearance.key) private var appearance = Appearance.dark
+
+    var body: some View {
+        let profile = ProfileStore.shared.profile
+        NavigationStack {
+            List {
+                Section("Profil") {
+                    NavigationLink {
+                        PlayerProfileForm(health: health)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "person.crop.circle.fill").font(.largeTitle).foregroundStyle(.green).accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(profile?.name ?? "Spielerprofil").font(.headline)
+                                Text(Self.summary(profile)).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                Section {
+                    NavigationLink { HealthDataView(health: health) } label: { Label("Apple Health & Datenquellen", systemImage: "heart.text.square") }
+                } header: {
+                    Text("Gesundheit & Daten")
+                } footer: {
+                    Text("Welche Daten PlayerPulse liest, wie aktuell sie sind und wo du die Freigaben änderst.")
+                }
+                Section("Apple Watch") {
+                    NavigationLink { WorkoutDisplayView() } label: { Label("Workout-Anzeige", systemImage: "applewatch") }
+                    NavigationLink { DiagnosticsView(store: store) } label: { Label("Gerätetest", systemImage: "stethoscope") }
+                }
+                Section {
+                    NavigationLink { DashboardSettingsView() } label: { Label("Übersicht anpassen", systemImage: "slider.horizontal.3") }
+                    Picker(selection: $appearance) {
+                        ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
+                    } label: {
+                        Label("Darstellung", systemImage: "circle.lefthalf.filled")
+                    }
+                    NavigationLink { ExplanationsListView() } label: { Label("Erklärungen der Werte", systemImage: "info.circle") }
+                    NavigationLink {
+                        List { MotionPrototypeSection() }.navigationTitle("Sensor-Prototyp").navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        Label("Experimentell: Sensor-Prototyp", systemImage: "flask")
+                    }
+                } header: {
+                    Text("App")
+                } footer: {
+                    Text("PlayerPulse \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") · Alle Daten bleiben auf deinen Geräten und in Apple Health.")
+                }
+            }
+            .navigationTitle("Profil")
+        }
+    }
+
+    private static func summary(_ profile: PlayerProfile?) -> String {
+        guard let profile, !profile.sanitized().isEmpty else { return "Position, Fuß, Team, Ziele – freiwillig" }
+        let parts = [
+            profile.preferredPosition.map { PlayerProfile.positionTitles[$0] ?? $0 },
+            profile.strongFoot.map { "Fuß: \($0.title)" },
+            profile.team,
+        ].compactMap { $0 }
+        return parts.isEmpty ? "Profil ohne Fußballangaben" : parts.joined(separator: " · ")
+    }
+}
+
+/// Darstellung der App – Dunkel bleibt Standard.
+enum Appearance: String, CaseIterable {
+    case dark, system, light
+
+    static let key = "appearance"
+
+    var title: String {
+        switch self {
+        case .dark: "Dunkel"
+        case .system: "Wie System"
+        case .light: "Hell"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .dark: .dark
+        case .system: nil
+        case .light: .light
+        }
+    }
+}
+
+/// Alle ⓘ-Erklärungen an einem Ort.
+struct ExplanationsListView: View {
+    var body: some View {
+        let explanations: [ScoreExplanation] = [
+            Explanations.readiness(nil), Explanations.load(nil), Explanations.rpe, Explanations.sprint, Explanations.gpsQuality,
+        ] + PerformanceTestType.allCases.filter { $0 != .yoyoIR2 }.map(\.explanation)
+        List(explanations, id: \.title) { explanation in
+            NavigationLink(explanation.title) { ExplanationView(explanation: explanation) }
+        }
+        .navigationTitle("Erklärungen")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Welche Health-Daten PlayerPulse nutzt, wie aktuell sie sind, wo man die Freigaben ändert (E35).
+struct HealthDataView: View {
+    let health: HealthHistoryStore
+
+    var body: some View {
+        let history = health.history
+        let references = AthleteReferences(profile: ProfileStore.shared.profile, health: history, hidden: HiddenWorkouts.shared.hidden)
+        List {
+            Section {
+                if health.loadFailed {
+                    Label(UserMessage.healthLocked, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+                LabeledContent("Stand", value: health.lastLoaded.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "noch nicht geladen")
+            }
+            Section {
+                row("Workouts", count: history.workouts.count, latest: history.workouts.map(\.start).max())
+                row("Schlaf", count: history.sleepHours.count, latest: history.sleepHours.last?.date)
+                row("Ruhepuls", count: history.restingHR.count, latest: history.restingHR.last?.date)
+                row("HRV", count: history.hrv.count, latest: history.hrv.last?.date)
+                row("Cardio-Fitness (VO₂max)", count: history.vo2max.count, latest: history.vo2max.last?.date)
+                row("Trainingsminuten", count: history.exerciseMinutes.count, latest: history.exerciseMinutes.last?.date)
+            } header: {
+                Text("Gelesen aus Apple Health")
+            } footer: {
+                Text("Anzahl Tage bzw. Workouts und letzter Wert. Fehlt etwas, fehlt meist die Freigabe oder die Watch wurde nachts nicht getragen. Geschätzt wird nichts.")
+            }
+            Section("Referenzwerte (wirksam)") {
+                LabeledContent("HFmax", value: references.maxHR.map { "\(Int($0.value.rounded())) bpm · \($0.source.title)" } ?? "–")
+                LabeledContent("Ruhepuls", value: references.restingHR.map { "\(Int($0.value.rounded())) bpm · \($0.source.title)" } ?? "–")
+                LabeledContent("Alter", value: references.age.map { "\($0) Jahre" } ?? "–")
+            }
+            Section {
+                Link(destination: URL(string: "x-apple-health://")!) { Label("Health-App öffnen", systemImage: "arrow.up.forward.app") }
+            } header: {
+                Text("Freigaben")
+            } footer: {
+                Text("In der Health-App: Profil › Apps › PlayerPulse. PlayerPulse schreibt nur eigene Workouts mit Herzfrequenz, Energie, Distanz und GPS-Route.")
+            }
+        }
+        .navigationTitle("Apple Health")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ title: String, count: Int, latest: Date?) -> some View {
+        LabeledContent(title) {
+            Text(count == 0 ? "keine Daten" : "\(count) · zuletzt \(latest?.formatted(date: .abbreviated, time: .omitted) ?? "–")")
+                .foregroundStyle(count == 0 ? .orange : .secondary)
+        }
+    }
+}
+
+/// Spielerprofil bearbeiten (E32). Alles freiwillig; gespeichert wird erst mit „Speichern“ – bereinigt, fehlend bleibt leer.
+struct PlayerProfileForm: View {
     let health: HealthHistoryStore
     @State private var draft = ProfileStore.shared.profile ?? PlayerProfile()
     /// Eingetippter Text der Kommafelder – sonst würde „72,“ beim Tippen sofort zu „72“ und „72,5“ unmöglich.
@@ -13,7 +169,6 @@ struct ProfileView: View {
     var body: some View {
         // Grau im leeren Feld: der Wert, der gerade gilt (Apple Health bzw. gemessene HFmax) – E35.
         let references = AthleteReferences(profile: draft, health: health.history, hidden: HiddenWorkouts.shared.hidden)
-        NavigationStack {
             Form {
                 Section {
                     TextField("Name", text: text(\.name)).focused($focus, equals: "Name")
@@ -64,30 +219,9 @@ struct ProfileView: View {
                 } footer: {
                     Text("HFmax: ein Testwert hier gilt immer – sonst der gemessene Höchstwert deiner Fußball- und Laufeinheiten, sonst 220 − Alter\(references.maxHR.map { " (aktuell \(Int($0.value.rounded())) bpm, \($0.source.title))" } ?? ""). Er gilt für HF-Zonen und die HF-Belastung neuer Einheiten, auch auf der Watch. Ruhepuls und VO₂max aus Apple Health haben Vorrang; eigene Werte sind Rückfall.")
                 }
-                Section {
-                    NavigationLink {
-                        WorkoutDisplayView()
-                    } label: {
-                        Label("Workout-Anzeige auf der Watch", systemImage: "applewatch")
-                    }
-                } header: {
-                    Text("Apple Watch")
-                } footer: {
-                    Text("Welche Werte während des Trainings auf welcher Seite stehen.")
-                }
-                Section {
-                    NavigationLink {
-                        DiagnosticsView(store: store)
-                    } label: {
-                        Label("Watch-Test: letzte Einheiten prüfen", systemImage: "stethoscope")
-                    }
-                } header: {
-                    Text("Gerätetest")
-                } footer: {
-                    Text("Zeigt, ob Workout, Route, GPS-Geschwindigkeit, RPE und Timeline von der Watch angekommen sind.")
-                }
             }
-            .navigationTitle("Profil")
+            .navigationTitle("Spielerprofil")
+            .navigationBarTitleDisplayMode(.inline)
             // Ziffernblock hat keine Eingabetaste und verdeckt die Tab-Leiste: Wischen oder „Fertig“ schließt die Tastatur.
             .scrollDismissesKeyboard(.interactively)
             // Später geladenes Profil (Datei war gesperrt) übernehmen – aber nur, solange nichts ungespeichert bearbeitet ist.
@@ -114,7 +248,6 @@ struct ProfileView: View {
                 }
             }
             .sensoryFeedback(.success, trigger: ProfileStore.shared.profile?.updatedAt)
-        }
     }
 
     /// Geändert gegenüber dem gespeicherten Stand.

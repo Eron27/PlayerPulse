@@ -38,7 +38,6 @@ struct DiagnosticsView: View {
                     }
                 }
             }
-            MotionPrototypeSection()
             Section("Verbindung") {
                 ForEach(Self.connection, id: \.label) { line in
                     LabeledContent(line.label, value: line.value)
@@ -54,6 +53,7 @@ struct DiagnosticsView: View {
             }
         }
         .navigationTitle("Gerätetest")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await loadRoutes() }
         .refreshable { await loadRoutes() }
     }

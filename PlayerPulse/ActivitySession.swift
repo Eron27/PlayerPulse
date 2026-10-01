@@ -103,7 +103,7 @@ nonisolated struct ActivitySession: Identifiable, Equatable {
     /// Aktive Dauer inkl. Aufwärmen (E6); nil = unbekannt (Spiel ohne Uhr ohne Dauerangabe).
     let duration: TimeInterval?
     /// Anzeige: Trainingsart bzw. „Fußball“, „Laufen (drinnen)“, „Spiel ohne Uhr“.
-    let title: String
+    var title: String
     let isIndoor: Bool
     /// m
     let distance: Double?
@@ -217,7 +217,7 @@ nonisolated extension ActivitySession {
     /// - Timelines hängen an der Workout-UUID, sonst am Spiel-Datensatz (auch wenn eine Aufzeichnung das Spiel übernimmt).
     static func merge(trainings: [Training], workouts: [HistoricalWorkout], matches: [MatchRecord],
                       ratings: [UUID: TrainingFeedback], hidden: Set<UUID> = [],
-                      timelines: [UUID: MatchTimeline] = [:]) -> [ActivitySession] {
+                      timelines: [UUID: MatchTimeline] = [:], notes: [UUID: SessionNote] = [:]) -> [ActivitySession] {
         let own = Set(trainings.map(\.id))
         var recordings = trainings.map { ActivitySession(training: $0, rating: ratings[$0.id]) }
             + workouts.filter { $0.source != .playerPulse && !own.contains($0.id) }.map { ActivitySession(workout: $0, rating: ratings[$0.id]) }
@@ -256,7 +256,7 @@ nonisolated extension ActivitySession {
             var session = session
             // Anker wie bei allen Daten pro Einheit (E29): Workout, sonst Spiel-Datensatz – nie die wechselnde session.id allein.
             session.timeline = timelines[session.workoutID ?? session.id] ?? session.matchID.flatMap { timelines[$0] }
-            return session
+            return session.applying(notes[session.id])
         }.sorted { $0.start < $1.start }
     }
 }

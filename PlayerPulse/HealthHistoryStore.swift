@@ -8,6 +8,10 @@ import OSLog
 final class HealthHistoryStore {
     private(set) var history = HealthHistory()
     private(set) var isLoaded = false
+    /// Letztes Laden gescheitert (gesperrt, keine Freigabe) – Leerzustände dürfen dann nicht „keine Daten“ behaupten.
+    private(set) var loadFailed = false
+    /// Stand der Daten für „Gesundheit & Daten“.
+    private(set) var lastLoaded: Date?
 
     /// ponytail: lädt bei jedem Aktivieren (höchstens stündlich, sofort bei Tageswechsel oder neuer Einheit) alles neu;
     /// Anker-Abfragen bzw. zweistufiges Laden, wenn das bei langer Historie messbar langsam wird.
@@ -62,8 +66,11 @@ final class HealthHistoryStore {
                 weight: try await latest(.bodyMass, unit: .gramUnit(with: .kilo))
             )
             loadedAt = .now
+            lastLoaded = loadedAt
+            loadFailed = false
         } catch {
             Log.health.error("Health-Historie nicht lesbar: \(error.localizedDescription, privacy: .public)")
+            loadFailed = true
         }
         isLoaded = true
     }

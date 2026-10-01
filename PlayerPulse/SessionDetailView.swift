@@ -1,3 +1,4 @@
+import Charts
 import HealthKit
 import SwiftUI
 
@@ -18,6 +19,8 @@ struct SessionDetailView: View {
     @State private var pauses: [DateInterval] = []
     @State private var recording: DateInterval?
     @State private var unreadable = false
+    @State private var editing = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
@@ -31,14 +34,28 @@ struct SessionDetailView: View {
                 LabeledContent("Distanz", value: session.distance.map(Format.km) ?? "–")
                 LabeledContent("Kalorien", value: session.energy.map { "\(Int($0)) kcal" } ?? "–")
             }
-            Section("Belastung") {
+            ownSection
+            if let timeline = session.timeline, session.timelineAvailable {
+                // Vor Sprints und Heatmap: Sie erklärt die Trennung von Aufwärmen und Spielzeit.
+                Section("Timeline") {
+                    ForEach(Array(timeline.displayEntries.enumerated()), id: \.offset) { Text($0.element).monospacedDigit() }
+                }
+            }
+            Section {
                 LabeledContent("RPE", value: session.rating.map { "\($0.rpe)/10" } ?? "–")
                 LabeledContent("Session-RPE", value: sessionRPE)
                 LabeledContent("HF-Belastung", value: Format.load(session.heartRate?.load))
+            } header: {
+                HStack {
+                    Text("Belastung")
+                    Spacer()
+                    InfoButton(explanation: Explanations.rpe)
+                }
             }
             Section {
                 LabeledContent("Ø HF", value: Format.bpm(session.heartRate?.average))
                 LabeledContent("Max HF", value: Format.bpm(session.heartRate?.max))
+                heartRateChart
                 zones(maxHR)
             } header: {
                 Text("Herzfrequenz")
@@ -48,22 +65,91 @@ struct SessionDetailView: View {
                 }
             }
             if session.workoutID != nil {
-                Section("GPS & Sprints") { gps }
+                Section {
+                    gps
+                } header: {
+                    HStack {
+                        Text("GPS & Sprints")
+                        Spacer()
+                        InfoButton(explanation: Explanations.sprint)
+                    }
+                }
             }
             if let points, !points.isEmpty, let recording {
                 RouteHeatmapSection(session: session, points: points, pauses: pauses, recording: recording,
                                     others: others.filter { $0.id != session.id && $0.kind.isFootball && $0.workoutID != nil })
                 HalfComparisonSection(session: session, points: points, pauses: pauses, recording: recording)
             }
-            if let timeline = session.timeline, session.timelineAvailable {
-                Section("Timeline") {
-                    ForEach(Array(timeline.displayEntries.enumerated()), id: \.offset) { Text($0.element).monospacedDigit() }
-                }
-            }
         }
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Ergänzen", systemImage: "square.and.pencil") { editing = true }
+            }
+            ToolbarItem(placement: .secondaryAction) {
+                Button("Ausblenden", systemImage: "eye.slash") {
+                    HiddenWorkouts.shared.hide(session.id)
+                    dismiss()
+                }
+            }
+        }
+        .sheet(isPresented: $editing) { SessionEditForm(session: session) }
         .task(id: session.id) { await load() }
+    }
+
+    /// Eigene Angaben (E43) und – bei Spielen – die Spieldaten; Health-Werte bleiben unberührt.
+    @ViewBuilder
+    private var ownSection: some View {
+        let note = SessionNoteStore.shared.notes[session.id]
+        let pitch = PitchStore.shared.pitch(for: session.id)
+        Section {
+            if let football = session.football {
+                if let opponent = football.opponent { LabeledContent("Gegner", value: opponent) }
+                if let goals = football.teamGoals, let conceded = football.goalsConceded {
+                    LabeledContent("Ergebnis", value: "\(goals):\(conceded)" + (football.result.map { " · \($0.title)" } ?? ""))
+                }
+                if let minutes = football.minutesPlayed { LabeledContent("Einsatz", value: "\(minutes) min" + (football.role.map { " · \($0.title)" } ?? "")) }
+                if let position = football.position { LabeledContent("Position", value: Self.position(position)) }
+                if football.goals != nil || football.assists != nil {
+                    LabeledContent("Tore / Vorlagen", value: "\(football.goals ?? 0) / \(football.assists ?? 0)")
+                }
+                if let notes = football.notes, !notes.isEmpty { Text(notes).font(.subheadline) }
+            }
+            if let position = note?.position { LabeledContent("Position", value: Self.position(position)) }
+            if let tags = note?.tags, !tags.isEmpty { LabeledContent("Schwerpunkt", value: tags.map(\.title).joined(separator: ", ")) }
+            if let pitch { LabeledContent("Platz", value: pitch.name.isEmpty ? "Spielfeld" : pitch.name) }
+            if let text = note?.note { Text(text).font(.subheadline) }
+            if session.football == nil && note == nil && pitch == nil {
+                Text(session.kind.isFootball ? "Noch keine eigenen Angaben – über „Ergänzen“ RPE, Schwerpunkt, Position, Platz und Notiz eintragen."
+                                             : "Noch keine eigenen Angaben – über „Ergänzen“ Schwerpunkt und Notiz eintragen.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Deine Angaben")
+        }
+    }
+
+    private static func position(_ code: String) -> String {
+        PlayerProfile.positionTitles[code].map { "\(code) · \($0)" } ?? code
+    }
+
+    /// HF-Verlauf aus den ohnehin geladenen Werten; höchstens ~300 Punkte, damit die Ansicht flüssig bleibt.
+    @ViewBuilder
+    private var heartRateChart: some View {
+        if let heartRates, heartRates.count > 1 {
+            let step = max(1, heartRates.count / 300)
+            let points = stride(from: 0, to: heartRates.count, by: step).map { heartRates[$0] }
+            Chart(points, id: \.date) { point in
+                LineMark(x: .value("Zeit", point.date), y: .value("HF", point.bpm))
+                    .foregroundStyle(.red)
+                    .interpolationMethod(.monotone)
+            }
+            .chartYScale(domain: .automatic(includesZero: false))
+            .frame(height: 140)
+            .accessibilityLabel("Herzfrequenzverlauf, \(Int(heartRates.map(\.bpm).min() ?? 0)) bis \(Int(heartRates.map(\.bpm).max() ?? 0)) bpm")
+        }
     }
 
     private var sessionRPE: String {
@@ -86,9 +172,9 @@ struct SessionDetailView: View {
                     }
                 }
             } else if unreadable {
-                Text("Apple Health nicht lesbar (iPhone entsperren).").foregroundStyle(.secondary)
+                Text(UserMessage.healthLocked).foregroundStyle(.secondary)
             } else {
-                ProgressView()
+                ProgressView("Lade Apple-Health-Daten …")
             }
         } else {
             Text("Keine Zonen: HFmax fehlt – Geburtsdatum in Apple Health oder im Profil eintragen.").foregroundStyle(.secondary)
@@ -99,22 +185,31 @@ struct SessionDetailView: View {
     private var gps: some View {
         if let route {
             if route.isEmpty {
-                Text("Keine Route gespeichert.").foregroundStyle(.secondary)
+                Text(UserMessage.noGPS).foregroundStyle(.secondary)
             } else {
                 let stats = DeviceCheck.RouteStats(samples: route)
-                LabeledContent("Routenpunkte", value: "\(stats.points)")
-                LabeledContent("Mit Geschwindigkeit", value: stats.speedShare.map { "\(Int(($0 * 100).rounded())) %" } ?? "–")
-                LabeledContent("Genauigkeit (Median)", value: stats.medianAccuracy.map { "~\(Int($0.rounded())) m" } ?? "–")
                 if let best, session.kind.isFootball {
                     SprintReportView(report: SprintReport(session: session, samples: route, best: best), showsSession: false)
                 } else {
                     LabeledContent("Höchstgeschwindigkeit", value: SpeedAnalysis(samples: route).maxSpeed.map { "\(Format.kmh($0)) km/h" } ?? "–")
                 }
+                // Technik eingeklappt – eine Zeile GPS-Qualität bleibt sichtbar.
+                DisclosureGroup {
+                    LabeledContent("Routenpunkte", value: "\(stats.points)")
+                    LabeledContent("Mit Geschwindigkeit", value: stats.speedShare.map { "\(Int(($0 * 100).rounded())) %" } ?? "–")
+                    HStack {
+                        Text("Was bedeutet das?")
+                        Spacer()
+                        InfoButton(explanation: Explanations.gpsQuality)
+                    }
+                } label: {
+                    LabeledContent("GPS-Qualität", value: stats.medianAccuracy.map { "Genauigkeit ~\(Int($0.rounded())) m" } ?? "–")
+                }
             }
         } else if unreadable {
-            Text("Apple Health nicht lesbar (iPhone entsperren).").foregroundStyle(.secondary)
+            Text(UserMessage.healthLocked).foregroundStyle(.secondary)
         } else {
-            ProgressView()
+            ProgressView("Lade GPS-Route …")
         }
     }
 

@@ -49,8 +49,7 @@ struct PerformanceDetailView: View {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(current.displayScore.map(String.init) ?? "–")
-                            .font(.system(size: 52, weight: .bold, design: .rounded).monospacedDigit())
+                        BigNumber(value: current.displayScore.map(String.init) ?? "–")
                         Text("/ 100").font(.title3).foregroundStyle(.secondary)
                     }
                     Text("Persönlicher Leistungsindex – gegenüber deinen letzten 12 Monaten").font(.subheadline.bold())

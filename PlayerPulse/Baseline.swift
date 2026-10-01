@@ -43,7 +43,8 @@ nonisolated struct AthleteBaseline {
     static let minimumTrainingDays = 14
     static let minimumRangeDays = 7
 
-    let window: BaselineWindow
+    /// nil = freier Zeitraum (E43).
+    let window: BaselineWindow?
     /// Tage vom ersten Datenpunkt im Fenster bis heute (höchstens die Fensterlänge); 0 ohne Daten.
     let coveredDays: Int
     /// Tage vom ersten WORKOUT im Fenster bis heute – Basis der Raten, damit Zeit ohne Workout-Aufzeichnung nicht verwässert.
@@ -67,10 +68,24 @@ nonisolated struct AthleteBaseline {
     /// `sessions` = alle Einheiten (ActivitySession.merge), `health` = Tagesreihen aus Apple Health.
     init(sessions all: [ActivitySession], health: HealthHistory, window: BaselineWindow,
          now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) {
+        self.init(sessions: all, health: health, window: window, length: window.days, now: now, calendar: calendar)
+    }
+
+    /// Freier Zeitraum (E43): Kalendertage `start` … `end`, beide inklusive. Gerechnet wie ein Fenster, das am Ende-Tag
+    /// endet – Daten danach zählen nicht.
+    init(sessions all: [ActivitySession], health: HealthHistory, from first: Date, through last: Date,
+         calendar: Calendar = Calendar(identifier: .iso8601)) {
+        let start = min(first, last), end = max(first, last)
+        let length = (calendar.dateComponents([.day], from: calendar.startOfDay(for: start), to: calendar.startOfDay(for: end)).day ?? 0) + 1
+        self.init(sessions: all, health: health, window: nil, length: max(1, length), now: end, calendar: calendar)
+    }
+
+    private init(sessions all: [ActivitySession], health: HealthHistory, window: BaselineWindow?, length: Int?,
+                 now: Date, calendar: Calendar) {
         let days = DayCounter(now: now, calendar: calendar)
         let inWindow = { (date: Date) -> Bool in
             guard let age = days.age(date) else { return false } // Zukunft zählt nie
-            return window.days.map { age < $0 } ?? true
+            return length.map { age < $0 } ?? true
         }
         let workouts = all.filter { inWindow($0.start) }
         let series = [health.sleepHours, health.restingHR, health.hrv, health.exerciseMinutes, health.vo2max]
@@ -100,7 +115,7 @@ nonisolated struct AthleteBaseline {
         let vo2max = series[4].sorted { $0.date < $1.date }
         vo2maxLatest = vo2max.last
         let k = min(3, vo2max.count / 2)
-        vo2maxChange = window == .days30 || k == 0 ? nil
+        vo2maxChange = (length ?? .max) <= 30 || k == 0 ? nil
             : vo2max.suffix(k).map(\.value).reduce(0, +) / Double(k) - vo2max.prefix(k).map(\.value).reduce(0, +) / Double(k)
     }
 

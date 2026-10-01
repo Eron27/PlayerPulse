@@ -4,7 +4,7 @@ Native Fußball-App: Apple Watch (Aufzeichnung) + iPhone (Auswertung), Swift/Swi
 Kommunikation, UI-Texte und Kommentare auf Deutsch.
 
 ## Quelle der Wahrheit
-`ARCHITECTURE.md` – Datenschichten, Einheitliches Modell (`ActivitySession`), Entscheidungen E1–E41, Erweiterungsregeln,
+`ARCHITECTURE.md` – Datenschichten, Einheitliches Modell (`ActivitySession`), Entscheidungen E1–E43, Erweiterungsregeln,
 Gerätetest-Checkliste. Vor Änderungen lesen; neue Architekturentscheidungen als nächste E-Nummer eintragen.
 
 ## Aufbau
