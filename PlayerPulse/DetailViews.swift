@@ -196,8 +196,7 @@ struct LoadDetailView: View {
                             .foregroundStyle(index == 3 ? Color.green.gradient : Color.gray.opacity(0.5).gradient)
                             .cornerRadius(4)
                     }
-                    .frame(height: 140)
-                    .accessibilityLabel("Belastung der letzten 4 Wochen")
+                    .chartContainer(.regular, label: "Belastung der letzten 4 Wochen")
                 } footer: {
                     Text([load.basis, load.supplementaryText].compactMap { $0 }.joined(separator: "\n"))
                 }
@@ -220,8 +219,7 @@ struct LoadDetailView: View {
                             BarMark(x: .value("Woche", week.start, unit: .weekOfYear), y: .value(analysis.metric.title, week.load))
                                 .foregroundStyle(Color.green.gradient)
                         }
-                        .frame(height: 160)
-                        .accessibilityLabel("\(analysis.metric.title) je Woche, \(range.title)")
+                        .chartContainer(.large, label: "\(analysis.metric.title) je Woche, \(range.title)")
                     }
                 } header: {
                     Text("Verlauf je Woche")
@@ -327,8 +325,7 @@ struct SprintDetailView: View {
                             .foregroundStyle((item.accuracy ?? .infinity) <= RouteQuality.limitedAccuracy ? Color.green : .gray)
                             .symbol((item.accuracy ?? .infinity) <= RouteQuality.limitedAccuracy ? .circle : .triangle)
                     }
-                    .frame(height: 160)
-                    .accessibilityLabel("Höchstgeschwindigkeit je Einheit, \(range.title)")
+                    .chartContainer(.large, label: "Höchstgeschwindigkeit je Einheit, \(range.title)")
                 }
             } header: {
                 Text("Höchstgeschwindigkeit je Einheit")
@@ -442,8 +439,7 @@ struct FeedbackDetailView: View {
                             .foregroundStyle(.orange)
                     }
                     .chartYScale(domain: 1...10)
-                    .frame(height: 140)
-                    .accessibilityLabel("RPE der Einheiten der letzten 28 Tage")
+                    .chartContainer(.regular, label: "RPE der Einheiten der letzten 28 Tage")
                 }
             } footer: {
                 Text("\(rated.count) von \(football.count) Fußballeinheiten bewertet (28 Tage).")
