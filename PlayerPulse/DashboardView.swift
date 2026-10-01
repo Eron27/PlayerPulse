@@ -43,9 +43,16 @@ struct DashboardView: View {
                         // Nur Bewertungen, deren Workout noch in Apple Health existiert (PlayerPulse + Fußball anderer Apps).
                         FeedbackCard(summary: FeedbackSummary(sessions.compactMap { ratings[$0.id] }))
                         SectionHeader(title: "Leistung")
+                        let tests = Array(PerformanceTestStore.shared.tests.values)
                         PerformanceCard(inputs: .make(sessions: sessions, vo2max: health.history.vo2max, restingHR: health.history.restingHR,
-                                                      sprints: SprintStore.shared),
-                                        age: references.age)
+                                                      sprints: SprintStore.shared, tests: tests),
+                                        age: references.age, sessions: sessions)
+                        NavigationLink {
+                            PerformanceTestsView(sessions: sessions)
+                        } label: {
+                            PerformanceTestsCard(tests: tests)
+                        }
+                        .buttonStyle(.plain)
                         SprintCard(best: sprintBest, report: SprintStore.shared.latest)
                         if health.isLoaded {
                             SectionHeader(title: "Verlauf")
@@ -60,6 +67,10 @@ struct DashboardView: View {
                     // Dieselbe HFmax auf der Watch (Zonen live, HF-Belastung) – E35.
                     .task(id: references.maxHR) { WatchSync.maxHR = references.maxHR }
                     .task(id: sprintBest?.speed) { WatchSync.sprintBest = sprintBest?.speed }
+                    // Submax-Läufe der Watch übernehmen (E40) – neu angekommene Test-Workouts oder beim Start erneut prüfen.
+                    .task(id: store.trainings.filter { $0.session.test != nil }.map(\.id)) {
+                        await PerformanceTestStore.shared.importWatchTests(store.trainings)
+                    }
                 }
             }
             .navigationTitle("PlayerPulse")
@@ -446,13 +457,14 @@ private struct LoadStatus: View {
 private struct PerformanceCard: View {
     let inputs: PerformanceInputs
     let age: Int?
+    let sessions: [ActivitySession]
     @State private var report: PerformanceReport?
 
     var body: some View {
         Group {
             if let report, report.current.score != nil {
                 NavigationLink {
-                    PerformanceDetailView(report: report, age: age)
+                    PerformanceDetailView(report: report, age: age, sessions: sessions)
                 } label: {
                     content(report)
                 }
@@ -494,6 +506,34 @@ private struct PerformanceCard: View {
             Text("50 = dein Übliches · nur mit dir selbst verglichen · kein Alter, keine Gesundheitsaussage")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
+        }
+    }
+}
+
+/// Leistungstests (E40): je Test der letzte vergleichbare Wert mit Veränderung – Details und Erfassung im Hub.
+private struct PerformanceTestsCard: View {
+    let tests: [PerformanceTest]
+
+    var body: some View {
+        let series = TestSeries.make(tests)
+        Card(title: "Leistungstests", icon: "stopwatch") {
+            if series.isEmpty {
+                EmptyHint(icon: "stopwatch", title: "Noch kein Leistungstest",
+                          message: "30-m-Sprint, Submax-Lauf (Start auf der Watch) oder Yo-Yo-Test – standardisiert gemessen, nur mit dir selbst verglichen.")
+            } else {
+                ForEach(PerformanceTestType.allCases) { type in
+                    if let current = series.first(where: { $0.type == type }), let latest = current.latest, let result = latest.result {
+                        HStack(alignment: .firstTextBaseline) {
+                            Label(type.title, systemImage: type.symbol).font(.subheadline)
+                            Spacer()
+                            Text(type.format(result)).font(.headline.monospacedDigit())
+                            if let change = current.previous {
+                                Text(change.assessment.title(for: type)).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

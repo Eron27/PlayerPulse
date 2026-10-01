@@ -6,6 +6,8 @@ import HealthKit
 nonisolated enum PlayerPulseMetadata {
     static let load = "PlayerPulseLoad"
     static let sessionType = "PlayerPulseSessionType"
+    /// Standardisierter Leistungstest (Phase 9, E40), z. B. „submax.v1“ – nur angehängt, alte Workouts haben ihn nicht.
+    static let testProtocol = "PlayerPulseTestProtocol"
 
     /// Von PlayerPulse erstellt: seit Phase 3.5 immer mit Art, davor immer mit Belastung. Einzige Stelle für diese Regel –
     /// sie entscheidet über Quelle „PlayerPulse“ und darüber, ob PlayerPulse ein Workout aus Health löschen darf.

@@ -149,7 +149,7 @@ nonisolated extension ActivitySession {
     init(training: Training, rating: TrainingFeedback?) {
         self.init(
             id: training.id, source: .playerPulse, kind: Kind(training.type), start: training.date, duration: training.duration,
-            title: training.type.title, isIndoor: false,
+            title: training.session.test == SubmaxProtocol.id ? "Submax-Test" : training.type.title, isIndoor: false,
             // Training kennt „nicht gemessen“ nur als 0 – hier wieder als Lücke.
             distance: training.distance > 0 ? training.distance : nil, energy: training.energy > 0 ? training.energy : nil,
             heartRate: training.averageHR == nil && training.maxHR == nil && training.load == nil

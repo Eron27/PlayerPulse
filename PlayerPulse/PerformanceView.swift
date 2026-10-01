@@ -4,7 +4,9 @@ import SwiftUI
 extension PerformanceInputs {
     /// Aus vorhandenen Daten (E39): VO₂max aus Apple Health, Minuten aller Einheiten (merge, E29 – nicht der Trainingsring),
     /// Spitzengeschwindigkeit aus dem Sprint-Cache (nur GPS-Median ≤ 15 m), getragene Tage aus dem Watch-Ruhepuls.
-    static func make(sessions: [ActivitySession], vo2max: [DayValue], restingHR: [DayValue], sprints: SprintStore) -> PerformanceInputs {
+    /// Standardisierte Tests (E40): nur vergleichbare mit dem Label „standardisiert“, je Reihe – sie ersetzen ihren Proxy.
+    static func make(sessions: [ActivitySession], vo2max: [DayValue], restingHR: [DayValue], sprints: SprintStore,
+                     tests: [PerformanceTest] = []) -> PerformanceInputs {
         let measured = sessions.filter { $0.kind.isFootball }.compactMap { session -> (date: Date, speed: Double, accuracy: Double?)? in
             guard let id = session.workoutID, let entry = sprints.current(id), let speed = entry.maxSpeed else { return nil }
             return (session.start, speed, entry.medianAccuracy)
@@ -14,7 +16,13 @@ extension PerformanceInputs {
             training: sessions.compactMap { session in session.minutes.map { TimedValue(date: session.start, value: $0) } },
             topSpeeds: measured.filter { ($0.accuracy ?? .infinity) <= RouteQuality.limitedAccuracy }
                 .map { TimedValue(date: $0.date, value: $0.speed) },
-            wornDays: restingHR.map(\.date)
+            wornDays: restingHR.map(\.date),
+            tests: TestSeries.make(tests.filter { $0.type.factor != nil && $0.quality.level == .standardized }).map { series in
+                TestEvidence(type: series.type, method: series.method, protocolVersion: series.protocolVersion,
+                             results: series.tests.compactMap { test in
+                                 test.result.map { TestEvidence.Result(date: test.date, recorded: test.recordedAt, value: $0) }
+                             })
+            }
         )
     }
 }
@@ -31,6 +39,8 @@ struct PerformanceDetailView: View {
     let report: PerformanceReport
     /// Nur Kontext – fließt nicht ein.
     let age: Int?
+    /// Für die Leistungstests (GPS-Vergleich beim Sprint).
+    var sessions: [ActivitySession] = []
 
     var body: some View {
         let current = report.current
@@ -82,7 +92,8 @@ struct PerformanceDetailView: View {
                     ForEach(PerformanceFactorKind.allCases, id: \.self) { kind in
                         if let stats = report.stats[kind], let now = stats.now {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(kind.title).font(.subheadline.bold())
+                                // Immer die Uhr-/GPS-Werte – Testwerte haben ihren eigenen Verlauf unter Leistungstests.
+                                Text(kind.proxyTitle).font(.subheadline.bold())
                                 Text(Self.yearLine(kind, stats: stats, now: now)).font(.caption)
                                 Text([stats.baseline.map { "Dein Übliches (Median 12 Monate): \(kind.format($0))" },
                                       stats.best.map { "Bestwert 12 Monate: \(kind.format($0))" }].compactMap { $0 }.joined(separator: " · "))
@@ -94,7 +105,7 @@ struct PerformanceDetailView: View {
                 } header: {
                     Text("Entwicklung in echten Werten")
                 } footer: {
-                    Text("Unterschiede innerhalb der Messgenauigkeit gelten als gleich (Cardio-Fitness ±1,5 ml/kg/min, Trainingszeit ±10 %, Spitzengeschwindigkeit ±5 %).")
+                    Text("Unterschiede innerhalb der Messgenauigkeit gelten als gleich (Cardio-Fitness ±3,0 ml/kg/min, Trainingszeit ±10 %, Spitzengeschwindigkeit ±5 %).")
                 }
             }
             Section {
@@ -107,10 +118,15 @@ struct PerformanceDetailView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                NavigationLink {
+                    PerformanceTestsView(sessions: sessions)
+                } label: {
+                    Label("Leistungstests – Sprint, Submax, Yo-Yo", systemImage: "stopwatch")
+                }
             } header: {
                 Text("Faktoren")
             } footer: {
-                Text("Balken: Anteil deiner eigenen Wochen (letzte 52), in denen der Wert niedriger lag – 50 = typisch für dich.")
+                Text("Balken: Anteil deiner eigenen Wochen (letzte 52) bzw. früheren Tests, in denen der Wert niedriger lag – 50 = typisch für dich. Ein standardisierter Test ersetzt die Uhr-Schätzung seines Bereichs, zählt aber nie zusätzlich.")
             }
             Section("Nicht im Index – bewusst") {
                 ForEach(PerformanceIntelligence.excluded, id: \.factor) { item in
@@ -138,6 +154,9 @@ struct PerformanceDetailView: View {
                 DisclosureGroup("Grenzen") {
                     ForEach(explanation.limitations, id: \.self) { Text($0).font(.caption) }
                 }
+                DisclosureGroup("Methode v\(PerformanceIntelligence.methodVersion)") {
+                    ForEach(PerformanceIntelligence.methodChanges, id: \.self) { Text($0).font(.caption) }
+                }
             }
         }
         .navigationTitle("Performance")
@@ -152,13 +171,15 @@ struct PerformanceDetailView: View {
         return "Vor 12 Monaten \(kind.format(old)) → jetzt \(kind.format(now)) (\(word))"
     }
 
+    /// Wochen mit anderen Faktoren oder Quellen (z. B. VO₂max statt Yo-Yo) grau: ein Bruch, kein Trend (E40).
     private var chart: some View {
-        Chart {
+        let sources = report.current.sources
+        return Chart {
             ForEach(report.history.filter { $0.score != nil }, id: \.date) { snapshot in
                 LineMark(x: .value("Woche", snapshot.date), y: .value("Index", snapshot.score ?? 0))
                     .foregroundStyle(.green)
                 PointMark(x: .value("Woche", snapshot.date), y: .value("Index", snapshot.score ?? 0))
-                    .foregroundStyle(.green.opacity(snapshot.confidence == .provisional ? 0.35 : 1))
+                    .foregroundStyle((snapshot.sources == sources ? Color.green : .gray).opacity(snapshot.confidence == .provisional ? 0.35 : 1))
                     .symbolSize(18)
             }
             RuleMark(y: .value("Dein Übliches", 50))
@@ -168,6 +189,13 @@ struct PerformanceDetailView: View {
         .chartYScale(domain: 0...100)
         .frame(height: 160)
         .accessibilityLabel("Wöchentlicher Verlauf des Performance Index")
+        .overlay(alignment: .bottomLeading) {
+            if report.history.contains(where: { $0.score != nil && $0.sources != sources }) {
+                Text("Grau: andere Faktoren oder Quellen – nicht direkt vergleichbar").font(.caption2).foregroundStyle(.secondary)
+                    .offset(y: 18)
+            }
+        }
+        .padding(.bottom, report.history.contains(where: { $0.score != nil && $0.sources != sources }) ? 18 : 0)
     }
 }
 
@@ -190,16 +218,20 @@ private struct FactorRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(factor.kind.title).font(.subheadline.bold())
+                Text(factor.title).font(.subheadline.bold())
                 Spacer()
-                Text(factor.kind.format(factor.value)).font(.subheadline.monospacedDigit())
+                Text(factor.formattedValue).font(.subheadline.monospacedDigit())
             }
             ShareBar(share: factor.percentile / 100)
-            Text("\(PerformanceIntelligence.band(factor.percentile)) · Anteil \(Int((factor.weight * 100).rounded())) % · \(factor.historyWeeks) Vergleichswochen"
+            Text("\(PerformanceIntelligence.band(factor.percentile)) · Anteil \(Int((factor.weight * 100).rounded())) % · \(factor.comparisonTitle)"
                  + (factor.provisional ? " · vorläufig" : ""))
                 .font(.caption)
                 .foregroundStyle(factor.provisional ? .orange : .secondary)
-            Text(factor.kind.measure + " – " + factor.kind.source).font(.caption2).foregroundStyle(.secondary)
+            if factor.source == .proxy {
+                Text(factor.kind.measure + " – " + factor.kind.source).font(.caption2).foregroundStyle(.secondary)
+            } else {
+                Text("Standardisierter Test: " + factor.measure + " – ersetzt hier die Uhr-Schätzung").font(.caption2).foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, 2)
     }

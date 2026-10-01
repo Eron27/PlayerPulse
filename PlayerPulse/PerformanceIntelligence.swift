@@ -16,6 +16,38 @@ nonisolated struct PerformanceInputs: Equatable, Sendable {
     var topSpeeds: [TimedValue] = []
     /// Tage, an denen die Uhr nachweislich getragen wurde (Watch-Ruhepuls) – nur so heißt „0 Minuten“ wirklich „kein Training“.
     var wornDays: [Date] = []
+    /// Standardisierte Testreihen, die einen Proxy ersetzen können (E40) – nur Tests mit dem Label „standardisiert“.
+    var tests: [TestEvidence] = []
+}
+
+/// Eine Reihe standardisierter Tests (gleicher Test, gleiche Protokollversion, gleiche Methode) als Index-Eingabe (E40).
+nonisolated struct TestEvidence: Equatable, Sendable {
+    struct Result: Equatable, Sendable {
+        let date: Date
+        /// Seit wann PlayerPulse den Test kennt – frühere Wochen sehen ihn nicht (keine rückwirkende Umschreibung).
+        let recorded: Date
+        /// In der Einheit des Tests (Sprint s, Yo-Yo m).
+        let value: Double
+    }
+
+    let type: PerformanceTestType
+    let method: TestMethod
+    let protocolVersion: Int
+    let results: [Result]
+}
+
+/// Herkunft eines Faktors (E40): Uhr-/GPS-Proxy oder ein standardisierter Test, der ihn ersetzt.
+nonisolated enum FactorSource: Equatable, Sendable {
+    case proxy
+    case test(type: PerformanceTestType, method: TestMethod, version: Int, date: Date)
+
+    /// Trends vergleichen nur Werte mit derselben Quelle.
+    var key: String {
+        switch self {
+        case .proxy: "proxy"
+        case .test(let type, let method, let version, _): "\(type.rawValue).v\(version).\(method.rawValue)"
+        }
+    }
 }
 
 /// Faktoren des Athletic Performance Index (E39) – je Leistungsbereich genau EIN Signal, damit Korreliertes nicht doppelt
@@ -32,8 +64,9 @@ nonisolated enum PerformanceFactorKind: String, CaseIterable, Sendable {
     }
 
     /// 75 % Leistungsfähigkeit, 25 % Trainingsbasis: Trainingszeit ist eine Eingangs-, keine Leistungsgröße und hängt mit
-    /// den anderen zusammen; Schnelligkeit halb wegen 1-Hz-GPS. Keine validierten Gewichte für Amateurfußball vorhanden –
-    /// bewusst einfache, begründete Setzung, nach 6–12 Monaten Daten prüfen.
+    /// den anderen zusammen; Schnelligkeit halb (1-Hz-GPS). Ein PlayerPulse-Modell, keine wissenschaftlich validierten
+    /// Universalgewichte – bewusst einfache, begründete Setzung, nach 6–12 Monaten Daten prüfen. Ein standardisierter Test
+    /// ersetzt den Proxy mit demselben Gewicht (E40): Das Modell bleibt gleich, mehr oder bessere Daten heben kein Gewicht an.
     var weight: Double {
         switch self {
         case .aerobic: 1
@@ -61,6 +94,15 @@ nonisolated enum PerformanceFactorKind: String, CaseIterable, Sendable {
         }
     }
 
+    /// Name der Uhr-/GPS-Größe – im Rohwert-Verlauf, damit Testwerte nie mit ihr verwechselt werden.
+    var proxyTitle: String {
+        switch self {
+        case .aerobic: "Cardio-Fitness (VO₂max)"
+        case .trainingBase: "Trainingszeit"
+        case .speed: "GPS-Spitzengeschwindigkeit"
+        }
+    }
+
     var source: String {
         switch self {
         case .aerobic: "Apple Health – VO₂max-Schätzung der Apple Watch (aus Outdoor-Geh- und Lauf-Workouts), mind. 3 Werte"
@@ -69,10 +111,13 @@ nonisolated enum PerformanceFactorKind: String, CaseIterable, Sendable {
         }
     }
 
-    /// Innerhalb davon gilt ein Wert als gleich – angelehnt an die kleinste relevante Änderung (Hopkins 2004), eigene Setzung.
+    /// Innerhalb davon gilt ein Wert als gleich – eigene Setzung. Cardio-Fitness seit Methode v2 ±3,0 statt ±1,5: 1,5 war nur
+    /// die kleinste relevante Änderung (Hopkins 2004), keine Rauschgrenze. Apple nennt als Streuung der Schätzung je Nutzer
+    /// Median 1,2 und 90. Perzentil 2,6 ml/kg/min (Whitepaper 2021); Labor-VO₂max schwankt bei Trainierten um ±5,6 %
+    /// (Katch 1982) – docs/performance-evidence.md.
     func tolerance(for value: Double) -> Double {
         switch self {
-        case .aerobic: 1.5
+        case .aerobic: 3.0
         case .trainingBase: max(30, value * 0.1)
         case .speed: value * 0.05
         }
@@ -109,9 +154,30 @@ nonisolated struct PerformanceFactor: Equatable, Sendable {
     let percentile: Double
     /// Wirksamer Anteil am Index nach Neugewichtung (0…1).
     let weight: Double
-    /// Vergleichswerte (Wochen ohne Überlappung mit dem aktuellen Fenster).
+    /// Vergleichswerte: Wochen ohne Überlappung mit dem aktuellen Fenster – bei einem Test die früheren Tests der Reihe.
     let historyWeeks: Int
     let provisional: Bool
+    var source: FactorSource = .proxy
+
+    var formattedValue: String {
+        if case .test(let type, _, _, _) = source { return type.format(value) }
+        return kind.format(value)
+    }
+
+    /// „Ausdauer – Yo-Yo IR1“: anderes Konstrukt als die Uhr-Schätzung, deshalb mit Quelle im Titel.
+    var title: String {
+        if case .test(let type, _, _, _) = source { return "\(kind.title) – \(type.title)" }
+        return kind.title
+    }
+
+    var measure: String {
+        guard case .test(let type, let method, let version, let date) = source else { return kind.measure }
+        return "\(type.title) (\(method.title), Protokoll v\(version)), letzter Test vom \(date.formatted(date: .abbreviated, time: .omitted))"
+    }
+
+    var comparisonTitle: String {
+        source == .proxy ? "\(historyWeeks) Vergleichswochen" : "\(historyWeeks) frühere Tests"
+    }
 }
 
 nonisolated struct PerformanceSnapshot: Equatable, Sendable {
@@ -124,6 +190,11 @@ nonisolated struct PerformanceSnapshot: Equatable, Sendable {
     /// 0…100; nil ohne mindestens zwei Faktoren (davon Ausdauer oder Schnelligkeit).
     let score: Double?
     let confidence: PerformanceConfidence
+    /// Berechnungsmethode (E40) – Trends vergleichen nur Werte derselben Methode.
+    var methodVersion = PerformanceIntelligence.methodVersion
+
+    /// Faktoren samt Quelle – Trends nur bei gleichem Satz (sonst wäre es ein anderer Index).
+    var sources: [String] { factors.map { "\($0.kind.rawValue):\($0.source.key)" }.sorted() }
 
     /// Auf 5 gerundet – feiner wäre Scheingenauigkeit.
     var displayScore: Int? { score.map { Int(($0 / 5).rounded()) * 5 } }
@@ -172,11 +243,12 @@ nonisolated struct PerformanceReport: Equatable, Sendable {
     let history: [PerformanceSnapshot]
     let stats: [PerformanceFactorKind: FactorStats]
 
-    /// Veränderung des Index gegenüber `weeks` Wochen vorher – nur bei gleichem Faktor-Set (sonst wäre es ein anderer Index).
+    /// Veränderung des Index gegenüber `weeks` Wochen vorher – nur bei gleicher Methode und gleichen Faktoren samt Quelle
+    /// (sonst wäre es ein anderer Index; E40).
     func change(weeks: Int) -> Double? {
         guard weeks >= 0, let now = current.score, history.count > weeks else { return nil }
         let then = history[history.count - 1 - weeks]
-        guard let old = then.score, Set(then.factors.map(\.kind)) == Set(current.factors.map(\.kind)) else { return nil }
+        guard let old = then.score, then.methodVersion == current.methodVersion, then.sources == current.sources else { return nil }
         return now - old
     }
 }
@@ -184,6 +256,13 @@ nonisolated struct PerformanceReport: Equatable, Sendable {
 /// Athletic Performance Index (E39): längerfristiges, leistungsbezogenes Profil gegen die EIGENE Historie – keine
 /// Normtabelle, kein Alter, keine medizinische Aussage. Getrennt von der Readiness („Wie bereit bin ich heute?“).
 nonisolated enum PerformanceIntelligence {
+    /// v1 Phase 8; v2 Phase 9 (E40): Cardio-Fitness-Toleranz ±3,0, standardisierte Tests ersetzen ihren Proxy.
+    /// Der ganze Verlauf wird einheitlich mit der aktuellen Methode berechnet – je Woche nur mit den damals bekannten Daten.
+    static let methodVersion = 2
+    static let methodChanges = [
+        "v1 (Phase 8): Cardio-Fitness, Trainingszeit und Spitzengeschwindigkeit gegen die eigene Historie.",
+        "v2 (Phase 9): Toleranz der Cardio-Fitness ±3,0 statt ±1,5 ml/kg/min; standardisierte Tests (30-m-Sprint mit Lichtschranke, Yo-Yo IR1 mit offiziellem Audio) ersetzen den Proxy ihres Bereichs.",
+    ]
     static let historyWeeks = 52
     /// Ab so vielen Vergleichswerten wird ein Faktor gewertet …
     static let minimumHistory = 8
@@ -196,6 +275,12 @@ nonisolated enum PerformanceIntelligence {
     static let wornShare = 0.5
     static let trendThreshold = 10.0
     static let week: TimeInterval = 7 * 86400
+    /// Ein Test ersetzt den Proxy nur, solange er höchstens so alt ist …
+    static let testMaxAge: TimeInterval = 90 * 86400
+    /// … und mindestens so viele frühere Tests derselben Reihe aus den 18 Monaten davor vorliegen; „vorläufig“ unter 5.
+    static let minimumEarlierTests = 3
+    static let reliableEarlierTests = 5
+    static let testLookback: TimeInterval = 548 * 86400
 
     /// Aktueller Stand, Wochenverlauf und Rohwert-Entwicklung; jede Woche nur mit den Daten bis zu diesem Tag (kein Look-ahead).
     static func report(inputs: PerformanceInputs, now: Date = .now) -> PerformanceReport {
@@ -252,9 +337,14 @@ nonisolated enum PerformanceIntelligence {
 
     private static func snapshot(index: Int, grid: [Date], series: [PerformanceFactorKind: [Double?]],
                                  inputs: PerformanceInputs) -> PerformanceSnapshot {
-        var scored: [(kind: PerformanceFactorKind, value: Double, percentile: Double, weeks: Int)] = []
+        var scored: [(kind: PerformanceFactorKind, value: Double, percentile: Double, weeks: Int, provisional: Bool, source: FactorSource)] = []
         var missing: [PerformanceFactorKind: String] = [:]
         for kind in PerformanceFactorKind.allCases {
+            // Standardisierter Test statt Proxy – ersetzt, zählt nie zusätzlich (E40).
+            if let test = testFactor(kind, inputs: inputs, at: grid[index]) {
+                scored.append((kind, test.value, test.percentile, test.earlier, test.earlier < reliableEarlierTests, test.source))
+                continue
+            }
             let values = series[kind] ?? []
             guard let value = values[index] else {
                 missing[kind] = missingReason(kind, inputs: inputs, at: grid[index])
@@ -266,13 +356,14 @@ nonisolated enum PerformanceIntelligence {
                 missing[kind] = "Erst \(history.count) Vergleichswochen – gewertet ab \(minimumHistory) (etwa 3–4 Monate Daten)."
                 continue
             }
-            scored.append((kind, value, percentile(value, among: history, tolerance: kind.tolerance(for: value)), history.count))
+            scored.append((kind, value, percentile(value, among: history, tolerance: kind.tolerance(for: value)), history.count,
+                           history.count < reliableHistory, .proxy))
         }
         let totalWeight = PerformanceFactorKind.allCases.reduce(0) { $0 + $1.weight }
         let usedWeight = scored.reduce(0) { $0 + $1.kind.weight }
         let factors = scored.map {
             PerformanceFactor(kind: $0.kind, value: $0.value, percentile: $0.percentile, weight: $0.kind.weight / usedWeight,
-                              historyWeeks: $0.weeks, provisional: $0.weeks < reliableHistory)
+                              historyWeeks: $0.weeks, provisional: $0.provisional, source: $0.source)
         }
         let kinds = Set(factors.map(\.kind))
         // Mindestens zwei Faktoren, davon eine Leistungsgröße – Trainingszeit allein ist nie ein Leistungsindex.
@@ -281,6 +372,28 @@ nonisolated enum PerformanceIntelligence {
         return PerformanceSnapshot(date: grid[index], factors: factors, missing: missing, coverage: coverage,
                                    score: enough ? factors.reduce(0) { $0 + $1.percentile * $1.weight } : nil,
                                    confidence: confidence(coverage: coverage, factors: factors))
+    }
+
+    /// Standardisierter Test zum Zeitpunkt (E40): letzter bis dahin bekannter Test der Reihe höchstens 90 Tage alt, mindestens
+    /// 3 frühere Tests derselben Reihe aus den 18 Monaten davor – Perzentil gegen diese Tests (Sprintzeit: niedriger = besser),
+    /// innerhalb der kleinsten echten Veränderung als Gleichstand. Mehrere Reihen → die mit dem jüngsten Test.
+    static func testFactor(_ kind: PerformanceFactorKind, inputs: PerformanceInputs, at date: Date)
+        -> (value: Double, percentile: Double, earlier: Int, source: FactorSource)? {
+        let candidates = inputs.tests.filter { $0.type.factor == kind }.compactMap { evidence -> (value: Double, percentile: Double, earlier: Int, source: FactorSource)? in
+            let known = evidence.results.filter { $0.date <= date && $0.recorded <= date && $0.value.isFinite }
+                .sorted { $0.date < $1.date }
+            guard let latest = known.last, date.timeIntervalSince(latest.date) <= testMaxAge else { return nil }
+            let earlier = known.dropLast().filter { latest.date.timeIntervalSince($0.date) <= testLookback }.map(\.value)
+            guard earlier.count >= minimumEarlierTests else { return nil }
+            let sign = evidence.type.higherIsBetter ? 1.0 : -1.0
+            let tolerance = evidence.type.meaningfulChange(at: latest.value, method: evidence.method)
+            return (latest.value, percentile(sign * latest.value, among: earlier.map { sign * $0 }, tolerance: tolerance), earlier.count,
+                    .test(type: evidence.type, method: evidence.method, version: evidence.protocolVersion, date: latest.date))
+        }
+        return candidates.max { a, b in
+            guard case .test(_, _, _, let first) = a.source, case .test(_, _, _, let second) = b.source else { return false }
+            return first < second
+        }
     }
 
     /// Vorläufig: ein Faktor mit weniger als ~6 Monaten Vergleich. Gut: mindestens Ausdauer + ein weiterer Faktor, alle belastbar.
@@ -316,7 +429,8 @@ nonisolated enum PerformanceIntelligence {
         ("Session-RPE / HF-Belastung", "beschreibt dieselbe Trainingsmenge wie die Trainingszeit – würde doppelt zählen"),
         ("Bereitschaft (Readiness)", "beschreibt heute – würde Tagesschwankungen in den Langzeitwert tragen"),
         ("Ø Sprinttempo, Sprintanzahl", "dieselbe Schnelligkeits-Komponente bzw. vom Spielverlauf abhängig"),
-        ("HF-Erholung", "keine standardisierte Messung vorhanden"),
+        ("Submax-Lauf (Belastungs-HF, HF-Erholung)", "eigener Verlauf unter Leistungstests – reagiert auch auf Müdigkeit, Hitze und Flüssigkeit und würde neben der Ausdauer doppelt zählen"),
+        ("Yo-Yo IR2, Sprints mit Handstoppung", "nur eigener Verlauf: IR2 misst stärker die anaerobe Komponente, Handzeiten sind für den Index zu ungenau"),
         ("Performance Age", "Uhr-Schätzwerte (Fehler ~7 ml/kg/min, breite Streuung) mit Altersnormen der Allgemeinbevölkerung ergäben eine Unsicherheit von Jahrzehnten"),
     ]
 
@@ -326,19 +440,22 @@ nonisolated enum PerformanceIntelligence {
         ScoreExplanation(
             title: "Athletic Performance Index – dein persönlicher Leistungsindex",
             meaning: "Im Mittel liegen deine aktuellen Werte höher als in so vielen Prozent deiner eigenen Vergleichswochen der letzten 12 Monate: 50 = dein Übliches, darüber = über deinem Üblichen. Nur mit dir selbst verglichen – nicht zwischen Personen und nicht über die Jahre vergleichbar, weil der Vergleichszeitraum mitwandert. Kein Alter, keine Gesundheitsaussage.",
-            calculation: "Je Faktor wird der aktuelle, geglättete Wert (Fenster 4–8 Wochen) mit deinen eigenen Wochenwerten verglichen, deren Fenster vorher endet (bis 52 Wochen zurück): Anteil der Wochen darunter (0–100); Unterschiede innerhalb der Messgenauigkeit zählen als gleich. Der Index ist der gewichtete Mittelwert – Ausdauer 50 %, Trainingszeit 25 %, Schnelligkeit 25 %. Fehlende Faktoren fallen weg, die übrigen werden anteilig hochgerechnet; ein Index entsteht erst mit mindestens zwei Faktoren, davon Ausdauer oder Schnelligkeit.",
-            used: snapshot.factors.map { "\($0.kind.title): \($0.kind.measure) – \($0.kind.format($0.value))" },
+            calculation: "Je Faktor wird der aktuelle, geglättete Wert (Fenster 4–8 Wochen) mit deinen eigenen Wochenwerten verglichen, deren Fenster vorher endet (bis 52 Wochen zurück): Anteil der Wochen darunter (0–100); Unterschiede innerhalb der Messgenauigkeit zählen als gleich. Der Index ist der gewichtete Mittelwert – Ausdauer 50 %, Trainingszeit 25 %, Schnelligkeit 25 % (ein PlayerPulse-Modell, keine wissenschaftlich validierten Gewichte). Fehlende Faktoren fallen weg, die übrigen werden anteilig hochgerechnet; ein Index entsteht erst mit mindestens zwei Faktoren, davon Ausdauer oder Schnelligkeit. Standardisierte Tests (30-m-Sprint mit Lichtschranke, Yo-Yo IR1 mit offiziellem Audio) ersetzen die Uhr-Schätzung ihres Bereichs, solange der letzte Test höchstens 90 Tage alt ist und mindestens 3 frühere vergleichbare Tests aus 18 Monaten vorliegen – verglichen wird dann mit diesen Tests, das Gewicht bleibt gleich.",
+            used: snapshot.factors.map { "\($0.title): \($0.measure) – \($0.formattedValue)" },
             missing: PerformanceFactorKind.allCases.compactMap { kind in snapshot.missing[kind].map { "\(kind.title): \($0)" } },
             influences: snapshot.factors.sorted { abs($0.percentile - 50) > abs($1.percentile - 50) }.map { factor in
-                "\(factor.kind.title) \(band(factor.percentile)) (höher als in \(Int(factor.percentile.rounded())) % deiner Vergleichswochen, Anteil \(Int((factor.weight * 100).rounded())) %)"
+                "\(factor.title) \(band(factor.percentile)) (höher als in \(Int(factor.percentile.rounded())) % deiner \(factor.source == .proxy ? "Vergleichswochen" : "\(factor.historyWeeks) früheren Tests"), Anteil \(Int((factor.weight * 100).rounded())) %)"
             },
-            dataSources: PerformanceFactorKind.allCases.map { "\($0.title): \($0.source)" },
+            dataSources: PerformanceFactorKind.allCases.map { "\($0.title): \($0.source)" }
+                + ["Leistungstests (ersetzen, zählen nie zusätzlich): 30-m-Sprint mit Lichtschranke → Schnelligkeit, Yo-Yo IR1 mit offiziellem Audio → Ausdauer"],
             fluctuation: "Der Wert bewegt sich, wenn sich deine Cardio-Fitness-Schätzung, deine Trainingszeit der letzten 4 Wochen oder deine Spitzengeschwindigkeit verändern – und weil der Vergleichszeitraum mitwandert: Wer ein Niveau hält, nähert sich wieder 50. Viel Training hebt die Trainingszeit und kann gleichzeitig die heutige Bereitschaft senken – das widerspricht sich nicht. Ein einzelner Tag ändert den Index kaum; Veränderungen unter 10 Punkten gelten als stabil.",
             references: [
                 .init(citation: "Lambe R et al. PLoS One 2025;20(5):e0323741", supports: "Apple-Watch-VO₂max: mittlerer absoluter Fehler ~7 ml/kg/min, breite Streuung – als Absolutwert ungenau"),
                 .init(citation: "Helgerud J et al. Med Sci Sports Exerc 2001;33(11):1925–31", supports: "VO₂max ist bei jungen Fußballern in Wochen trainierbar (Elite-Junioren, Labormessung)"),
                 .init(citation: "Thornton HR et al. Int J Sports Physiol Perform 2019;14(6):698–705", supports: "Angelehnt: Werte gegen die eigene Historie auswerten (individuelle Normen im Athleten-Monitoring)"),
-                .init(citation: "Hopkins WG. Sportscience 2004;8:1–7", supports: "Angelehnt: kleinste relevante Änderung statt Messrauschen"),
+                .init(citation: "Hopkins WG. Sportscience 2004;8:1–7", supports: "Angelehnt: kleinste relevante Änderung – Trainingszeit und Spitzengeschwindigkeit"),
+                .init(citation: "Apple. Using Apple Watch to Estimate Cardio Fitness with VO₂ max. Whitepaper 2021", supports: "Streuung der Schätzung je Nutzer: Median 1,2, 90. Perzentil 2,6 ml/kg/min – Grundlage der Toleranz ±3,0 (eigene Setzung)"),
+                .init(citation: "Katch VL et al. Med Sci Sports Exerc 1982;14(1):21–5", supports: "Labor-VO₂max schwankt bei Trainierten von Test zu Test um bis zu ±5,6 % (5 Personen)"),
                 .init(citation: "Raysmith BP, Drew MK. J Sci Med Sport 2016;19(10):778–83", supports: "Indirekt: verfügbare Trainingswochen hängen mit Leistungsentwicklung zusammen (Elite-Leichtathletik)"),
                 .init(citation: "Jennings D et al. Int J Sports Physiol Perform 2010;5(3):328–41", supports: "1-Hz-GPS ist bei kurzen, schnellen Läufen ungenau – Schnelligkeit mit geringerem Gewicht"),
             ],
@@ -346,8 +463,10 @@ nonisolated enum PerformanceIntelligence {
                 "Nur so gut wie deine Daten: Cardio-Fitness braucht regelmäßige Outdoor-Läufe oder -Gehstrecken mit der Watch, Trainingszeit zählt nur erfasste Einheiten.",
                 "Relativ zu dir selbst: 70 heißt „höher als in 70 % deiner eigenen Vergleichswochen“, nicht „fitter als andere“ und nicht „fitter als vor einem Jahr“ – dafür steht die Entwicklung in echten Einheiten darunter.",
                 "Die Watch schätzt VO₂max nur; der Absolutwert kann deutlich vom Labor abweichen. Dass der eigene Verlauf robuster ist, ist plausibel, aber nicht belegt.",
-                "Sprintwerte stammen aus 1-Hz-GPS und unterschätzen kurze Spitzen; mehr Einheiten bieten mehr Gelegenheiten für hohe Spitzen.",
+                "Ohne Sprinttest stammen Sprintwerte aus 1-Hz-GPS und unterschätzen kurze Spitzen; mehr Einheiten bieten mehr Gelegenheiten für hohe Spitzen.",
+                "Ein Test misst etwas anderes als sein Proxy (Yo-Yo IR1: intermittierende Ausdauer statt VO₂max; 30-m-Zeit: Beschleunigung und Tempo statt GPS-Spitze) – Trends gibt es deshalb nur bei gleicher Quelle.",
                 "Kein Performance Age: Mit Uhr-Schätzwerten und den vorhandenen Altersnormen wäre jede Alterszahl Scheingenauigkeit.",
+                "Methode v\(methodVersion): Der Verlauf wird einheitlich mit dieser Methode berechnet, je Woche nur mit den damals bekannten Daten – nachträglich eingetragene Tests zählen erst ab ihrer Erfassung.",
             ]
         )
     }

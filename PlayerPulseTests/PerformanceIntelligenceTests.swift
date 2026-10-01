@@ -5,6 +5,8 @@ import Testing
 // Phase 8 (E39): Athletic Performance Index – ipsativ gegen die eigene Historie; reine Funktionen, fester Zeitpunkt.
 // „Tag d“ = d Tage vor `now`. Schwellen (Mindestwochen, Versatz, Gewichte) kommen, wo möglich, aus den Konstanten:
 // Die Tests prüfen Regeln – fehlend ≠ schlecht, kein Look-ahead, Neugewichtung, keine Überlappung –, nicht Designzahlen.
+// Phase 9 (E40, Methode v2): Cardio-Fitness-Toleranz ±3,0; standardisierte Tests ersetzen ihren Proxy (nie zusätzlich),
+// Trends nur bei gleicher Methode und gleichen Quellen, Tests erst ab ihrer Erfassung (keine rückwirkende Umschreibung).
 
 private typealias Engine = PerformanceIntelligence
 
@@ -79,6 +81,24 @@ private func until(_ inputs: PerformanceInputs, _ end: Date) -> PerformanceInput
 }
 
 private func isClose(_ value: Double?, _ expected: Double) -> Bool { value.map { abs($0 - expected) < 1e-9 } ?? false }
+
+/// Standardisierte Testreihe als Index-Eingabe (Standardmethode, aktuelle Protokollversion): (Tage zurück, Wert), jeweils am
+/// Testtag erfasst.
+private func evidence(_ type: PerformanceTestType, _ results: [(daysAgo: Int, value: Double)]) -> TestEvidence {
+    TestEvidence(type: type, method: type.methods[0], protocolVersion: type.protocolVersion,
+                 results: results.map { TestEvidence.Result(date: date($0.daysAgo), recorded: date($0.daysAgo), value: $0.value) })
+}
+
+/// Lichtschranken-Sprints: 3 frühere (4,50 / 4,45 / 4,40 s), zuletzt vor `daysAgo` Tagen `time`.
+private func sprints(latest daysAgo: Int = 10, time: Double = 4.20) -> TestEvidence {
+    evidence(.sprint30, [(200, 4.50), (150, 4.45), (100, 4.40), (daysAgo, time)])
+}
+
+private func steady(with tests: [TestEvidence]) -> PerformanceInputs {
+    var inputs = steady()
+    inputs.tests = tests
+    return inputs
+}
 
 // MARK: - Fehlende Daten
 
@@ -362,11 +382,26 @@ struct PerformanceHistoryTests {
 // MARK: - Werte, Ausreißer, Toleranz
 
 struct PerformanceValueTests {
-    @Test func toleranceIsSmallestRelevantChange() {
-        #expect(PerformanceFactorKind.aerobic.tolerance(for: 50) == 1.5)
+    /// Toleranz je Faktor: Cardio-Fitness seit Methode v2 absolut ±3,0 ml/kg/min (Rauschgrenze statt der kleinsten relevanten
+    /// Änderung ±1,5), Trainingszeit 10 % (mind. 30 min), Spitzengeschwindigkeit 5 %.
+    @Test func tolerancePerFactor() {
+        #expect(PerformanceFactorKind.aerobic.tolerance(for: 50) == 3.0)
+        #expect(PerformanceFactorKind.aerobic.tolerance(for: 35) == PerformanceFactorKind.aerobic.tolerance(for: 65))
         #expect(PerformanceFactorKind.trainingBase.tolerance(for: 100) == 30)
         #expect(isClose(PerformanceFactorKind.trainingBase.tolerance(for: 840), 84))
         #expect(isClose(PerformanceFactorKind.speed.tolerance(for: 8), 0.4))
+    }
+
+    /// Cardio-Fitness: Eine Veränderung bis zur Toleranz bewegt den Faktor nicht (Gleichstand, Grenze inklusive), erst darüber
+    /// hinaus – auch +2,0, unter Methode v1 noch eine echte Verbesserung, gilt jetzt als Messrauschen.
+    @Test func vo2maxChangeWithinNoiseCountsAsSame() {
+        let tolerance = PerformanceFactorKind.aerobic.tolerance(for: 50)
+        let cases: [(level: Double, percentile: Double)] = [
+            (52, 50), (50 + tolerance, 50), (50 + tolerance + 0.1, 100), (50 - tolerance, 50), (50 - tolerance - 0.1, 0),
+        ]
+        for (level, percentile) in cases {
+            #expect(evaluate(vo2Step(to: level)).current.factor(.aerobic)?.percentile == percentile, "VO₂max \(level)")
+        }
     }
 
     /// Werte innerhalb der Toleranz zählen halb (Gleichstand) – Messrauschen bewegt nichts; leere Historie → 50.
@@ -519,7 +554,8 @@ struct PerformanceExplanationTests {
     /// Kein Performance Age (bewusst, mit Grund); keine Alters-, Diagnose- oder Krankheitsbegriffe – „Diagnose“ nur im Disclaimer.
     @Test func languageStaysNonMedical() {
         let scenarios = [PerformanceInputs(), steady(), jump(), trend(-1), without(steady(), [.aerobic]),
-                         PerformanceInputs(vo2max: daily(0...20, 50), training: daily(0...20, 30))]
+                         PerformanceInputs(vo2max: daily(0...20, 50), training: daily(0...20, 30)),
+                         steady(with: [sprints(), evidence(.yoyoIR1, [(200, 1000), (150, 1040), (100, 1080), (10, 1400)])])]
         var all = scenarios.flatMap { texts(Engine.explanation(evaluate($0).current)) }
         all += PerformanceFactorKind.allCases.flatMap { [$0.title, $0.measure, $0.source] }
         all += [0.0, 50, 100].map(Engine.band)
@@ -544,5 +580,238 @@ struct PerformanceExplanationTests {
         let reasons = Engine.excluded.map { "\($0.factor) \($0.reason)".lowercased() }
         for term in ["biologisch", "fitnessalter", "diagnos"] { #expect(!reasons.contains { $0.contains(term) }, "\(term)") }
         #expect(!reasons.contains { $0.contains("infekt") })
+    }
+}
+
+// MARK: - Phase 9 (E40): standardisierte Tests im Index
+
+struct PerformanceTestFactorTests {
+    /// Ein Lichtschranken-Sprint mit ≥ 3 früheren Tests ersetzt die GPS-Spitze: gleiche Faktoren, gleiche Gewichte, Quelle Test,
+    /// Perzentil gegen die früheren Tests – nie zusätzlich, kein höheres Gewicht.
+    @Test func sprintTestReplacesSpeedProxy() throws {
+        let proxy = evaluate(steady()).current
+        let current = evaluate(steady(with: [sprints()])).current
+        #expect(current.factors.map(\.kind) == proxy.factors.map(\.kind))
+        #expect(current.factors.map(\.weight) == proxy.factors.map(\.weight))
+        #expect(current.coverage == proxy.coverage)
+
+        let speed = try #require(current.factor(.speed))
+        #expect(speed.source == .test(type: .sprint30, method: .timingGates, version: PerformanceTestType.sprint30.protocolVersion,
+                                      date: date(10)))
+        #expect(speed.value == 4.20)
+        #expect(speed.percentile == 100)
+        #expect(speed.historyWeeks == 3 && speed.provisional)
+        #expect(speed.title == "\(PerformanceFactorKind.speed.title) – \(PerformanceTestType.sprint30.title)")
+        #expect(proxy.factor(.speed)?.source == .proxy && proxy.factor(.speed)?.title == PerformanceFactorKind.speed.title)
+        #expect(current.factor(.aerobic) == proxy.factor(.aerobic))
+        #expect(current.factor(.trainingBase) == proxy.factor(.trainingBase))
+        #expect(isClose(current.score, 0.5 * 50 + 0.25 * 50 + 0.25 * 100))
+        #expect(current.confidence == .provisional)
+    }
+
+    /// Weniger als 3 frühere Tests: Die GPS-Spitze bleibt – der ganze Bericht ist derselbe wie ohne Tests.
+    @Test func tooFewEarlierTestsKeepProxy() {
+        let earlier = (0..<(Engine.minimumEarlierTests - 1)).map { (daysAgo: 200 - 50 * $0, value: 4.5) }
+        let report = evaluate(steady(with: [evidence(.sprint30, earlier + [(daysAgo: 10, value: 4.2)])]))
+        #expect(report == evaluate(steady()))
+        #expect(report.current.factor(.speed)?.source == .proxy)
+    }
+
+    /// Ein Test ersetzt den Proxy nur, solange der letzte höchstens 90 Tage alt ist (Grenze inklusive).
+    @Test func staleTestKeepsProxy() {
+        let maxAge = Int(Engine.testMaxAge / day)
+        #expect(evaluate(steady(with: [sprints(latest: maxAge)])).current.factor(.speed)?.source != .proxy)
+        let stale = evaluate(steady(with: [sprints(latest: maxAge + 1)])).current
+        #expect(stale.factor(.speed)?.source == .proxy)
+        #expect(stale == evaluate(steady()).current)
+    }
+
+    /// Yo-Yo IR1 ersetzt die Cardio-Fitness (mehr Distanz = höheres Perzentil), mit demselben Gewicht; IR2 und Submax nie –
+    /// auch nicht, wenn sie als Eingabe ankämen. Beide Tests zugleich: weiterhin genau drei Faktoren.
+    @Test func yoyoIR1ReplacesAerobicIR2AndSubmaxNever() throws {
+        let distances: [(daysAgo: Int, value: Double)] = [(200, 1000), (150, 1040), (100, 1080), (10, 1400)]
+        let proxy = evaluate(steady()).current
+        let current = evaluate(steady(with: [evidence(.yoyoIR1, distances)])).current
+        let aerobic = try #require(current.factor(.aerobic))
+        #expect(aerobic.source == .test(type: .yoyoIR1, method: .officialAudio, version: PerformanceTestType.yoyoIR1.protocolVersion,
+                                        date: date(10)))
+        #expect(aerobic.value == 1400 && aerobic.percentile == 100)
+        #expect(aerobic.weight == proxy.factor(.aerobic)?.weight)
+        #expect(aerobic.title == "\(PerformanceFactorKind.aerobic.title) – \(PerformanceTestType.yoyoIR1.title)")
+        #expect(current.factors.map(\.kind) == proxy.factors.map(\.kind))
+        #expect(current.factor(.speed) == proxy.factor(.speed))
+        #expect(isClose(current.score, 0.5 * 100 + 0.25 * 50 + 0.25 * 50))
+
+        let both = evaluate(steady(with: [evidence(.yoyoIR1, distances), sprints()])).current
+        #expect(both.factors.map(\.kind) == PerformanceFactorKind.allCases)
+        #expect(both.factors.filter { $0.source != .proxy }.map(\.kind) == [.aerobic, .speed])
+
+        #expect(PerformanceTestType.yoyoIR2.factor == nil && PerformanceTestType.submaxRun.factor == nil)
+        let ir2 = evidence(.yoyoIR2, [(200, 400), (150, 440), (100, 480), (10, 640)])
+        let submax = evidence(.submaxRun, [(200, 168), (150, 165), (100, 162), (10, 150)])
+        #expect(evaluate(steady(with: [ir2, submax])) == evaluate(steady()))
+    }
+
+    /// Sprintzeit: schneller (niedriger) = höheres Perzentil; innerhalb der Testschwelle zählt ein früherer Test als Gleichstand.
+    @Test func fasterSprintRanksHigher() {
+        func percentile(_ results: [(daysAgo: Int, value: Double)]) -> Double? {
+            Engine.testFactor(.speed, inputs: PerformanceInputs(tests: [evidence(.sprint30, results)]), at: now)?.percentile
+        }
+        #expect(percentile([(200, 4.50), (150, 4.45), (100, 4.40), (10, 4.20)]) == 100)
+        #expect(percentile([(200, 4.50), (150, 4.45), (100, 4.40), (10, 4.70)]) == 0)
+        let threshold = PerformanceTestType.sprint30.meaningfulChange(at: 4.45, method: .timingGates)
+        #expect(percentile([(200, 4.45), (150, 4.45), (100, 4.45), (10, 4.45 - threshold / 2)]) == 50)
+    }
+
+    /// Testfaktor „vorläufig“ unter 5 früheren Tests – dann ist der ganze Index vorläufig; ab 5 belastbar.
+    @Test func provisionalBelowFiveEarlierTests() {
+        for earlier in Engine.minimumEarlierTests...(Engine.reliableEarlierTests + 1) {
+            let results = (0..<earlier).map { (daysAgo: 400 - 30 * $0, value: 4.4) } + [(daysAgo: 10, value: 4.3)]
+            let current = evaluate(steady(with: [evidence(.sprint30, results)])).current
+            #expect(current.factor(.speed)?.historyWeeks == earlier, "\(earlier) frühere")
+            #expect(current.factor(.speed)?.provisional == (earlier < Engine.reliableEarlierTests), "\(earlier) frühere")
+            #expect(current.confidence == (earlier < Engine.reliableEarlierTests ? .provisional : .good), "\(earlier) frühere")
+        }
+    }
+
+    /// Frühere Tests zählen nur aus den 18 Monaten vor dem letzten Test (Grenze inklusive).
+    @Test func earlierTestsOnlyFromLookback() {
+        let lookback = Int(Engine.testLookback / day)
+        func replaces(earlierAge age: Int) -> Bool {
+            let results: [(daysAgo: Int, value: Double)] = [(10 + age, 4.5), (10 + age, 4.5), (10 + age, 4.5), (10, 4.3)]
+            return Engine.testFactor(.speed, inputs: PerformanceInputs(tests: [evidence(.sprint30, results)]), at: now) != nil
+        }
+        #expect(replaces(earlierAge: lookback))
+        #expect(!replaces(earlierAge: lookback + 1))
+    }
+
+    /// Über `PerformanceInputs.make` gelangen nur vergleichbare Tests mit dem Label „standardisiert“ und einem Index-Faktor in
+    /// den Index, je Reihe mit Erfassungszeitpunkt: Handzeiten, andere Messungen, Wind, „nicht ausgeruht“, ältere Protokolle,
+    /// Abbrüche, Einzelversuche, Yo-Yo IR2 und Submax nie – die Handzeiten bleiben eigener Verlauf, der Index nutzt die GPS-Spitze.
+    @MainActor @Test func onlyStandardizedTestsReachIndex() throws {
+        func entered(_ type: PerformanceTestType, _ daysAgo: Int, _ value: Double, method: TestMethod? = nil,
+                     _ change: (inout PerformanceTest) -> Void = { _ in }) -> PerformanceTest {
+            var test = PerformanceTest(type: type, date: date(daysAgo), method: method ?? type.methods[0], recordedAt: date(daysAgo))
+            switch type {
+            case .sprint30: test.attempts = [value + 0.1, value]
+            case .submaxRun:
+                test.exerciseHR = value
+                test.recoveryDrop = 30
+            case .yoyoIR1, .yoyoIR2: test.distance = value
+            }
+            change(&test)
+            return test
+        }
+        let days = [200, 150, 100, 10]
+        let excluded = days.flatMap { [entered(.sprint30, $0, 4.3, method: .handTimed), entered(.sprint30, $0, 4.3, method: .other),
+                                       entered(.yoyoIR2, $0, 600), entered(.submaxRun, $0, 160)] }
+            + [entered(.sprint30, 5, 4.0) { $0.wind = .headwind }, entered(.sprint30, 4, 4.0) { $0.rested = false },
+               entered(.sprint30, 3, 4.0) { $0.protocolVersion -= 1 }, entered(.sprint30, 2, 4.0) { $0.completed = false },
+               entered(.sprint30, 1, 4.0) { $0.attempts = [4.0] }, entered(.yoyoIR1, 1, 2000, method: .other)]
+        let sprintStore = SprintStore(fileURL: FileManager.default.temporaryDirectory.appending(path: "PerformanceTestIndex-\(UUID().uuidString).json"),
+                                      read: { _ in [] })
+        func inputs(_ tests: [PerformanceTest]) -> PerformanceInputs {
+            PerformanceInputs.make(sessions: [], vo2max: [], restingHR: [], sprints: sprintStore, tests: tests)
+        }
+        #expect(inputs([]).tests.isEmpty)
+        #expect(inputs(excluded).tests.isEmpty)
+        #expect(evaluate(steady(with: inputs(excluded).tests)).current.factor(.speed)?.source == .proxy)
+
+        let gates = days.map { entered(.sprint30, $0, 4.3) { $0.recordedAt = $0.date.addingTimeInterval(3600) } }
+        let yoyo = days.map { entered(.yoyoIR1, $0, 1200) }
+        let mixed = inputs((excluded + gates + yoyo).shuffled()).tests
+        #expect(mixed.count == 2)
+        let sprintEvidence = try #require(mixed.first { $0.type == .sprint30 })
+        #expect(sprintEvidence == TestEvidence(type: .sprint30, method: .timingGates, protocolVersion: PerformanceTestType.sprint30.protocolVersion,
+                                               results: gates.map { TestEvidence.Result(date: $0.date, recorded: $0.recordedAt, value: 4.3) }))
+        #expect(mixed.first { $0.type == .yoyoIR1 }?.results.map(\.value) == [1200, 1200, 1200, 1200])
+    }
+}
+
+struct PerformanceMethodTests {
+    /// Methode v2: Jeder Wochenwert trägt die aktuelle Methodenversion; jede Version ist in den Methodenänderungen beschrieben.
+    @Test func everySnapshotCarriesMethodVersion() {
+        #expect(Engine.methodVersion == 2)
+        #expect(Engine.methodChanges.count == Engine.methodVersion)
+        let report = evaluate(steady(with: [sprints()]))
+        #expect(report.history.allSatisfy { $0.methodVersion == Engine.methodVersion })
+    }
+
+    /// Trend nur bei gleicher Methode und gleichen Faktor-Quellen: Vor 4 Wochen noch GPS-Spitze (erst 2 frühere Tests), jetzt
+    /// der Sprinttest → kein Vergleich; vor 1 Woche schon derselbe Test → Vergleich. Andere Methodenversion → kein Vergleich.
+    @Test func trendNeedsSameMethodAndSources() {
+        let report = evaluate(steady(with: [sprints(latest: 7)]))
+        let fourWeeksAgo = report.history[report.history.count - 5]
+        #expect(report.current.factor(.speed)?.source != .proxy)
+        #expect(fourWeeksAgo.factor(.speed)?.source == .proxy)
+        #expect(report.current.score != nil && fourWeeksAgo.score != nil)
+        #expect(report.current.sources != fourWeeksAgo.sources)
+        #expect(report.change(weeks: 4) == nil)
+        #expect(report.change(weeks: 1) == 0)
+        #expect(evaluate(steady()).change(weeks: 4) == 0)
+
+        let factor = PerformanceFactor(kind: .aerobic, value: 50, percentile: 60, weight: 1, historyWeeks: 40, provisional: false)
+        let current = PerformanceSnapshot(date: now, factors: [factor], missing: [:], coverage: 1, score: 60, confidence: .good)
+        let sameMethod = PerformanceSnapshot(date: date(7), factors: [factor], missing: [:], coverage: 1, score: 40, confidence: .good)
+        let oldMethod = PerformanceSnapshot(date: date(7), factors: [factor], missing: [:], coverage: 1, score: 40, confidence: .good,
+                                            methodVersion: Engine.methodVersion - 1)
+        #expect(PerformanceReport(current: current, history: [sameMethod, current], stats: [:]).change(weeks: 1) == 20)
+        #expect(PerformanceReport(current: current, history: [oldMethod, current], stats: [:]).change(weeks: 1) == nil)
+    }
+
+    /// Keine rückwirkende Umschreibung: Ein heute nachgetragener Test mit altem Datum ändert keine frühere Woche (gleich wie
+    /// ohne ihn), nur die aktuelle nutzt ihn. Gegenprobe: am Testtag erfasst, nutzen ihn auch die Wochen seitdem.
+    @Test func backdatedTestNeverRewritesEarlierWeeks() {
+        let known = [(300, 4.50), (250, 4.45), (200, 4.40)].map { TestEvidence.Result(date: date($0.0), recorded: date($0.0), value: $0.1) }
+        func inputs(recorded: Date) -> PerformanceInputs {
+            steady(with: [TestEvidence(type: .sprint30, method: .timingGates, protocolVersion: PerformanceTestType.sprint30.protocolVersion,
+                                       results: known + [TestEvidence.Result(date: date(40), recorded: recorded, value: 4.20)])])
+        }
+        let before = evaluate(steady())
+        let backdated = evaluate(inputs(recorded: now))
+        #expect(Array(backdated.history.dropLast()) == Array(before.history.dropLast()))
+        #expect(backdated.stats == before.stats)
+        #expect(before.current.factor(.speed)?.source == .proxy)
+        #expect(backdated.current.factor(.speed)?.source
+                == .test(type: .sprint30, method: .timingGates, version: PerformanceTestType.sprint30.protocolVersion, date: date(40)))
+
+        let onTime = evaluate(inputs(recorded: date(40)))
+        #expect(onTime.history[onTime.history.count - 2].factor(.speed)?.source != .proxy)
+    }
+
+    /// Fehlende oder unbrauchbare Testdaten lassen den Index exakt wie in Phase 8 (nur Proxys): keine Tests, leere Reihe, zu
+    /// wenige frühere, zu alt für den ganzen Verlauf, erst künftig erfasst, ungültige Werte, IR2 und Submax.
+    @Test func unusableTestsLeaveIndexUnchanged() {
+        let phase8 = evaluate(steady())
+        #expect(phase8.current.sources == PerformanceFactorKind.allCases.map { "\($0.rawValue):proxy" }.sorted())
+        let future = now.addingTimeInterval(3600)
+        let unusable = [
+            TestEvidence(type: .sprint30, method: .timingGates, protocolVersion: 1, results: []),
+            evidence(.sprint30, [(150, 4.45), (100, 4.40), (10, 4.20)]),
+            evidence(.sprint30, [(600, 4.50), (550, 4.45), (500, 4.40), (460, 4.20)]),
+            TestEvidence(type: .sprint30, method: .timingGates, protocolVersion: 1,
+                         results: [(200, 4.50), (150, 4.45), (100, 4.40), (10, 4.20)].map {
+                             TestEvidence.Result(date: date($0.0), recorded: future, value: $0.1)
+                         }),
+            evidence(.sprint30, [(200, .nan), (150, .infinity), (100, .nan), (10, 4.20)]),
+            evidence(.yoyoIR2, [(200, 400), (150, 440), (100, 480), (10, 640)]),
+            evidence(.submaxRun, [(200, 168), (150, 165), (100, 162), (10, 150)]),
+        ]
+        #expect(evaluate(steady(with: [])) == phase8)
+        #expect(evaluate(steady(with: unusable)) == phase8)
+    }
+}
+
+// MARK: - Bekannte Fehler (Prove-It, Stand Phase 9 – schlagen fehl, bis behoben)
+
+struct PerformanceIntelligenceKnownIssueTests {
+    /// Erklärung eines Testfaktors: Er wird gegen die früheren Tests der Reihe verglichen (`comparisonTitle`: „3 frühere Tests“),
+    /// die Einflüsse behaupten aber „höher als in 100 % deiner Vergleichswochen“ (`PerformanceIntelligence.explanation`,
+    /// `influences` – Text aus Phase 8, kennt keine Testquelle).
+    @Test func explanationOfTestFactorNamesEarlierTests() throws {
+        let current = evaluate(steady(with: [sprints()])).current
+        let speed = try #require(current.factor(.speed))
+        let line = try #require(Engine.explanation(current).influences.first { $0.hasPrefix(speed.kind.title) })
+        #expect(!line.contains("Vergleichswochen"), "\(line)")
     }
 }

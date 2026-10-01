@@ -9,7 +9,8 @@ struct ContentView: View {
         Group {
             switch manager.phase {
             case .idle, .starting: StartView()
-            case .running: LiveView()
+            case .running:
+                if manager.test == nil { LiveView() } else { TestLiveView() }
             case .rating: RatingView()
             case .summary(let summary): SummaryView(summary: summary)
             }
@@ -24,6 +25,7 @@ struct ContentView: View {
 
 private struct StartView: View {
     private let manager = WorkoutManager.shared
+    @State private var showSubmax = false
 
     var body: some View {
         ScrollView {
@@ -39,12 +41,53 @@ private struct StartView: View {
                     .buttonStyle(.bordered)
                     .tint(type == .training ? .green : .primary)
                 }
+                Text("Leistungstest").font(.headline).padding(.top, 6)
+                Button {
+                    showSubmax = true
+                } label: {
+                    Label("Submax-Lauf", systemImage: "heart.fill")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.bordered)
                 SyncStatus()
                     .padding(.top, 4)
             }
         }
         .disabled(manager.phase.isStarting)
+        .sheet(isPresented: $showSubmax) {
+            SubmaxIntro {
+                showSubmax = false
+                Task { await manager.start(.individual, test: SubmaxProtocol.id) }
+            }
+        }
     }
+}
+
+/// Kurzanleitung vor dem Submax-Lauf (E40) – kein Maximaltest.
+private struct SubmaxIntro: View {
+    let start: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Submax-Lauf").font(.headline)
+                Text("ca. 6 min · locker, kein Maximaltest").font(.caption2).foregroundStyle(.secondary)
+                ForEach(Self.steps, id: \.self) { Text("• " + $0).font(.caption) }
+                Button("Starten", action: start)
+                    .buttonStyle(.bordered)
+                    .tint(.green)
+                    .padding(.top, 4)
+            }
+        }
+    }
+
+    private static let steps = [
+        "2 Hütchen, 20 m mit Maßband abgemessen",
+        "10 s Countdown, dann 5 min hin und her",
+        "Bei jedem Tippen der Uhr am nächsten Hütchen sein (9 km/h)",
+        "Danach sofort hinsetzen und sitzen bleiben, bis die Uhr den Test beendet",
+        "Immer ähnlich: gleicher Ort und Schuhe, ähnliche Tageszeit, ausgeruht (≥ 48 h nach dem Spiel), Uhr fest",
+    ]
 }
 
 /// Gerätetest: Was wartet noch auf die Übertragung ans iPhone? (Ausgang, E10/E30)
@@ -97,7 +140,52 @@ private struct LiveView: View {
     }
 }
 
-/// Sperren, Pause/Fortsetzen, Beenden – getrennt, groß, mit Beschriftung.
+/// Submax-Lauf (E40): links Sperren/Beenden, sonst die Testseite mit Abschnitt, Restzeit und HF.
+private struct TestLiveView: View {
+    @State private var page = 1
+
+    var body: some View {
+        TabView(selection: $page) {
+            ControlsPage { page = 1 }.tag(0)
+            SubmaxPage().tag(1)
+        }
+        .tabViewStyle(.page)
+    }
+}
+
+private struct SubmaxPage: View {
+    private let manager = WorkoutManager.shared
+
+    var body: some View {
+        Ticking { now, dimmed in
+            let stage = SubmaxProtocol.stage(at: now.timeIntervalSince(manager.builder?.startDate ?? now))
+            let info = Self.info(stage)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(info.title).font(.system(size: 13, weight: .bold)).foregroundStyle(.secondary)
+                Text(dimmed ? "\(Int((info.remaining / 60).rounded(.up)))'" : Duration.seconds(info.remaining.rounded(.up)).formatted(.time(pattern: .minuteSecond)))
+                    .font(.system(size: 44, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(info.color)
+                Text(info.detail).font(.system(size: 15, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.8)
+                HStack(spacing: 6) {
+                    Image(systemName: "heart.fill").font(.system(size: 18)).foregroundStyle(.red)
+                    Text(manager.heartRate > 0 ? "\(Int(manager.heartRate))" : "--")
+                        .font(.system(size: 28, weight: .semibold, design: .rounded).monospacedDigit())
+                }
+            }
+        }
+    }
+
+    private static func info(_ stage: SubmaxProtocol.Stage) -> (title: String, remaining: TimeInterval, detail: String, color: Color) {
+        switch stage {
+        case .countdown(let remaining): ("BEREIT MACHEN", remaining, "Am ersten Hütchen aufstellen", .secondary)
+        case .run(let shuttle, let remaining): ("LAUF · 9 KM/H", remaining, "Strecke \(shuttle) – bei jedem Tippen wenden", .yellow)
+        case .recovery(let remaining): ("HINSETZEN · RUHIG", remaining, "Erholung wird gemessen", .green)
+        case .done: ("FERTIG", 0, "Wird gespeichert …", .green)
+        }
+    }
+}
+
+/// Sperren, Pause/Fortsetzen, Beenden – getrennt, groß, mit Beschriftung. Im Test ohne Pause (der Takt läuft weiter).
 private struct ControlsPage: View {
     let showMetrics: () -> Void
     private let manager = WorkoutManager.shared
@@ -110,14 +198,19 @@ private struct ControlsPage: View {
                     WKInterfaceDevice.current().enableWaterLock()
                     showMetrics()
                 }
-                control(manager.isPaused ? "Fortsetzen" : "Pause", manager.isPaused ? "arrow.clockwise" : "pause.fill", .yellow) {
-                    manager.togglePause()
+                if manager.test == nil {
+                    control(manager.isPaused ? "Fortsetzen" : "Pause", manager.isPaused ? "arrow.clockwise" : "pause.fill", .yellow) {
+                        manager.togglePause()
+                    }
                 }
             }
             control("Beenden", "xmark", .red) { confirmEnd = true }
         }
-        .confirmationDialog(manager.timeline == nil ? "Training beenden?" : "Spiel beenden?", isPresented: $confirmEnd) {
-            if manager.timeline?.kickoff != nil {
+        .confirmationDialog(manager.test != nil ? "Test abbrechen?" : manager.timeline == nil ? "Training beenden?" : "Spiel beenden?", isPresented: $confirmEnd) {
+            if manager.test != nil {
+                // Vorzeitig beendet: gespeichert, am iPhone als unvollständig markiert (nicht im Vergleich).
+                Button("Abbrechen & speichern", role: .destructive) { manager.end() }
+            } else if manager.timeline?.kickoff != nil {
                 Button("Abpfiff & speichern", role: .destructive) { manager.endMatch() }
                 // Ausgewechselt, verletzt, abgebrochen: kein falscher Abpfiff in den Daten.
                 Button("Beenden ohne Abpfiff") { manager.end() }
@@ -379,7 +472,17 @@ private struct SummaryView: View {
 
     var body: some View {
         List {
-            Section(summary.type.title) {
+            if summary.isTest {
+                Section("Submax-Lauf") {
+                    LabeledContent("Belastungs-HF", value: Format.bpm(summary.submax?.exerciseHR))
+                    LabeledContent("HF-Erholung", value: summary.submax?.recoveryDrop.map { "\(Int($0.rounded())) bpm" } ?? "–")
+                    Text(summary.submax == nil ? "Zu wenige HF-Werte oder vorzeitig beendet – am iPhone als unvollständig markiert."
+                                               : "Verlauf und Vergleich am iPhone unter Leistungstests.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Section(summary.isTest ? "Workout" : summary.type.title) {
                 LabeledContent("Dauer", value: Format.minutes(summary.duration))
                 LabeledContent("Distanz", value: Format.km(summary.distance))
                 LabeledContent("Ø Tempo", value: summary.averageSpeed.map { Format.kmh($0) + " km/h" } ?? "–")
@@ -390,9 +493,11 @@ private struct SummaryView: View {
                 if let rpe = summary.rpe {
                     LabeledContent("Eigene Einschätzung", value: "\(rpe)/10")
                 }
-                // Gerätetest: Wurde eine Route aufgezeichnet?
-                LabeledContent("GPS", value: summary.gpsAllowed ? (summary.gpsPoints > 0 ? "\(summary.gpsPoints) Punkte" : "keine Punkte")
-                                                                : "keine Berechtigung")
+                // Gerätetest: Wurde eine Route aufgezeichnet? (Tests ohne GPS)
+                if !summary.isTest {
+                    LabeledContent("GPS", value: summary.gpsAllowed ? (summary.gpsPoints > 0 ? "\(summary.gpsPoints) Punkte" : "keine Punkte")
+                                                                    : "keine Berechtigung")
+                }
             }
             if let timeline = summary.timeline, !timeline.displayEntries.isEmpty {
                 Section("Timeline") {

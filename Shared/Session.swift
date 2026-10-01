@@ -36,6 +36,8 @@ nonisolated struct SessionMetadata: Equatable {
     var type: SessionType = .training
     /// HF-basierte Belastung (Edwards-TRIMP). nil = keine HF-Messung – bewusst nicht 0.
     var load: Double?
+    /// Protokoll eines standardisierten Tests (z. B. `SubmaxProtocol.id`); nil = normale Einheit.
+    var test: String? = nil
 }
 
 nonisolated extension SessionMetadata {
@@ -48,7 +50,8 @@ nonisolated extension SessionMetadata {
         let metadata = metadata ?? [:]
         self.init(
             type: (metadata[PlayerPulseMetadata.sessionType] as? String).flatMap(SessionType.init(rawValue:)) ?? .training,
-            load: (metadata[PlayerPulseMetadata.load] as? NSNumber).map(\.doubleValue).flatMap { Self.loadRange.contains($0) ? $0 : nil }
+            load: (metadata[PlayerPulseMetadata.load] as? NSNumber).map(\.doubleValue).flatMap { Self.loadRange.contains($0) ? $0 : nil },
+            test: metadata[PlayerPulseMetadata.testProtocol] as? String
         )
     }
 
@@ -56,6 +59,7 @@ nonisolated extension SessionMetadata {
     var healthKitMetadata: [String: Any] {
         var metadata: [String: Any] = [PlayerPulseMetadata.sessionType: type.rawValue]
         metadata[PlayerPulseMetadata.load] = load
+        metadata[PlayerPulseMetadata.testProtocol] = test
         return metadata
     }
 }

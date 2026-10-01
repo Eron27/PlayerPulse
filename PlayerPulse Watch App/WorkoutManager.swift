@@ -32,6 +32,9 @@ final class WorkoutManager: NSObject {
         let gpsPoints: Int
         let gpsAllowed: Bool
         var rpe: Int?
+        /// Leistungstest (E40): ohne RPE und ohne GPS; Auswertung sofort auf der Uhr, gespeichert am iPhone.
+        var isTest = false
+        var submax: SubmaxResult?
 
         /// m/s; nil ohne Distanz.
         var averageSpeed: Double? { WorkoutManager.averageSpeed(distance: distance, duration: duration) }
@@ -39,6 +42,10 @@ final class WorkoutManager: NSObject {
 
     private(set) var phase = Phase.idle
     private(set) var sessionType = SessionType.training
+    /// Laufender Leistungstest (Protokoll-ID, E40); nil = normale Einheit.
+    private(set) var test: String?
+    private var testTimer: Timer?
+    private var testElapsed: TimeInterval = 0
     private(set) var heartRate: Double = 0
     private(set) var energy: Double = 0
     private(set) var distance: Double = 0
@@ -73,14 +80,15 @@ final class WorkoutManager: NSObject {
     /// Laufende Timeline übersteht einen App-Absturz (recover liest sie zurück).
     private static let timelineKey = "matchTimelineInProgress"
 
-    func start(_ type: SessionType) async {
+    func start(_ type: SessionType, test: String? = nil) async {
         guard case .idle = phase else { return }
         phase = .starting
         sessionType = type
+        self.test = test
         UserDefaults.standard.set(type.rawValue, forKey: PlayerPulseMetadata.sessionType)
         heartRate = 0; energy = 0; distance = 0; load = 0; samples = []
         isPaused = false; currentSpeed = nil; topSpeed = nil; recentSpeeds = []; pauses = []; pausedAt = nil
-        sprints = LiveSprints.best(context: PhoneContext.stored).map(LiveSprints.init(best:))
+        sprints = test == nil ? LiveSprints.best(context: PhoneContext.stored).map(LiveSprints.init(best:)) : nil
         do {
             try await HealthAccess.requestIfNeeded(healthStore)
             maxHRReference = resolveMaxHR()
@@ -93,13 +101,17 @@ final class WorkoutManager: NSObject {
             session.startActivity(with: start)
             try await builder?.beginCollection(at: start)
             // Schon jetzt am Workout speichern: übersteht einen App-Absturz (recover liest sie zurück).
-            try await builder?.addMetadata(SessionMetadata(type: type).healthKitMetadata)
-            if let builder { route.start(for: builder, at: start) }
+            try await builder?.addMetadata(SessionMetadata(type: type, test: test).healthKitMetadata)
+            // Test: kein GPS – der Takt kommt von der Uhr, Sprintzeiten nie aus GPS (E40).
+            if let builder, test == nil { route.start(for: builder, at: start) }
             // Spiel: Workout-Start = Aufwärmbeginn; den Anpfiff setzt erst der Button (E31).
-            setTimeline(type.isMatch ? MatchTimeline(activitySessionID: UUID(), events: [.init(date: start, kind: .warmupStart, source: .watch)]) : nil)
+            setTimeline(type.isMatch && test == nil ? MatchTimeline(activitySessionID: UUID(), events: [.init(date: start, kind: .warmupStart, source: .watch)]) : nil)
+            if test != nil { startTestTimer(from: 0) }
             phase = .running
         } catch {
             errorMessage = error.localizedDescription
+            stopTestTimer()
+            self.test = nil
             setTimeline(nil)
             route.stop()
             session?.end()
@@ -182,17 +194,57 @@ final class WorkoutManager: NSObject {
             let stored = builder?.metadata[PlayerPulseMetadata.sessionType] as? String
                 ?? UserDefaults.standard.string(forKey: PlayerPulseMetadata.sessionType)
             sessionType = stored.flatMap(SessionType.init(rawValue:)) ?? .training
+            test = builder?.metadata[PlayerPulseMetadata.testProtocol] as? String
             // Bis zum Absturz erfasste Spielzeitpunkte weiterführen.
             let saved = UserDefaults.standard.data(forKey: Self.timelineKey).flatMap { try? JSONDecoder().decode(MatchTimeline.self, from: $0) }
             // Absturz vor dem ersten Speichern: Aufwärmbeginn = Workout-Start, wie beim normalen Start (Anpfiff unbekannt).
             let started = builder?.startDate.map { MatchTimeline(activitySessionID: UUID(), events: [.init(date: $0, kind: .warmupStart, source: .watch)]) }
-            setTimeline(sessionType.isMatch ? saved ?? started : nil)
+            setTimeline(sessionType.isMatch && test == nil ? saved ?? started : nil)
             // Route weiterführen: seriesBuilder liefert vermutlich die bestehende Route (auf dem Gerät prüfen).
-            if let builder { route.start(for: builder, at: .now) }
+            if let builder, test == nil { route.start(for: builder, at: .now) }
+            if test != nil {
+                sprints = nil
+                // Takt ab jetzt weiter – verpasste Signale nicht nachholen.
+                startTestTimer(from: builder?.startDate.map { Date.now.timeIntervalSince($0) } ?? 0)
+            }
             phase = .running
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Takt des Submax-Laufs (E40): 3-2-1, Start, jede Wende (alle 8 s), Laufende; nach der Erholungsminute endet das Workout
+    /// von selbst. Zeitbasis ist der Workout-Start – derselbe Bezug wie die Auswertung, der Takt driftet nicht.
+    private func startTestTimer(from elapsed: TimeInterval) {
+        testElapsed = elapsed
+        testTimer?.invalidate()
+        testTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tickTest() }
+        }
+    }
+
+    private func stopTestTimer() {
+        testTimer?.invalidate()
+        testTimer = nil
+    }
+
+    private func tickTest() {
+        guard let start = builder?.startDate else { return }
+        let elapsed = Date.now.timeIntervalSince(start)
+        let device = WKInterfaceDevice.current()
+        for signal in SubmaxProtocol.signals(after: testElapsed, upTo: elapsed) {
+            switch signal {
+            case .countdownTick: device.play(.click)
+            case .runStart: device.play(.start)
+            case .turn: device.play(.directionUp)
+            case .runEnd: device.play(.stop)
+            case .finished:
+                device.play(.success)
+                stopTestTimer()
+                end()
+            }
+        }
+        testElapsed = max(testElapsed, elapsed) // Uhrzeit springt zurück → Signale nicht doppelt
     }
 
     private func setTimeline(_ timeline: MatchTimeline?) {
@@ -274,6 +326,7 @@ final class WorkoutManager: NSObject {
     private func finish(at date: Date) async {
         guard let builder else { return }
         route.stop()
+        stopTestTimer()
         do {
             try await builder.endCollection(at: date)
             var stored: [TrainingLoad.Sample] = []
@@ -285,7 +338,7 @@ final class WorkoutManager: NSObject {
             }
             // Ganz ohne HF-Messung keine Belastung schreiben: nil statt 0, damit „nicht gemessen“ erkennbar bleibt.
             let finalLoad = stored.isEmpty && samples.isEmpty ? nil : load.rounded()
-            try await builder.addMetadata(SessionMetadata(type: sessionType, load: finalLoad).healthKitMetadata)
+            try await builder.addMetadata(SessionMetadata(type: sessionType, load: finalLoad, test: test).healthKitMetadata)
             let workout = try await builder.finishWorkout()
             let hr = builder.statistics(for: HKQuantityType(.heartRate))
             let summary = Summary(
@@ -300,19 +353,25 @@ final class WorkoutManager: NSObject {
                 load: finalLoad,
                 timeline: timeline,
                 gpsPoints: route.pointCount,
-                gpsAllowed: route.isAuthorized
+                gpsAllowed: route.isAuthorized,
+                isTest: test != nil,
+                // Dieselbe Auswertung wie am iPhone (Shared) – dort wird aus Apple Health gespeichert.
+                submax: test == SubmaxProtocol.id
+                    ? SubmaxAnalysis.analyze(samples: (stored.isEmpty ? samples : stored).map { ($0.date, $0.bpm) }, start: builder.startDate ?? date)
+                    : nil
             )
             // Timeline an die Einheit hängen (Workout-UUID) und wie die RPE über den Ausgang ans iPhone.
             if let timeline, let workoutID = workout?.uuid {
                 Outboxes.timeline.send(MatchTimeline(id: timeline.id, activitySessionID: workoutID, events: timeline.events))
             }
-            // Ohne Workout-ID ließe sich eine Bewertung nicht zuordnen – dann direkt zur Zusammenfassung.
-            phase = summary.workoutID == nil ? .summary(summary) : .rating(summary)
+            // Ohne Workout-ID ließe sich eine Bewertung nicht zuordnen – dann direkt zur Zusammenfassung. Tests ohne RPE.
+            phase = summary.workoutID == nil || summary.isTest ? .summary(summary) : .rating(summary)
         } catch {
             errorMessage = "Training konnte nicht gespeichert werden: \(error.localizedDescription)"
             phase = .idle
         }
         setTimeline(nil)
+        test = nil
         session = nil
         self.builder = nil
     }

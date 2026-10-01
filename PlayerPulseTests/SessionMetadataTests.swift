@@ -110,6 +110,32 @@ struct SessionMetadataTests {
         #expect(SessionMetadata(healthKit: encoded) == Self.full)
         #expect(try SessionMetadata(healthKit: stored(encoded)) == Self.full)
     }
+
+    /// Phase 9 (E40): Testprotokoll am Workout – nur angehängt. Schlüssel und Rohwert stehen dauerhaft in Apple Health,
+    /// geschrieben als Text (HealthKit nimmt nur NSString/NSNumber).
+    @Test func testProtocolSurvivesRoundTrip() throws {
+        #expect(Key.testProtocol == "PlayerPulseTestProtocol")
+        #expect(SubmaxProtocol.id == "submax.v1")
+        let submax = SessionMetadata(type: .individual, load: 14.5, test: SubmaxProtocol.id)
+        let encoded = submax.healthKitMetadata
+        #expect(Set(encoded.keys) == [Key.sessionType, Key.load, Key.testProtocol])
+        #expect(encoded[Key.testProtocol] as? String == SubmaxProtocol.id)
+        for (key, value) in encoded {
+            let valueType = type(of: value)
+            #expect(valueType == String.self || valueType == Int.self || valueType == Double.self, "\(key): \(valueType)")
+        }
+        #expect(SessionMetadata(healthKit: encoded) == submax)
+        #expect(try SessionMetadata(healthKit: stored(encoded)) == submax)
+    }
+
+    /// Workouts vor Phase 9 (ohne Schlüssel) und normale Einheiten sind kein Test; ein Nicht-Text wird ignoriert.
+    @Test func workoutsWithoutTestProtocolAreNoTest() {
+        #expect(SessionMetadata(healthKit: ["PlayerPulseTitle": "Dienstagstraining", Key.load: NSNumber(value: 312.0)]).test == nil)
+        #expect(SessionMetadata(healthKit: [Key.sessionType: "match", Key.load: NSNumber(value: 250.0)]).test == nil)
+        #expect(SessionMetadata(healthKit: nil).test == nil)
+        #expect(SessionMetadata(healthKit: [Key.testProtocol: NSNumber(value: 1)]).test == nil)
+        #expect(SessionMetadata(type: .match, load: 200).healthKitMetadata[Key.testProtocol] == nil)
+    }
 }
 
 /// Welche Health-Rechte die App anfragt. Watch und iPhone fragen denselben Satz an: Wer zuerst fragt, deckt beide ab.
