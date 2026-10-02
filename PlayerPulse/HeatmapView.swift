@@ -158,7 +158,7 @@ struct RouteHeatmapSection: View {
                         }
                 }
             } else {
-                ProgressView()
+                LoadingState(text: "Lade GPS-Route …")
             }
         } header: {
             Text("Heatmap & Laufspur")
@@ -586,7 +586,7 @@ struct HalfComparisonSection: View {
                     } else if let comparison {
                         halves(comparison, pitch: pitch)
                     } else {
-                        ProgressView()
+                        LoadingState(text: "Lade GPS-Route …")
                     }
                 }
                 .task(id: Key(pitch: pitch, attack: attack)) {

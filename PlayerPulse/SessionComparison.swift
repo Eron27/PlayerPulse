@@ -130,7 +130,7 @@ struct SessionComparisonView: View {
             } else if loaded {
                 Text("Keine Route oder kein Spielfeld").font(.caption).foregroundStyle(.secondary).frame(minHeight: 120)
             } else {
-                ProgressView().frame(minHeight: 120)
+                LoadingState(text: "Lade Vergleichseinheit …").frame(minHeight: 120)
             }
         }
         .frame(maxWidth: .infinity)
