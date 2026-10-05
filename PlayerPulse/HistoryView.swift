@@ -130,6 +130,14 @@ struct HistoryView: View {
                     }
                 } else {
                     List {
+                        // Tab „Training“ (Phase 12.2): Belastung und Kalenderwoche fest erreichbar, unabhängig von „Heute“.
+                        Section {
+                            NavigationLink {
+                                LoadDetailView(context: context, available: RangePicker.available(sessions: visible, health: health.history))
+                            } label: {
+                                Label("Belastung & Kalenderwoche", systemImage: "chart.bar.fill")
+                            }
+                        }
                         if filter.isActive || rangeActive {
                             Section {
                                 HStack {
@@ -177,7 +185,7 @@ struct HistoryView: View {
                     .searchable(text: $filter.query, prompt: "Gegner, Notiz, Position, Schwerpunkt …")
                 }
             }
-            .navigationTitle("Historie")
+            .navigationTitle("Training")
             .navigationDestination(for: UUID.self) { id in
                 if let session = all.first(where: { $0.id == id }) {
                     SessionDetailView(session: session, best: context.best, maxHR: context.maxHR, others: visible)

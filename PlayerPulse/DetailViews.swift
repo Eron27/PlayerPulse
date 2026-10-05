@@ -315,7 +315,7 @@ struct RecoveryFactorDetailView: View {
 
 /// Ein Bereitschaftsfaktor: Symbol, Name, Status – darunter Wert und Vergleich mit dem eigenen Normalwert (Text aus der
 /// bestehenden Bewertung, nichts neu berechnet). Fehlt er heute, steht er trotzdem an seinem Platz.
-private struct ReadinessFactorRow: View {
+struct ReadinessFactorRow: View {
     let kind: RecoveryFactor.Kind
     let factor: RecoveryFactor?
 
@@ -368,15 +368,30 @@ extension RecoveryFactor.Kind {
     }
 }
 
+/// Bereitschaft → Statusstufe und Symbol – eine Stelle für Chip und Hero (nur Darstellung).
+extension Readiness.Status {
+    var level: StatusLevel {
+        switch self {
+        case .good: .good
+        case .moderate: .moderate
+        case .low: .attention
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .good: "checkmark.circle.fill"
+        case .moderate: "minus.circle.fill"
+        case .low: "exclamationmark.triangle.fill"
+        }
+    }
+}
+
 struct ReadinessStatusChip: View {
     let status: Readiness.Status
 
     var body: some View {
-        switch status {
-        case .good: StatusChip(status: .good, title: status.title, symbol: "checkmark.circle.fill")
-        case .moderate: StatusChip(status: .moderate, title: status.title, symbol: "minus.circle.fill")
-        case .low: StatusChip(status: .attention, title: status.title, symbol: "exclamationmark.triangle.fill")
-        }
+        StatusChip(status: status.level, title: status.title, symbol: status.symbol)
     }
 }
 

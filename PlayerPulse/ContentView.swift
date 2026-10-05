@@ -7,12 +7,16 @@ struct ContentView: View {
     @AppStorage(Appearance.key) private var appearance = Appearance.dark
 
     var body: some View {
+        // Vier Bereiche (Phase 12.2, E51): Heute · Training · Leistung · Profil.
         TabView {
-            Tab("Übersicht", systemImage: "gauge.with.dots.needle.67percent") {
+            Tab("Heute", systemImage: "sun.max") {
                 DashboardView(store: store, health: health)
             }
-            Tab("Historie", systemImage: "list.bullet") {
+            Tab("Training", systemImage: "figure.soccer") {
                 HistoryView(store: store, health: health)
+            }
+            Tab("Leistung", systemImage: "chart.line.uptrend.xyaxis") {
+                PerformanceHubView(store: store, health: health)
             }
             Tab("Profil", systemImage: "person.crop.circle") {
                 ProfileView(store: store, health: health)

@@ -56,7 +56,8 @@ struct Card<Content: View>: View {
             CardHeader(title: title, icon: icon, tint: tint, context: context, showsChevron: showsChevron)
             content
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // Kacheln füllen die Höhe ihrer Reihe – nebeneinander gleich hoch (die Reihe begrenzt per fixedSize).
+        .frame(maxWidth: .infinity, maxHeight: style == .tile ? .infinity : nil, alignment: .topLeading)
         .padding(style.padding)
         .background(style.fill, in: .rect(cornerRadius: style.radius, style: .continuous))
         // Hero hebt sich im hellen Modus (weiße Fläche auf hellem Grund) über einen feinen Rand ab.

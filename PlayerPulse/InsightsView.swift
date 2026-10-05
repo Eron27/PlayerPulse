@@ -16,58 +16,10 @@ extension InsightInputs {
     }
 }
 
-/// „Heute für dich“ (E44): höchstens ein Haupt-Insight und zwei weitere – sonst ehrlich „nichts Auffälliges“.
-struct InsightsCard: View {
-    let sessions: [ActivitySession]
-    let health: HealthHistory
-    let performanceInputs: PerformanceInputs
-    let context: SessionContext
-    let available: ClosedRange<Date>
-    @State private var performance: PerformanceReport?
-
-    var body: some View {
-        let report = InsightEngine.report(.make(sessions: sessions, health: health, performanceInputs: performanceInputs, performance: performance))
-        Card(title: "Heute für dich", icon: "lightbulb.fill", showsChevron: true, tint: Palette.brand) {
-            if let main = report.main {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(main.domain.title.uppercased()).font(.caption2.weight(.bold)).foregroundStyle(.secondary)
-                        if main.quality == .limited {
-                            StatusChip(title: main.quality.title, symbol: "exclamationmark.circle")
-                        }
-                    }
-                    Text(main.title).font(.headline)
-                    // Messwert und Vorschlag sichtbar getrennt – je mit eigenem Symbol, nicht nur über die Farbe.
-                    Label(main.deviation, systemImage: "ruler")
-                        .font(.subheadline.monospacedDigit())
-                    if let suggestion = main.suggestion {
-                        Label(suggestion, systemImage: "arrow.turn.down.right")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-                if !report.secondary.isEmpty {
-                    Divider()
-                    ForEach(report.secondary) { insight in
-                        Label(insight.title, systemImage: Self.symbol(insight.domain))
-                            .font(.subheadline)
-                    }
-                }
-            } else {
-                if report.buildingUp {
-                    EmptyHint(icon: "hourglass", title: "Noch im Aufbau",
-                              message: "Erste Hinweise nach etwa 1–2 Wochen mit Uhr – PlayerPulse vergleicht nur mit deinem eigenen Verlauf.")
-                } else {
-                    EmptyHint(icon: "checkmark.circle", title: "Nichts Auffälliges",
-                              message: "Wo genug Daten da sind, liegen deine Werte im Bereich deines eigenen Verlaufs.")
-                }
-            }
-        }
-        .cardLink { InsightsView(report: report, context: context, available: available, health: health, performance: performance) }
-        .task(id: performanceInputs) { performance = await PerformanceIntelligence.compute(performanceInputs) }
-    }
-
-    static func symbol(_ domain: Insight.Domain) -> String {
-        switch domain {
+/// Symbol je Bereich – im Hero „Heute“, in der Liste und im Detail gleich.
+extension Insight.Domain {
+    var symbol: String {
+        switch self {
         case .recovery: "bed.double.fill"
         case .load: "chart.bar.fill"
         case .speed: "bolt.fill"
@@ -99,7 +51,7 @@ struct InsightsView: View {
                             InsightDetailView(insight: insight, context: context, available: available, health: health, performance: performance)
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Label(insight.title, systemImage: InsightsCard.symbol(insight.domain)).font(.subheadline.weight(.semibold))
+                                Label(insight.title, systemImage: insight.domain.symbol).font(.subheadline.weight(.semibold))
                                 Text(insight.deviation).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
                         }
@@ -145,7 +97,7 @@ struct InsightDetailView: View {
             Section {
                 Text(insight.title).font(.title3.bold())
                 HStack {
-                    StatusChip(title: insight.domain.title, symbol: InsightsCard.symbol(insight.domain))
+                    StatusChip(title: insight.domain.title, symbol: insight.domain.symbol)
                     StatusChip(status: insight.quality == .solid ? .good : .moderate, title: insight.quality.title, symbol: insight.quality == .solid ? "checkmark.seal" : "exclamationmark.circle")
                 }
             }

@@ -36,7 +36,7 @@ struct ProfileView: View {
                     NavigationLink { DiagnosticsView(store: store) } label: { Label("Gerätetest", systemImage: "stethoscope") }
                 }
                 Section {
-                    NavigationLink { DashboardSettingsView() } label: { Label("Übersicht anpassen", systemImage: "slider.horizontal.3") }
+                    NavigationLink { DashboardSettingsView() } label: { Label("Heute anpassen", systemImage: "slider.horizontal.3") }
                     Picker(selection: $appearance) {
                         ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
                     } label: {

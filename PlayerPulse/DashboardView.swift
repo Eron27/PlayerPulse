@@ -1,108 +1,108 @@
 import Charts
 import SwiftUI
 
-/// Übersicht (E43): Karten nach eigener Reihenfolge, ausgeblendete fehlen. Karten mit weiterführenden Daten öffnen ein
-/// Detail; Aktionen (Wellness, Bewerten) liegen nie im Tippbereich einer Karte.
+/// Gemeinsame Daten der Tabs Heute und Leistung (Phase 12.2) – einmal aus Stores und Apple Health gebaut, genau wie bisher
+/// die Übersicht. Alle Einheiten genau einmal (E29); Ausgeblendete zählen nirgends, alles funktioniert ohne
+/// PlayerPulse-Einheit (E27).
+struct AppData {
+    let sessions: [ActivitySession]
+    let ratings: [UUID: TrainingFeedback]
+    let profile: PlayerProfile?
+    let sprintBest: SprintStore.Best?
+    let references: AthleteReferences
+    let context: SessionContext
+    let available: ClosedRange<Date>
+    let performanceInputs: PerformanceInputs
+    let history: HealthHistory
+
+    init(store: TrainingStore, health: HealthHistoryStore) {
+        let ratings = FeedbackStore.shared.feedback
+        let sessions = ActivitySession.merge(trainings: store.trainings, workouts: health.history.workouts,
+                                             matches: Array(MatchStore.shared.matches.values), ratings: ratings,
+                                             hidden: HiddenWorkouts.shared.hidden, timelines: MatchTimelineStore.shared.timelines,
+                                             notes: SessionNoteStore.shared.notes)
+        let profile = ProfileStore.shared.profile
+        let sprintBest = SprintStore.shared.best(sessions: sessions)
+        let references = AthleteReferences(profile: profile, health: health.history, hidden: HiddenWorkouts.shared.hidden)
+        self.sessions = sessions
+        self.ratings = ratings
+        self.profile = profile
+        self.sprintBest = sprintBest
+        self.references = references
+        self.context = SessionContext(sessions: sessions, best: sprintBest?.speed, maxHR: references.maxHR)
+        self.available = RangePicker.available(sessions: sessions, health: health.history)
+        self.performanceInputs = PerformanceInputs.make(sessions: sessions, vo2max: health.history.vo2max,
+                                                        restingHR: health.history.restingHR, sprints: SprintStore.shared,
+                                                        tests: Array(PerformanceTestStore.shared.tests.values))
+        self.history = health.history
+    }
+
+    /// Letzte Einheit bis jetzt – ein eingetragenes, noch nicht angepfiffenes Spiel ist keine „letzte“ Einheit.
+    var lastSession: ActivitySession? { sessions.last { $0.start <= .now } }
+
+    var wellness: [WellnessEntry] { Array(WellnessStore.shared.entries.values) }
+
+    /// Bereitschaft heute – dieselbe Rechnung wie bisher.
+    var readiness: Readiness {
+        Readiness(sessions: sessions, health: history.recent().recovery, wellness: wellness, profile: profile)
+    }
+}
+
+/// Heute (Phase 12.2, E51): Hero „Heute“ (Bereitschaft, wichtigste Hinweise, offene Aktion) – darunter die Abschnitte
+/// Diese Woche · Leistung · Zuletzt · Trends in eigener Reihenfolge. Jeder Inhalt der früheren Übersicht steckt in genau
+/// einem Abschnitt; Details wie bisher über Antippen.
 struct DashboardView: View {
     let store: TrainingStore
     let health: HealthHistoryStore
     @State private var customizing = false
+    @State private var performance: PerformanceReport?
 
     var body: some View {
         NavigationStack {
             DataContainer(store: store, health: health) {
                 ScrollView {
-                    // Alle Einheiten genau einmal (E29); Ausgeblendete zählen nirgends, alles funktioniert ohne PlayerPulse-Einheit (E27).
-                    let ratings = FeedbackStore.shared.feedback
-                    let sessions = ActivitySession.merge(trainings: store.trainings, workouts: health.history.workouts,
-                                                         matches: Array(MatchStore.shared.matches.values), ratings: ratings,
-                                                         hidden: HiddenWorkouts.shared.hidden, timelines: MatchTimelineStore.shared.timelines,
-                                                         notes: SessionNoteStore.shared.notes)
-                    let profile = ProfileStore.shared.profile
-                    let sprintBest = SprintStore.shared.best(sessions: sessions)
-                    let references = AthleteReferences(profile: profile, health: health.history, hidden: HiddenWorkouts.shared.hidden)
-                    let context = SessionContext(sessions: sessions, best: sprintBest?.speed, maxHR: references.maxHR)
-                    let available = RangePicker.available(sessions: sessions, health: health.history)
-                    let performanceInputs = PerformanceInputs.make(sessions: sessions, vo2max: health.history.vo2max,
-                                                                   restingHR: health.history.restingHR, sprints: SprintStore.shared,
-                                                                   tests: Array(PerformanceTestStore.shared.tests.values))
-                    VStack(alignment: .leading, spacing: Layout.cardGap) {
+                    let data = AppData(store: store, health: health)
+                    VStack(alignment: .leading, spacing: Spacing.m) {
                         if health.loadFailed {
                             Card(title: "Apple Health", icon: "exclamationmark.triangle.fill", tint: StatusLevel.attention.color) {
                                 EmptyHint(icon: "lock", title: "Daten gerade nicht vollständig", message: UserMessage.healthLocked)
                             }
                         }
-                        ForEach(DashboardLayoutStore.shared.layout.visible, id: \.self) { card in
-                            switch card {
-                            case .insights:
-                                if health.isLoaded {
-                                    InsightsCard(sessions: sessions, health: health.history, performanceInputs: performanceInputs,
-                                                 context: context, available: available)
-                                }
-                            case .readiness:
-                                ReadinessCard(context: context, available: available, history: health.history,
-                                              wellness: Array(WellnessStore.shared.entries.values), profile: profile)
-                            case .wellness:
-                                WellnessCard(entries: Array(WellnessStore.shared.entries.values))
-                            case .load:
-                                LoadCard(load: FootballLoad(sessions: sessions))
-                                    .cardLink { LoadDetailView(context: context, available: available) }
-                            case .week:
-                                WeekCard(week: WeekSummary(sessions: sessions))
-                                    .cardLink { LoadDetailView(context: context, available: available) }
-                            case .lastSession:
-                                // Ein eingetragenes, noch nicht angepfiffenes Spiel ist keine „letzte“ Einheit.
-                                if let last = sessions.last(where: { $0.start <= .now }) {
-                                    LastSessionCard(session: last)
-                                        .cardLink { SessionDetailView(session: last, best: sprintBest?.speed, maxHR: references.maxHR, others: sessions) }
-                                } else {
-                                    Card(title: "Letzte Einheit", icon: "soccerball") {
-                                        EmptyHint(icon: "applewatch", title: "Noch keine Einheit",
-                                                  message: "Starte auf der Apple Watch „Fußball starten“ – oder trage ein Spiel ohne Uhr in der Historie ein.")
-                                    }
-                                }
-                            case .feedback:
-                                // Nur Bewertungen, deren Workout noch in Apple Health existiert (PlayerPulse + Fußball anderer Apps).
-                                FeedbackCard(summary: FeedbackSummary(sessions.compactMap { ratings[$0.id] }))
-                                    .cardLink { FeedbackDetailView(context: context) }
-                            case .performance:
-                                PerformanceCard(inputs: performanceInputs, age: references.age, sessions: sessions)
-                            case .tests:
-                                PerformanceTestsCard(tests: Array(PerformanceTestStore.shared.tests.values))
-                                    .cardLink { PerformanceTestsView(sessions: sessions) }
-                            case .sprints:
-                                SprintCard(best: sprintBest, report: SprintStore.shared.latest)
-                                    .cardLink { SprintDetailView(context: context, available: available) }
-                            case .baseline:
-                                if health.isLoaded {
-                                    BaselineCard(sessions: sessions, health: health.history)
-                                        .cardLink { BaselineDetailView(sessions: sessions, health: health.history, references: references) }
+                        TodayHero(data: data, healthLoaded: health.isLoaded, performance: performance)
+                        ForEach(DashboardLayoutStore.shared.layout.visibleSections, id: \.self) { section in
+                            VStack(alignment: .leading, spacing: Spacing.s) {
+                                SectionHeader(title: section.title)
+                                switch section {
+                                case .week: WeekSection(data: data)
+                                case .performance: PerformanceSection(data: data, report: performance)
+                                case .recent: RecentSection(data: data)
+                                case .trends: TrendsSection(data: data, healthLoaded: health.isLoaded)
+                                case .today: EmptyView()
                                 }
                             }
                         }
-                        Button("Übersicht anpassen", systemImage: "slider.horizontal.3") { customizing = true }
-                            .font(.subheadline)
-                            .frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .padding(Spacing.m)
                     // Jede Änderung der Fußball-Einheiten (neu, ausgeblendet, späte Timeline) → Sprintbasis nachrechnen.
-                    .task(id: sessions.filter { $0.kind.isFootball && $0.workoutID != nil }) {
-                        await SprintStore.shared.update(sessions: sessions)
+                    .task(id: data.sessions.filter { $0.kind.isFootball && $0.workoutID != nil }) {
+                        await SprintStore.shared.update(sessions: data.sessions)
                     }
                     // Dieselbe HFmax auf der Watch (Zonen live, HF-Belastung) – E35.
-                    .task(id: references.maxHR) { WatchSync.maxHR = references.maxHR }
-                    .task(id: sprintBest?.speed) { WatchSync.sprintBest = sprintBest?.speed }
+                    .task(id: data.references.maxHR) { WatchSync.maxHR = data.references.maxHR }
+                    .task(id: data.sprintBest?.speed) { WatchSync.sprintBest = data.sprintBest?.speed }
                     // Submax-Läufe der Watch übernehmen (E40) – neu angekommene Test-Workouts oder beim Start erneut prüfen.
                     .task(id: store.trainings.filter { $0.session.test != nil }.map(\.id)) {
                         await PerformanceTestStore.shared.importWatchTests(store.trainings)
                     }
+                    // Ein Index für Hero (Insights) und Leistung – abseits des Main Threads.
+                    .task(id: data.performanceInputs) { performance = await PerformanceIntelligence.compute(data.performanceInputs) }
                 }
-                // Gruppenhintergrund (Phase 12.1): Karten heben sich auch im hellen Modus ab – vorher weiß auf weiß.
+                // Gruppenhintergrund (Phase 12.1): Karten heben sich auch im hellen Modus ab.
                 .background(Palette.background)
             }
-            .navigationTitle("Übersicht")
+            .navigationTitle("Heute")
             .toolbar {
-                Button("Übersicht anpassen", systemImage: "slider.horizontal.3") { customizing = true }
+                Button("Heute anpassen", systemImage: "slider.horizontal.3") { customizing = true }
             }
             .sheet(isPresented: $customizing) {
                 NavigationStack {
@@ -114,161 +114,161 @@ struct DashboardView: View {
     }
 }
 
-/// Letzte Einheit aller Quellen: Art, Datum und die wichtigsten Zahlen – alles Weitere im Detail.
-private struct LastSessionCard: View {
-    let session: ActivitySession
+// MARK: - Hero „Heute“
+
+/// Bereitschaft als Hauptinformation (Status groß, Zahl klein – keine Scheingenauigkeit), der wichtigste Hinweis plus
+/// höchstens zwei weitere und eine Schnellaktion nur, wenn wirklich etwas offen ist. Rechnungen wie bisher.
+private struct TodayHero: View {
+    let data: AppData
+    let healthLoaded: Bool
+    let performance: PerformanceReport?
+    @State private var editingWellness = false
+    @State private var rating: ActivitySession?
 
     var body: some View {
-        Card(title: "Letzte Einheit", icon: session.kind.sessionType.symbol, showsChevron: true, context: session.source.title) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(session.title).font(.title2.bold())
-                Text(session.start.formatted(date: .complete, time: .shortened))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        let today = data.readiness
+        let todayKey = WellnessEntry.dayKey(.now, calendar: Calendar(identifier: .iso8601))
+        let wellnessMissing = !data.wellness.contains { $0.day == todayKey }
+        // Offene Bewertung: die letzte Einheit ist Fußball und noch ohne eigene Einschätzung.
+        let unrated = data.lastSession.flatMap { $0.kind.isFootball && $0.rating == nil ? $0 : nil }
+        Card(title: "Heute", icon: DashboardSection.today.symbol, style: .hero, tint: Palette.brand,
+             context: Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide))) {
+            NavigationLink {
+                ReadinessDetailView(context: data.context, available: data.available, history: data.history,
+                                    wellness: data.wellness, profile: data.profile)
+            } label: {
+                ReadinessSummary(data: data, today: today)
             }
-            StatRow {
-                Stat(label: "Dauer", value: session.duration.map(Format.minutes) ?? "–")
-                Stat(label: "Distanz", value: session.distance.map(Format.km) ?? "–")
-                Stat(label: "Ø HF", value: Format.bpm(session.heartRate?.average))
-            }
-            if let entry = session.load(.sessionRPE), let rating = session.rating {
-                Text("Session-RPE \(Format.load(entry.load)) (RPE \(rating.rpe))")
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-            } else if session.kind.isFootball {
-                Text("Noch ohne eigene Einschätzung – im Detail bewerten.").font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-private struct FeedbackCard: View {
-    let summary: FeedbackSummary
-
-    var body: some View {
-        Card(title: "Eigene Einschätzung", icon: "hand.raised.fill", showsChevron: true, tint: MetricKind.wellness.color) {
-            if let average = summary.average {
-                MetricHeader(value: average.formatted(.number.precision(.fractionLength(1))), title: "Ø RPE",
-                             subtitle: "\(summary.recent.count) \(summary.recent.count == 1 ? "Bewertung" : "Bewertungen") in 28 Tagen")
-            } else {
-                EmptyHint(icon: "hand.raised", title: "Noch keine Bewertungen",
-                          message: "Nach dem Training fragt die Uhr: „Wie anstrengend war diese Einheit?“ Hier kannst du Einheiten nachträglich bewerten.")
-            }
-        }
-    }
-}
-
-private struct WeekCard: View {
-    let week: WeekSummary
-
-    var body: some View {
-        Card(title: "Kalenderwoche", icon: "calendar", showsChevron: true, tint: MetricKind.load.color, context: "Mo–So · alle Workouts") {
-            if week.sessions == 0 {
-                EmptyHint(icon: "calendar.badge.clock", title: "Diese Kalenderwoche noch keine Einheit",
-                          message: "Workouts aus Apple Health und Spiele ohne Uhr erscheinen hier automatisch.")
-            } else {
-                StatRow {
-                    Stat(label: "Einheiten", value: "\(week.sessions)")
-                    Stat(label: "Zeit", value: Format.minutes(week.duration))
-                    Stat(label: "Distanz", value: Format.km(week.distance))
+            .buttonStyle(.plain)
+            .accessibilityHint("Öffnet die Bereitschaft")
+            if healthLoaded {
+                let report = InsightEngine.report(.make(sessions: data.sessions, health: data.history,
+                                                        performanceInputs: data.performanceInputs, performance: performance))
+                Divider()
+                NavigationLink {
+                    InsightsView(report: report, context: data.context, available: data.available, health: data.history, performance: performance)
+                } label: {
+                    InsightSummary(report: report)
                 }
-                WeekChart(week: week)
+                .buttonStyle(.plain)
+                .accessibilityHint("Öffnet alle Hinweise")
             }
+            if wellnessMissing || unrated != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Spacing.xs) { actions(wellnessMissing: wellnessMissing, unrated: unrated) }
+                    VStack(alignment: .leading, spacing: Spacing.xs) { actions(wellnessMissing: wellnessMissing, unrated: unrated) }
+                }
+            }
+        }
+        .sheet(isPresented: $editingWellness) { WellnessSheet(day: todayKey, existing: nil) }
+        .sheet(item: $rating) { SessionEditForm(session: $0) }
+    }
+
+    @ViewBuilder
+    private func actions(wellnessMissing: Bool, unrated: ActivitySession?) -> some View {
+        if wellnessMissing {
+            Button { editingWellness = true } label: {
+                Label("Wellness eintragen", systemImage: "face.smiling").frame(minHeight: TouchTarget.minimum)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Palette.brand)
+            .foregroundStyle(Palette.onBrand)
+        }
+        if let unrated {
+            Button { rating = unrated } label: {
+                Label("Letzte Einheit bewerten", systemImage: "hand.raised.fill").frame(minHeight: TouchTarget.minimum)
+            }
+            .buttonStyle(.bordered)
+            .tint(Palette.brand)
         }
     }
 }
 
-/// Bereitschaft heute: Wert, Status, Hinweis, Trend – Faktoren, Verlauf und Wellness im Detail.
-private struct ReadinessCard: View {
-    let context: SessionContext
-    let available: ClosedRange<Date>
-    let history: HealthHistory
-    let wellness: [WellnessEntry]
-    let profile: PlayerProfile?
+/// Status zuerst, Zahl und Trend klein darunter.
+private struct ReadinessSummary: View {
+    let data: AppData
+    let today: Readiness
 
     var body: some View {
-        let sessions = context.sessions
-        let health = history.recent().recovery
-        let today = Readiness(sessions: sessions, health: health, wellness: wellness, profile: profile)
         // Trend: dieselbe Rechnung für die letzten 7 Tage, jeweils nur mit den Daten bis zu diesem Tag.
         let trend = Readiness.trend((0..<7).map { offset in
-            Readiness(sessions: sessions, health: health, wellness: wellness, profile: profile,
+            Readiness(sessions: data.sessions, health: data.history.recent().recovery, wellness: data.wellness, profile: data.profile,
                       now: Calendar.current.date(byAdding: .day, value: -offset, to: .now)!).score
         })
-        // „heute“ im Titel: grenzt die Bereitschaft vom langfristigen Performance Index ab.
-        Card(title: "Bereitschaft heute", icon: "heart.text.square.fill", showsChevron: true, tint: MetricKind.recovery.color) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             if let score = today.score, let status = today.status {
-                MetricHeader(value: "\(score)", unit: "/ 100",
-                             subtitle: "Trend 7 Tage: \(trend?.title ?? "–") · \(today.factors.count) von \(RecoveryFactor.Kind.allCases.count) Faktoren")
-                ReadinessStatusChip(status: status)
-                Text(today.headline).font(.subheadline)
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+                    Image(systemName: status.symbol).foregroundStyle(status.level.color).accessibilityHidden(true)
+                    Text(status.title).font(.ppMetric)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.textSecondary)
+                        .accessibilityHidden(true)
+                }
+                Text("\(score) / 100 · Trend 7 Tage: \(trend?.title ?? "–") · \(today.factors.count) von \(RecoveryFactor.Kind.allCases.count) Faktoren")
+                    .font(.ppFootnote.monospacedDigit())
+                    .foregroundStyle(Palette.textSecondary)
+                Text(today.headline).font(.ppSecondary)
             } else {
-                EmptyHint(icon: "hourglass", title: "Noch zu wenig Daten für eine Einschätzung",
+                EmptyHint(icon: "hourglass", title: "Noch zu wenig Daten für die Bereitschaft",
                           message: "Es fehlen: \(today.missing.map(\.title).joined(separator: ", ")).")
             }
         }
-        .cardLink { ReadinessDetailView(context: context, available: available, history: history, wellness: wellness, profile: profile) }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 }
 
-/// Wellness heute – eigene Karte mit Aktion (eintragen/ändern), deshalb kein Drill-down.
-private struct WellnessCard: View {
-    let entries: [WellnessEntry]
-    @State private var editing = false
+/// Wichtigster Hinweis mit Messwert und Vorschlag, dazu höchstens zwei weitere kompakt – sonst ehrlich „nichts Auffälliges“.
+private struct InsightSummary: View {
+    let report: InsightReport
 
     var body: some View {
-        let todayKey = WellnessEntry.dayKey(.now, calendar: Calendar(identifier: .iso8601))
-        let today = entries.first { $0.day == todayKey }
-        Card(title: "Wellness", icon: "face.smiling", tint: MetricKind.wellness.color) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(today?.average.map { "Heute Ø \($0.formatted(.number.precision(.fractionLength(1)))) von 5" } ?? "Heute noch nicht eingetragen")
-                        .font(.headline)
-                    Text(WellnessTrend.trend(entries).map { "7 Tage: \($0.title)" } ?? "Fünf kurze Fragen – freiwillig")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            if let main = report.main {
+                HStack(spacing: Spacing.xs) {
+                    Label(main.domain.title, systemImage: main.domain.symbol).font(.ppFootnote.weight(.semibold))
+                        .foregroundStyle(Palette.textSecondary)
+                    if main.quality == .limited {
+                        StatusChip(title: main.quality.title, symbol: "exclamationmark.circle")
+                    }
                 }
-                Spacer()
-                Button(today == nil ? "Eintragen" : "Ändern") { editing = true }
-                    .buttonStyle(.bordered)
-                    .frame(minHeight: 44)
-            }
-        }
-        .sheet(isPresented: $editing) { WellnessSheet(day: todayKey, existing: today) }
-    }
-}
-
-/// „Was ist für dich normal?“ – kurz: Vergleich der Woche plus Schlaf, Ruhepuls, HRV (90 Tage); Zeitraum im Detail.
-private struct BaselineCard: View {
-    let sessions: [ActivitySession]
-    let health: HealthHistory
-
-    var body: some View {
-        let baseline = AthleteBaseline(sessions: sessions, health: health, window: .days90)
-        Card(title: "Dein Normalwert", icon: "waveform.path.ecg", showsChevron: true, tint: MetricKind.recovery.color, context: "90 Tage") {
-            if baseline.coveredDays == 0 {
-                EmptyHint(icon: "calendar.badge.exclamationmark", title: "Noch keine Daten",
-                          message: "Trage die Watch über Nacht, damit Schlaf, Ruhepuls und HRV entstehen.")
+                Text(main.title).font(.ppTitle)
+                // Messwert und Vorschlag sichtbar getrennt – je mit eigenem Symbol, nicht nur über die Farbe.
+                Label(main.deviation, systemImage: "ruler").font(.ppSecondary.monospacedDigit())
+                if let suggestion = main.suggestion {
+                    Label(suggestion, systemImage: "arrow.turn.down.right").font(.ppSecondary).foregroundStyle(Palette.textSecondary)
+                }
+                ForEach(report.secondary) { insight in
+                    Label(insight.title, systemImage: insight.domain.symbol).font(.ppSecondary)
+                }
+            } else if report.buildingUp {
+                EmptyHint(icon: "hourglass", title: "Hinweise im Aufbau",
+                          message: "Erste Hinweise nach etwa 1–2 Wochen mit Uhr – PlayerPulse vergleicht nur mit deinem eigenen Verlauf.")
             } else {
-                if let comparison = WeekComparison.current(sessions: sessions) {
-                    Text(comparison.text).font(.subheadline.weight(.semibold))
-                }
-                StatRow {
-                    Stat(label: "Schlaf", value: baseline.sleep.map { "\($0.mean.formatted(.number.precision(.fractionLength(1)))) h" } ?? "–")
-                    Stat(label: "Ruhepuls", value: baseline.restingHR.map { "\(Int($0.mean.rounded())) bpm" } ?? "–")
-                    Stat(label: "HRV", value: baseline.hrv.map { "\(Int($0.mean.rounded())) ms" } ?? "–")
-                }
+                EmptyHint(icon: "checkmark.circle", title: "Nichts Auffälliges",
+                          message: "Wo genug Daten da sind, liegen deine Werte im Bereich deines eigenen Verlaufs.")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 }
 
-/// Wochenbelastung in EINER Messgröße (Session-RPE → HF → Minuten, E28) – Zahl, Status, 4 Wochen; Rest im Detail.
-private struct LoadCard: View {
-    let load: FootballLoad
+// MARK: - Diese Woche
+
+/// Wochenbelastung (EINE Messgröße, E28) mit 4 Wochen, Kalenderwoche und eigener Einschätzung zusammen – Detail Belastung.
+private struct WeekSection: View {
+    let data: AppData
 
     private static let weekLabels = ["−3", "−2", "−1", "7 T"]
 
     var body: some View {
+        let load = FootballLoad(sessions: data.sessions)
+        let week = WeekSummary(sessions: data.sessions)
+        let summary = FeedbackSummary(data.sessions.compactMap { data.ratings[$0.id] })
+        let start = Calendar.current.date(byAdding: .day, value: -FeedbackSummary.days, to: .now) ?? .distantPast
+        let unrated = data.sessions.filter { $0.kind.isFootball && $0.start >= start && $0.start <= .now && $0.rating == nil }.count
         Card(title: "Wochenbelastung", icon: "chart.bar.fill", showsChevron: true, tint: MetricKind.load.color) {
             if let analysis = load.shown {
                 MetricHeader(value: Format.load(analysis.acute), title: analysis.metric.title, subtitle: "letzte 7 Tage")
@@ -286,109 +286,214 @@ private struct LoadCard: View {
                 EmptyHint(icon: "chart.bar", title: "Noch keine Belastung erfasst",
                           message: "Bewerte nach jeder Einheit, wie anstrengend sie war – daraus entsteht die Session-RPE.")
             }
+            Divider()
+            Text("Kalenderwoche (Mo–So) · alle Workouts").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
+            StatRow {
+                Stat(label: "Einheiten", value: "\(week.sessions)")
+                Stat(label: "Zeit", value: Format.minutes(week.duration))
+                Stat(label: "Distanz", value: Format.km(week.distance))
+            }
+            Label([summary.average.map { "Ø RPE \($0.formatted(.number.precision(.fractionLength(1)))) · \(summary.recent.count) bewertet in \(FeedbackSummary.days) Tagen" },
+                   unrated > 0 ? "\(unrated) ohne Bewertung" : nil].compactMap { $0 }.joined(separator: " · ")
+                      .nonEmpty ?? "Noch keine eigene Einschätzung in \(FeedbackSummary.days) Tagen",
+                  systemImage: "hand.raised.fill")
+                .font(.ppFootnote)
+                .foregroundStyle(Palette.textSecondary)
+        }
+        .cardLink { LoadDetailView(context: data.context, available: data.available) }
+    }
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
+}
+
+// MARK: - Leistung
+
+/// Einstieg: Index mit Trend und Datenbasis, dazu Bestgeschwindigkeit und letzter Test als Kacheln – Details im Tab Leistung.
+private struct PerformanceSection: View {
+    let data: AppData
+    let report: PerformanceReport?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            PerformanceIndexCard(report: report, age: data.references.age, sessions: data.sessions)
+            StatRow {
+                SprintTile(best: data.sprintBest, context: data.context, available: data.available)
+                LatestTestTile(sessions: data.sessions)
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-/// Persönliche Sprintbasis (E33): nur eigene Werte, keine Profivergleiche. Ohne GPS-Geschwindigkeit ein ehrlicher Hinweis.
-/// Athletic Performance Index (E39): längerfristiges Profil gegen die eigene Historie – getrennt von der Bereitschaft (heute).
-private struct PerformanceCard: View {
-    let inputs: PerformanceInputs
+/// Athletic Performance Index (E39) kompakt – führt ins bestehende Performance-Detail.
+struct PerformanceIndexCard: View {
+    let report: PerformanceReport?
     let age: Int?
     let sessions: [ActivitySession]
-    @State private var report: PerformanceReport?
 
     var body: some View {
-        Group {
-            if let report, report.current.score != nil {
-                content(report)
-                    .cardLink { PerformanceDetailView(report: report, age: age, sessions: sessions) }
-            } else if let report {
-                // Auch ohne Index: Das Detail zeigt, welche Faktoren fehlen und warum.
-                Card(title: Self.title, icon: "figure.run", showsChevron: true) {
+        if let report {
+            Card(title: "Performance Index", icon: "figure.run", showsChevron: true, context: "langfristig") {
+                if report.current.score != nil {
+                    MetricHeader(value: report.current.displayScore.map(String.init) ?? "–", unit: "/ 100",
+                                 title: "Athletic Performance Index", subtitle: report.current.score.map(PerformanceIntelligence.band))
+                    ChipRow {
+                        ConfidenceLabel(confidence: report.current.confidence, coverage: report.current.coverage)
+                        if let change = report.change(weeks: 13) {
+                            let trend = PerformanceTrend(delta: change)
+                            StatusChip(title: "90 Tage: \(trend.title)", symbol: trend.symbol)
+                        }
+                    }
+                    Text("50 = dein Übliches der letzten 12 Monate · nur mit dir selbst verglichen · kein Alter, keine Gesundheitsaussage")
+                        .font(.ppFootnote)
+                        .foregroundStyle(Palette.textSecondary)
+                } else {
+                    // Auch ohne Index: Das Detail zeigt, welche Faktoren fehlen und warum.
                     EmptyHint(icon: "chart.line.uptrend.xyaxis", title: "Noch kein Performance Index",
                               message: (PerformanceFactorKind.allCases.compactMap { report.current.missing[$0] }.first ?? "")
                                 + " Gebraucht werden mindestens zwei Faktoren mit etwa 3–4 Monaten Verlauf, davon Cardio-Fitness (VO₂max) oder Sprints mit GPS.")
                 }
-                .cardLink { PerformanceDetailView(report: report, age: age, sessions: sessions) }
-            } else {
-                Card(title: Self.title, icon: "figure.run") { LoadingState(text: "Berechne Performance Index …") }
             }
-        }
-        .task(id: inputs) { report = await PerformanceIntelligence.compute(inputs) }
-    }
-
-    /// „langfristig“ im Titel: grenzt den Index von der Bereitschaft (heute) ab.
-    private static let title = "Performance langfristig"
-
-    private func content(_ report: PerformanceReport) -> some View {
-        Card(title: Self.title, icon: "figure.run", showsChevron: true) {
-            MetricHeader(value: report.current.displayScore.map(String.init) ?? "–", unit: "/ 100",
-                         title: "Athletic Performance Index", subtitle: report.current.score.map(PerformanceIntelligence.band))
-            ChipRow {
-                ConfidenceLabel(confidence: report.current.confidence, coverage: report.current.coverage)
-                if let change = report.change(weeks: 13) {
-                    let trend = PerformanceTrend(delta: change)
-                    StatusChip(title: "90 Tage: \(trend.title)", symbol: trend.symbol)
-                }
-            }
-            Text("50 = dein Übliches der letzten 12 Monate · nur mit dir selbst verglichen · kein Alter, keine Gesundheitsaussage")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .cardLink { PerformanceDetailView(report: report, age: age, sessions: sessions) }
+        } else {
+            Card(title: "Performance Index", icon: "figure.run") { LoadingState(text: "Berechne Performance Index …") }
         }
     }
 }
 
-/// Leistungstests (E40): je Test der letzte vergleichbare Wert mit Veränderung – Details und Erfassung im Hub.
-private struct PerformanceTestsCard: View {
-    let tests: [PerformanceTest]
+/// Persönliche Bestgeschwindigkeit (E33) – führt ins Sprint-Detail.
+struct SprintTile: View {
+    let best: SprintStore.Best?
+    let context: SessionContext
+    let available: ClosedRange<Date>
 
     var body: some View {
-        let series = TestSeries.make(tests)
-        Card(title: "Leistungstests", icon: "stopwatch", showsChevron: true) {
-            if series.isEmpty {
-                EmptyHint(icon: "stopwatch", title: "Noch kein Leistungstest",
-                          message: "30-m-Sprint, Submax-Lauf (Start auf der Watch) oder Yo-Yo-Test – standardisiert gemessen, nur mit dir selbst verglichen.")
+        Card(title: "Sprints", icon: "bolt.fill", showsChevron: true, style: .tile, tint: MetricKind.speed.color) {
+            if let best {
+                MetricHeader(value: Format.kmh(best.speed), unit: "km/h", subtitle: "Bestgeschwindigkeit")
+                if best.isProvisional {
+                    StatusChip(title: "vorläufig · \(best.sessions) mit GPS", symbol: "hourglass")
+                }
             } else {
-                ForEach(PerformanceTestType.allCases) { type in
-                    if let current = series.first(where: { $0.type == type }), let latest = current.latest, let result = latest.result {
-                        HStack(alignment: .firstTextBaseline) {
-                            Label(type.title, systemImage: type.symbol).font(.subheadline)
-                            Spacer()
-                            Text(type.format(result)).font(.headline.monospacedDigit())
-                            if let change = current.previous {
-                                Text(change.assessment.title(for: type)).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+                Text("Noch keine GPS-Geschwindigkeit").font(.ppSecondary).foregroundStyle(Palette.textSecondary)
+            }
+        }
+        .cardLink { SprintDetailView(context: context, available: available) }
+    }
+}
+
+/// Jüngster gültiger Leistungstest (E40) über alle Testarten – führt in die Leistungstests.
+struct LatestTestTile: View {
+    let sessions: [ActivitySession]
+
+    var body: some View {
+        let latest = TestSeries.make(Array(PerformanceTestStore.shared.tests.values))
+            .compactMap(\.latest)
+            .filter { $0.result != nil }
+            .max { $0.date < $1.date }
+        // Kurzer Titel: „Leistungstests“ trennte in der halben Breite mitten im Wort.
+        Card(title: "Tests", icon: "stopwatch", showsChevron: true, style: .tile) {
+            if let latest, let result = latest.result {
+                MetricHeader(value: latest.type.format(result), subtitle: "\(latest.type.title) · \(latest.date.formatted(.relative(presentation: .named)))")
+            } else {
+                Text("Noch kein Test").font(.ppSecondary).foregroundStyle(Palette.textSecondary)
+            }
+        }
+        .cardLink { PerformanceTestsView(sessions: sessions) }
+    }
+}
+
+// MARK: - Zuletzt
+
+/// Letzte Einheit aller Quellen: Art, Datum, Dauer, Distanz, HF, Belastung und Bewertung – alles Weitere im Session-Detail.
+private struct RecentSection: View {
+    let data: AppData
+
+    var body: some View {
+        if let session = data.lastSession {
+            Card(title: session.title, icon: session.kind.sessionType.symbol, showsChevron: true, context: session.source.title) {
+                Text(session.start.formatted(date: .complete, time: .shortened)).font(.ppSecondary).foregroundStyle(Palette.textSecondary)
+                StatRow {
+                    Stat(label: "Dauer", value: session.duration.map(Format.minutes) ?? "–")
+                    Stat(label: "Distanz", value: session.distance.map(Format.km) ?? "–")
+                    Stat(label: "Ø HF", value: Format.bpm(session.heartRate?.average))
+                }
+                if let entry = session.load(.sessionRPE), let rating = session.rating {
+                    Text("Session-RPE \(Format.load(entry.load)) (RPE \(rating.rpe))").font(.ppSecondary.weight(.semibold).monospacedDigit())
+                } else {
+                    if let load = session.heartRate?.load {
+                        Text("HF-Belastung \(Format.load(load))").font(.ppSecondary.monospacedDigit())
+                    }
+                    if session.kind.isFootball {
+                        Text("Noch ohne eigene Einschätzung – im Detail bewerten.").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
                     }
                 }
             }
+            .cardLink {
+                SessionDetailView(session: session, best: data.sprintBest?.speed, maxHR: data.references.maxHR, others: data.sessions)
+            }
+        } else {
+            Card(title: "Letzte Einheit", icon: "soccerball") {
+                EmptyHint(icon: "applewatch", title: "Noch keine Einheit",
+                          message: "Starte auf der Apple Watch „Fußball starten“ – oder trage ein Spiel ohne Uhr unter Training ein.")
+            }
         }
     }
 }
 
+// MARK: - Trends
 
-/// Sprints: Bestgeschwindigkeit und letzte Einheit kurz – Verlauf und Einheiten im Detail.
-private struct SprintCard: View {
-    let best: SprintStore.Best?
-    let report: SprintReport?
+/// „Was ist für dich normal?“ als Kacheln (90 Tage, dieselbe Rechnung wie bisher): Schlaf, Ruhepuls, HRV führen in ihr
+/// Faktor-Detail, Training pro Woche in den Normalwert. Trenddiagramme kommen später.
+private struct TrendsSection: View {
+    let data: AppData
+    let healthLoaded: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        Card(title: "Sprints", icon: "bolt.fill", showsChevron: true, tint: MetricKind.speed.color) {
-            if let best {
-                MetricHeader(value: Format.kmh(best.speed), unit: "km/h", title: "Bestgeschwindigkeit",
-                             subtitle: "erreicht am \(best.date.formatted(date: .abbreviated, time: .omitted))")
-                if best.isProvisional {
-                    StatusChip(title: "vorläufig · \(best.sessions) \(best.sessions == 1 ? "Einheit" : "Einheiten") mit GPS", symbol: "hourglass")
-                }
-                if let report, let max = report.main.maxSpeed {
-                    Text("Letzte Einheit: \(Format.kmh(max)) km/h · \(report.main.count) \(report.main.count == 1 ? "Sprint" : "Sprints")")
-                        .font(.subheadline)
+        if healthLoaded {
+            let baseline = AthleteBaseline(sessions: data.sessions, health: data.history, window: .days90)
+            if baseline.coveredDays == 0 {
+                Card(title: "Dein Normalwert", icon: "waveform.path.ecg", tint: MetricKind.recovery.color) {
+                    EmptyHint(icon: "calendar.badge.exclamationmark", title: "Noch keine Daten",
+                              message: "Trage die Watch über Nacht, damit Schlaf, Ruhepuls und HRV entstehen.")
                 }
             } else {
-                EmptyHint(icon: "location.slash", title: "Noch keine GPS-Geschwindigkeit",
-                          message: "Sprintwerte entstehen aus Watch-Aufzeichnungen mit GPS. Einheiten ohne GPS bleiben ohne Sprintwerte – geschätzt wird nichts.")
+                let factors = data.readiness.factors
+                let columns = Array(repeating: GridItem(.flexible(), spacing: Spacing.s, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2)
+                VStack(alignment: .leading, spacing: Spacing.s) {
+                    LazyVGrid(columns: columns, spacing: Spacing.s) {
+                        factorTile(.sleep, value: baseline.sleep.map { "\($0.mean.formatted(.number.precision(.fractionLength(1)))) h" }, factors: factors)
+                        factorTile(.restingHR, value: baseline.restingHR.map { "\(Int($0.mean.rounded())) bpm" }, factors: factors)
+                        factorTile(.hrv, value: baseline.hrv.map { "\(Int($0.mean.rounded())) ms" }, factors: factors)
+                        Card(title: "Training", icon: "figure.run", showsChevron: true, style: .tile, tint: MetricKind.load.color) {
+                            Text(baseline.minutesPerWeek.map { "\(Int($0.rounded())) min" } ?? "–").font(.ppMetric)
+                            Text("pro Woche · Ø 90 Tage").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
+                        }
+                        .cardLink { BaselineDetailView(sessions: data.sessions, health: data.history, references: data.references) }
+                    }
+                    if let comparison = WeekComparison.current(sessions: data.sessions) {
+                        Text(comparison.text).font(.ppFootnote).foregroundStyle(Palette.textSecondary)
+                    }
+                }
             }
+        } else {
+            Card(title: "Dein Normalwert", icon: "waveform.path.ecg", tint: MetricKind.recovery.color) {
+                LoadingState(text: "Lade Apple-Health-Daten …")
+            }
+        }
+    }
+
+    private func factorTile(_ kind: RecoveryFactor.Kind, value: String?, factors: [RecoveryFactor]) -> some View {
+        Card(title: kind.title, icon: ReadinessFactorRow.symbol(kind), showsChevron: true, style: .tile, tint: kind.metric.color) {
+            Text(value ?? "–").font(.ppMetric)
+            Text("Ø 90 Tage").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
+        }
+        .cardLink {
+            RecoveryFactorDetailView(kind: kind, factor: factors.first { $0.kind == kind }, history: data.history,
+                                     sessions: data.sessions, profile: data.profile)
         }
     }
 }

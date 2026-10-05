@@ -321,3 +321,84 @@ final class DashboardLayoutStoreTests {
         #expect(relaunch() == changed)
     }
 }
+
+// MARK: - Abschnitte der Heute-Seite (Phase 12.2, E51)
+
+/// Gespeichert bleibt die Kartenliste – Abschnitte werden abgeleitet. Alte Dateien bleiben gültig.
+struct DashboardSectionTests {
+    /// Jede Karte gehört zu genau einem Abschnitt; die Zuordnung aus der Migration.
+    @Test func everyCardMapsToItsSection() {
+        #expect(DashboardSection.today.cards == [.insights, .readiness, .wellness])
+        #expect(DashboardSection.week.cards == [.load, .week, .feedback])
+        #expect(DashboardSection.performance.cards == [.performance, .tests, .sprints])
+        #expect(DashboardSection.recent.cards == [.lastSession])
+        #expect(DashboardSection.trends.cards == [.baseline])
+        #expect(DashboardSection.allCases.flatMap(\.cards).count == DashboardCard.allCases.count)
+    }
+
+    /// Standard: Diese Woche · Leistung · Zuletzt · Trends, alle sichtbar (Woche über die Belastung, obwohl Kalenderwoche aus).
+    @Test func standardShowsAllSectionsInOrder() {
+        #expect(DashboardLayout.standard.sectionOrder == [.week, .performance, .recent, .trends])
+        #expect(DashboardLayout.standard.visibleSections == [.week, .performance, .recent, .trends])
+    }
+
+    /// Echte Datei aus Phase 9.9 mit eigener Reihenfolge und ausgeblendeten Karten → Abschnitte folgen der ersten Karte.
+    @Test func oldCustomFileMapsToSections() throws {
+        let json = #"{"order":["baseline","lastSession","sprints","readiness","load","week","feedback","performance","tests","wellness"],"hidden":["week","feedback","load"]}"#
+        let layout = try JSONDecoder().decode(DashboardLayout.self, from: Data(json.utf8))
+        #expect(layout.sectionOrder == [.trends, .recent, .performance, .week])
+        // Woche: alle drei Karten aus → Abschnitt aus; nichts gelöscht.
+        #expect(layout.visibleSections == [.trends, .recent, .performance])
+        #expect(layout.hidden == [.week, .feedback, .load])
+        #expect(layout.order.count == DashboardCard.allCases.count)
+    }
+
+    /// Eine einzelne sichtbare Karte hält den Abschnitt sichtbar (z. B. nur „Sprints“ an).
+    @Test func oneVisibleCardKeepsSectionVisible() {
+        let layout = DashboardLayout(order: DashboardCard.allCases, hidden: [.performance, .tests])
+        #expect(layout.isVisible(.performance))
+    }
+
+    /// „Heute“ ist Pflicht – auch wenn alte Dateien Bereitschaft/Insights ausgeblendet haben.
+    @Test func todayAlwaysVisibleAndNotHideable() {
+        let layout = DashboardLayout(order: DashboardCard.allCases, hidden: [.insights, .readiness, .wellness])
+        #expect(layout.isVisible(.today))
+        #expect(layout.setting(.today, visible: false) == layout)
+        #expect(!layout.sectionOrder.contains(.today))
+    }
+
+    @Test func hidingAndShowingASectionTogglesAllItsCards() {
+        let hiddenWeek = DashboardLayout.standard.setting(.week, visible: false)
+        #expect(hiddenWeek.hidden.isSuperset(of: [.load, .week, .feedback]))
+        #expect(!hiddenWeek.isVisible(.week))
+        let shown = hiddenWeek.setting(.week, visible: true)
+        #expect(shown.isVisible(.week) && shown.hidden.isDisjoint(with: [.load, .week, .feedback]))
+    }
+
+    /// Verschieben schreibt die Kartenliste blockweise neu – Heute vorn, Kartenreihenfolge innerhalb bleibt, nichts geht verloren.
+    @Test func movingSectionsRewritesCardBlocks() {
+        let moved = DashboardLayout.standard.movingSections(fromOffsets: [3], toOffset: 0) // Trends nach vorn
+        #expect(moved.sectionOrder == [.trends, .week, .performance, .recent])
+        #expect(moved.order == [.insights, .readiness, .wellness, .baseline, .load, .week, .feedback, .performance, .tests, .sprints, .lastSession])
+        #expect(moved.hidden == DashboardLayout.standard.hidden)
+        // Rundreise über die Datei: dieselben Abschnitte.
+        let data = try? JSONEncoder().encode(moved)
+        let reread = data.flatMap { try? JSONDecoder().decode(DashboardLayout.self, from: $0) }
+        #expect(reread?.sectionOrder == moved.sectionOrder)
+    }
+}
+
+struct DashboardSectionDefaultOrderTests {
+    /// Unveränderte alte Standardliste (Datei aus Phase 9.9/10): neue Standardfolge, obwohl „Letzte Einheit“ dort vor
+    /// „Performance“ steht. Eigene Reihenfolgen werden wie gespeichert abgeleitet.
+    @Test func untouchedStandardFileGetsNewDefaultOrder() throws {
+        let json = #"{"order":["insights","readiness","wellness","load","week","lastSession","feedback","performance","tests","sprints","baseline"],"hidden":["week"]}"#
+        let layout = try JSONDecoder().decode(DashboardLayout.self, from: Data(json.utf8))
+        #expect(layout == .standard)
+        #expect(layout.sectionOrder == [.week, .performance, .recent, .trends])
+        // Eigene Liste (Normalwert vor Letzter Einheit vor Performance) → so abgeleitet, fehlende Karten an Standardposition.
+        let custom = DashboardLayout(order: [.baseline, .lastSession, .performance], hidden: []).sanitized()
+        #expect(custom.order != DashboardCard.allCases)
+        #expect(custom.sectionOrder == [.week, .trends, .recent, .performance])
+    }
+}

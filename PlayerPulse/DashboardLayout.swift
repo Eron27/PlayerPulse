@@ -40,6 +40,86 @@ nonisolated enum DashboardCard: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// Abschnitte der Heute-Seite (Phase 12.2, E51). Gespeichert wird weiter die Kartenliste (`dashboard.json`, E43) – die
+/// Abschnitte werden daraus abgeleitet: Jede Karte gehört zu genau einem Abschnitt, „Heute“ ist Pflicht und steht oben.
+nonisolated enum DashboardSection: String, CaseIterable, Sendable {
+    case today, week, performance, recent, trends
+
+    /// Frei sortier- und ausblendbar – alles außer „Heute“.
+    static let optional: [DashboardSection] = [.week, .performance, .recent, .trends]
+
+    var title: String {
+        switch self {
+        case .today: "Heute"
+        case .week: "Diese Woche"
+        case .performance: "Leistung"
+        case .recent: "Zuletzt"
+        case .trends: "Trends"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .today: "sun.max.fill"
+        case .week: "chart.bar.fill"
+        case .performance: "figure.run"
+        case .recent: "clock.arrow.circlepath"
+        case .trends: "waveform.path.ecg"
+        }
+    }
+
+    /// Alte Karten → Abschnitt. Jede bekannte Karte ist zugeordnet; eine künftige Karte ohne Zuordnung bliebe in der
+    /// Datei erhalten und würde nur nicht angezeigt (sicherer Rückfall statt Datenverlust).
+    init(card: DashboardCard) {
+        switch card {
+        case .insights, .readiness, .wellness: self = .today
+        case .load, .week, .feedback: self = .week
+        case .performance, .tests, .sprints: self = .performance
+        case .lastSession: self = .recent
+        case .baseline: self = .trends
+        }
+    }
+
+    var cards: [DashboardCard] { DashboardCard.allCases.filter { DashboardSection(card: $0) == self } }
+}
+
+nonisolated extension DashboardLayout {
+    /// Optionale Abschnitte in gespeicherter Reihenfolge (erste Karte eines Abschnitts zählt). Die unveränderte
+    /// Standard-Kartenliste (auch aus alten Dateien) ergibt die neue Standardfolge Woche · Leistung · Zuletzt · Trends.
+    var sectionOrder: [DashboardSection] {
+        guard order != DashboardCard.allCases else { return DashboardSection.optional }
+        return DashboardSection.optional.sorted { lhs, rhs in
+            (order.firstIndex { DashboardSection(card: $0) == lhs } ?? .max) < (order.firstIndex { DashboardSection(card: $0) == rhs } ?? .max)
+        }
+    }
+
+    /// Sichtbar, solange mindestens eine seiner Karten sichtbar ist. „Heute“ ist immer sichtbar.
+    func isVisible(_ section: DashboardSection) -> Bool {
+        section == .today || section.cards.contains { !hidden.contains($0) }
+    }
+
+    /// Was die Heute-Seite unter dem Hero zeigt.
+    var visibleSections: [DashboardSection] { sectionOrder.filter(isVisible) }
+
+    /// Abschnitt ein-/ausblenden = alle seine Karten. „Heute“ lässt sich nicht ausblenden.
+    func setting(_ section: DashboardSection, visible: Bool) -> DashboardLayout {
+        guard section != .today else { return self }
+        var copy = self
+        for card in section.cards {
+            if visible { copy.hidden.remove(card) } else { copy.hidden.insert(card) }
+        }
+        return copy
+    }
+
+    /// Abschnitte neu ordnen: Kartenliste blockweise neu schreiben (Heute zuerst, Kartenreihenfolge innerhalb bleibt).
+    func movingSections(fromOffsets source: IndexSet, toOffset destination: Int) -> DashboardLayout {
+        var sections = sectionOrder
+        sections.move(fromOffsets: source, toOffset: destination)
+        let cards = ([DashboardSection.today] + sections).flatMap { section in order.filter { DashboardSection(card: $0) == section } }
+        return DashboardLayout(order: cards, hidden: hidden).sanitized()
+    }
+}
+
 /// Reihenfolge + ausgeblendete Karten. Bewusst keine Widget-Engine: eine Liste, ein Schalter je Karte.
 nonisolated struct DashboardLayout: Equatable, Sendable {
     var order: [DashboardCard]
@@ -130,33 +210,39 @@ final class DashboardLayoutStore {
     }
 }
 
-/// Karten ein-/ausblenden und ordnen – gilt sofort.
+/// Heute-Seite anpassen (Phase 12.2): Abschnitte ein-/ausblenden und ordnen – gilt sofort. „Heute“ bleibt immer oben.
 struct DashboardSettingsView: View {
     @State private var layout = DashboardLayoutStore.shared.layout
 
     var body: some View {
         List {
             Section {
-                ForEach(layout.order, id: \.self) { card in
+                Label(DashboardSection.today.title + " – Bereitschaft & Hinweise", systemImage: DashboardSection.today.symbol)
+                    .foregroundStyle(Palette.textSecondary)
+            } header: {
+                Text("Immer oben")
+            }
+            Section {
+                ForEach(layout.sectionOrder, id: \.self) { section in
                     Toggle(isOn: Binding(
-                        get: { !layout.hidden.contains(card) },
-                        set: { visible in update { if visible { $0.hidden.remove(card) } else { $0.hidden.insert(card) } } }
+                        get: { layout.isVisible(section) },
+                        set: { visible in update { $0 = $0.setting(section, visible: visible) } }
                     )) {
-                        Label(card.title, systemImage: card.symbol)
+                        Label(section.title, systemImage: section.symbol)
                     }
                 }
-                .onMove { source, destination in update { $0.order.move(fromOffsets: source, toOffset: destination) } }
+                .onMove { source, destination in update { $0 = $0.movingSections(fromOffsets: source, toOffset: destination) } }
             } header: {
-                Text("Karten")
+                Text("Abschnitte")
             } footer: {
-                Text("Schalter: Karte zeigen oder ausblenden. Reihenfolge über „Bearbeiten“ ziehen. Ausgeblendete Daten bleiben erhalten und zählen weiter.")
+                Text("Schalter: Abschnitt zeigen oder ausblenden. Reihenfolge über „Bearbeiten“ ziehen. Ausgeblendete Daten bleiben erhalten und zählen weiter; alles bleibt über Training und Leistung erreichbar.")
             }
             Section {
                 Button("Standard wiederherstellen", systemImage: "arrow.counterclockwise") { update { $0 = .standard } }
                     .disabled(layout == .standard)
             }
         }
-        .navigationTitle("Übersicht anpassen")
+        .navigationTitle("Heute anpassen")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { EditButton() }
     }
