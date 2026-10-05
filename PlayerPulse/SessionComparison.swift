@@ -8,29 +8,80 @@ struct ComparisonPicker: View {
 
     var body: some View {
         NavigationStack {
+            // Phase 12.4: Kennzahlen gehen immer; Heatmaps nur, wo beide Einheiten ein Spielfeld haben. Vorschlag oben: die
+            // letzte Einheit derselben Art davor.
+            let sorted = others.sorted { $0.start > $1.start }
+            let suggestion = sorted.first { $0.start < session.start && $0.kind.sessionType == session.kind.sessionType }
             List {
                 if others.isEmpty {
-                    Text("Noch keine weitere Fußballeinheit mit GPS.").foregroundStyle(.secondary)
+                    EmptyHint(icon: "rectangle.split.2x1", title: "Noch keine Vergleichseinheit",
+                              message: "Sobald es eine weitere Fußballeinheit gibt, lässt sie sich hier gegenüberstellen.")
                 }
-                ForEach(others.sorted { $0.start > $1.start }) { other in
-                    let pitch = PitchStore.shared.pitch(for: other.id)
-                    NavigationLink {
-                        SessionComparisonView(sessions: [session, other])
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(ComparisonSide.title(other)).font(.headline)
-                            Text(other.start.formatted(date: .abbreviated, time: .shortened) + " · " + (pitch?.name ?? "kein Spielfeld festgelegt"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                if let suggestion {
+                    Section("Vorschlag · vorherige gleiche Art") { row(suggestion) }
+                }
+                if !sorted.isEmpty {
+                    Section("Alle Einheiten") {
+                        ForEach(sorted) { row($0) }
                     }
-                    .disabled(pitch == nil)
                 }
             }
             .navigationTitle("Vergleichen mit …")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Fertig") { dismiss() } }
+            }
+        }
+    }
+}
+
+/// Kennzahlen zweier Einheiten nebeneinander (Phase 12.4): nur Zeilen, die BEIDE Einheiten haben – nichts geschätzt.
+/// Belastung nur in derselben Messgröße (Session-RPE, sonst HF-Belastung, E28); Unterschied = zweite minus erste.
+/// Keine Bewertung „besser/schlechter“.
+nonisolated struct SessionMetricComparison: Equatable {
+    struct Row: Equatable {
+        let title: String
+        let first: String
+        let second: String
+        let difference: String
+    }
+
+    let rows: [Row]
+
+    /// `speeds`: gespeicherte Höchstgeschwindigkeit je Workout (m/s, Sprint-Cache) – nil = keine.
+    init(_ first: ActivitySession, _ second: ActivitySession, speeds: (ActivitySession) -> Double? = { _ in nil }) {
+        var rows: [Row] = []
+        func add(_ title: String, _ a: Double?, _ b: Double?, format: (Double) -> String, delta: (Double) -> String) {
+            guard let a, let b else { return }
+            rows.append(Row(title: title, first: format(a), second: format(b), difference: delta(b - a)))
+        }
+        func signed(_ value: Double, _ text: String) -> String { (value > 0 ? "+" : value < 0 ? "−" : "±") + text }
+        add("Dauer", first.duration, second.duration, format: Format.minutes) { signed($0, "\(Int(abs($0) / 60)) min") }
+        add("Distanz", first.distance, second.distance, format: Format.km) { signed($0, Format.km(abs($0))) }
+        add("Ø HF", first.heartRate?.average, second.heartRate?.average, format: Format.bpm) { signed($0, Format.bpm(abs($0))) }
+        if let a = first.load(.sessionRPE)?.load, let b = second.load(.sessionRPE)?.load {
+            add("Session-RPE", a, b, format: Format.load) { signed($0, Format.load(abs($0))) }
+        } else {
+            add("HF-Belastung", first.heartRate?.load, second.heartRate?.load, format: Format.load) { signed($0, Format.load(abs($0))) }
+        }
+        add("Höchstgeschwindigkeit", speeds(first), speeds(second), format: { Format.kmh($0) + " km/h" }) {
+            signed($0, Format.kmh(abs($0)) + " km/h")
+        }
+        self.rows = rows
+    }
+}
+
+extension ComparisonPicker {
+    fileprivate func row(_ other: ActivitySession) -> some View {
+        let pitch = PitchStore.shared.pitch(for: other.id)
+        return NavigationLink {
+            SessionComparisonView(sessions: [session, other])
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ComparisonSide.title(other)).font(.ppTitle)
+                Text(other.start.formatted(date: .abbreviated, time: .shortened) + " · " + (pitch?.name ?? "ohne Spielfeld: nur Kennzahlen"))
+                    .font(.ppFootnote)
+                    .foregroundStyle(Palette.textSecondary)
             }
         }
     }
@@ -79,11 +130,30 @@ struct SessionComparisonView: View {
 
     var body: some View {
         List {
+            // Vergleichseinheit (Phase 12.4): Kennzahlen zuerst, nur was beide haben; danach der Raum (Heatmaps).
+            if sessions.count == 2 {
+                let metrics = SessionMetricComparison(sessions[0], sessions[1]) { session in
+                    session.workoutID.flatMap { SprintStore.shared.current($0)?.maxSpeed }
+                }
+                Section {
+                    ZoneTable(columns: sessions.map { $0.start.formatted(.dateTime.day().month(.twoDigits)) } + ["Δ"],
+                              rows: metrics.rows.map { ZoneTable.Row(title: $0.title, values: [$0.first, $0.second, $0.difference]) })
+                    if metrics.rows.isEmpty {
+                        Text("Keine Kennzahl, die beide Einheiten haben.").font(.ppSecondary).foregroundStyle(Palette.textSecondary)
+                    }
+                } header: {
+                    Text("Vergleichseinheit · \(ComparisonSide.title(sessions[1])), \(sessions[1].start.formatted(date: .abbreviated, time: .shortened))")
+                } footer: {
+                    Text("Δ = zweite minus erste Einheit. Nur Werte, die beide haben – keine Bewertung.")
+                }
+            }
             Section {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(sessions) { column($0) }
                 }
                 .padding(.vertical, 4)
+            } header: {
+                Text("Raum")
             } footer: {
                 Text(orientationNote + " Farben je Einheit relativ, nicht zwischen den Einheiten geeicht.")
             }

@@ -20,68 +20,27 @@ struct SessionDetailView: View {
     @State private var recording: DateInterval?
     @State private var unreadable = false
     @State private var editing = false
+    @State private var comparing = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        // Reihenfolge (Phase 11.2): A Zusammenfassung · eigene Angaben/Timeline · B Herzfrequenz · C Belastung ·
-        // D Geschwindigkeit · E Raum. Nur Darstellung – HF-, GPS- und Heatmap-Logik unverändert.
+        // Reihenfolge (Phase 11.2/12.4, E53): Übersicht · Angaben & Timeline · Herzfrequenz · Belastung · Geschwindigkeit ·
+        // Raum. Nur Darstellung – HF-, GPS- und Heatmap-Logik unverändert. Bewusst kein Abschnittswähler: sechs kurze
+        // Abschnitte mit klaren Köpfen; die Heatmap lädt erst, wenn sichtbar – ein Sprung dorthin würde sie unfertig zeigen.
         List {
-            Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    // Wichtigste Kennzahl einer Einheit: ihre Dauer; Art und Zeitraum direkt darunter.
-                    MetricHeader(value: session.duration.map { "\(Int($0 / 60))" } ?? "–", unit: "min",
-                                 title: session.kind.isFootball ? session.kind.sessionType.title : session.title,
-                                 subtitle: timeRange)
-                    StatRow {
-                        Stat(label: "Distanz", value: session.distance.map(Format.km) ?? "–")
-                        Stat(label: "Ø HF", value: Format.bpm(session.heartRate?.average))
-                        Stat(label: loadSummary.label, value: loadSummary.value)
-                    }
-                }
-                .padding(.vertical, 4)
-                LabeledContent("Quelle", value: session.source.title)
-                LabeledContent("Kalorien", value: session.energy.map { "\(Int($0)) kcal" } ?? "–")
-            } header: {
-                Text("Zusammenfassung")
-            }
+            summarySection
             ownSection
             if let timeline = session.timeline, session.timelineAvailable {
-                // Vor Sprints und Heatmap: Sie erklärt die Trennung von Aufwärmen und Spielzeit.
-                Section("Timeline") {
-                    ForEach(Array(timeline.displayEntries.enumerated()), id: \.offset) { Text($0.element).monospacedDigit() }
-                }
+                timelineSection(timeline)
             }
-            Section {
-                LabeledContent("Ø HF", value: Format.bpm(session.heartRate?.average))
-                LabeledContent("Max HF", value: Format.bpm(session.heartRate?.max))
-                heartRateChart
-                zones(maxHR)
-            } header: {
-                Text("Herzfrequenz")
-            } footer: {
-                if let maxHR {
-                    Text("Zonen nach Anteil an HFmax \(Int(maxHR.value.rounded())) bpm (\(maxHR.source.title)): Z1 ab 50 %, Z2 60 %, Z3 70 %, Z4 80 %, Z5 90 %. Lücken über 60 s zählen nicht.")
-                }
-            }
-            Section {
-                LabeledContent("RPE", value: session.rating.map { "\($0.rpe)/10" } ?? "–")
-                LabeledContent("Session-RPE", value: sessionRPE)
-                LabeledContent("HF-Belastung", value: Format.load(session.heartRate?.load))
-            } header: {
-                HStack {
-                    Text("Belastung")
-                    Spacer()
-                    InfoButton(explanation: Explanations.rpe)
-                }
-            } footer: {
-                Text("Session-RPE und HF-Belastung sind verschiedene Messgrößen und werden nie verrechnet.")
-            }
+            heartRateSection
+            loadSection
             if session.workoutID != nil {
                 Section {
                     gps
                 } header: {
                     HStack {
-                        Text("Geschwindigkeit & Sprints")
+                        Label("Geschwindigkeit & Sprints", systemImage: "bolt.fill")
                         Spacer()
                         InfoButton(explanation: Explanations.sprint)
                     }
@@ -107,6 +66,9 @@ struct SessionDetailView: View {
             }
         }
         .sheet(isPresented: $editing) { SessionEditForm(session: session) }
+        .sheet(isPresented: $comparing) {
+            ComparisonPicker(session: session, others: others.filter { $0.id != session.id && $0.kind.isFootball })
+        }
         .task(id: session.id) { await load() }
     }
 
@@ -140,6 +102,110 @@ struct SessionDetailView: View {
             }
         } header: {
             Text("Deine Angaben")
+        }
+    }
+
+    /// Übersicht: Art, Datum, Dauer als Hauptwert und nur die vorhandenen Kennzahlen – dazu Bewerten/Vergleichen.
+    private var summarySection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                // Ohne Dauer (Spiel ohne Uhr) kein „– min“: dann nur „–“.
+                MetricHeader(value: session.duration.map { "\(Int($0 / 60))" } ?? "–", unit: session.duration == nil ? nil : "min",
+                             title: session.kind.isFootball ? session.kind.sessionType.title : session.title,
+                             subtitle: timeRange)
+                let stats = [session.distance.map { ("Distanz", Format.km($0)) },
+                             session.heartRate?.average.map { ("Ø HF", Format.bpm($0)) },
+                             loadSummary.value == "–" ? nil : (loadSummary.label, loadSummary.value)].compactMap { $0 }
+                if !stats.isEmpty {
+                    StatRow {
+                        ForEach(stats, id: \.0) { Stat(label: $0.0, value: $0.1) }
+                    }
+                }
+            }
+            .padding(.vertical, Spacing.xxs)
+            LabeledContent("Quelle", value: session.source.title)
+            if let energy = session.energy { LabeledContent("Kalorien", value: "\(Int(energy)) kcal") }
+            if session.kind.isFootball {
+                Button("Mit anderer Einheit vergleichen", systemImage: "rectangle.split.2x1") { comparing = true }
+            }
+        } header: {
+            Text("Übersicht")
+        }
+    }
+
+    /// Timeline kompakt (Phase 12.4): Kennzahlen aus der vorhandenen Timeline, darunter die Ereignisse wie bisher.
+    private func timelineSection(_ timeline: MatchTimeline) -> some View {
+        Section {
+            let end = session.end ?? .now
+            let halftime = timeline.firstHalfEnd.flatMap { first in timeline.secondHalfStart.map { $0.timeIntervalSince(first) } }
+            let stats = [timeline.kickoff.map { ("Anpfiff", $0.formatted(date: .omitted, time: .shortened)) },
+                         timeline.matchEnd.map { ("Abpfiff", $0.formatted(date: .omitted, time: .shortened)) },
+                         timeline.playTime(at: end).map { ("Nettospielzeit", "\(Int(($0 / 60).rounded())) min") },
+                         timeline.warmupDuration.flatMap { $0 > 0 ? ("Aufwärmen", "\(Int(($0 / 60).rounded())) min") : nil },
+                         halftime.map { ("Halbzeitpause", "\(Int(($0 / 60).rounded())) min") },
+                         pauses.isEmpty ? nil : ("Pausen (Watch)", "\(pauses.count) · \(Int((pauses.reduce(0) { $0 + $1.duration } / 60).rounded())) min")]
+                .compactMap { $0 }
+            if !stats.isEmpty {
+                StatRow { ForEach(stats.prefix(3), id: \.0) { Stat(label: $0.0, value: $0.1) } }
+                if stats.count > 3 {
+                    StatRow { ForEach(stats.dropFirst(3), id: \.0) { Stat(label: $0.0, value: $0.1) } }
+                }
+            }
+            ForEach(Array(timeline.displayEntries.enumerated()), id: \.offset) {
+                Text($0.element).font(.ppSecondary.monospacedDigit())
+            }
+        } header: {
+            // Vor Sprints und Heatmap: Sie erklärt die Trennung von Aufwärmen und Spielzeit.
+            Label("Timeline", systemImage: "flag.checkered")
+        }
+    }
+
+    /// Herzfrequenz: Ø/Max, Verlauf und Zonen als gestapelter Balken (Zeiten wie bisher berechnet).
+    private var heartRateSection: some View {
+        Section {
+            if session.heartRate == nil {
+                EmptyHint(icon: "heart.slash", title: "Keine HF-Messung", message: "Diese Einheit hat keine Herzfrequenz.")
+            } else {
+                StatRow {
+                    Stat(label: "Ø HF", value: Format.bpm(session.heartRate?.average))
+                    Stat(label: "Max HF", value: Format.bpm(session.heartRate?.max))
+                }
+                heartRateChart
+                zones(maxHR)
+            }
+        } header: {
+            Label("Herzfrequenz", systemImage: "heart.fill").foregroundStyle(MetricKind.heartRate.color)
+        } footer: {
+            if let maxHR, session.heartRate != nil {
+                Text("Zonen nach Anteil an HFmax \(Int(maxHR.value.rounded())) bpm (\(maxHR.source.title)): Z1 ab 50 %, Z2 60 %, Z3 70 %, Z4 80 %, Z5 90 %. Lücken über 60 s zählen nicht.")
+            }
+        }
+    }
+
+    /// Belastung: drei Messgrößen getrennt – Alternativen, nie verrechnet (E28). Ohne Bewertung direkt bewerten.
+    private var loadSection: some View {
+        Section {
+            if session.load(.sessionRPE) == nil && session.heartRate?.load == nil && session.minutes == nil {
+                EmptyHint(icon: "chart.bar", title: "Keine Belastung erfasst",
+                          message: session.rating == nil ? "Weder Bewertung noch HF oder Dauer." : "RPE \(session.rating?.rpe ?? 0)/10 – ohne Dauer keine Session-RPE.")
+            } else {
+                StatRow {
+                    Stat(label: "Session-RPE", value: sessionRPE)
+                    Stat(label: "HF-Belastung", value: Format.load(session.heartRate?.load))
+                    Stat(label: "Minuten", value: session.minutes.map { "\(Int($0))" } ?? "–")
+                }
+            }
+            if session.kind.isFootball && session.rating == nil {
+                Button("Einheit bewerten (RPE)", systemImage: "hand.raised") { editing = true }
+            }
+        } header: {
+            HStack {
+                Label("Belastung", systemImage: "chart.bar.fill").foregroundStyle(MetricKind.load.color)
+                Spacer()
+                InfoButton(explanation: Explanations.rpe)
+            }
+        } footer: {
+            Text("Drei verschiedene Messgrößen – nie miteinander verrechnet. Die Wochenbelastung nutzt immer nur eine davon.")
         }
     }
 
@@ -183,25 +249,22 @@ struct SessionDetailView: View {
 
     @ViewBuilder
     private func zones(_ reference: Reference<Double>?) -> some View {
-        if session.heartRate == nil {
-            Text("Keine HF-Messung in dieser Einheit.").foregroundStyle(.secondary)
-        } else if let reference {
+        if let reference {
             if let heartRates {
                 let durations = HeartRateZone.durations(samples: heartRates, maxHR: reference.value)
                 if durations.allSatisfy({ $0 == 0 }) {
-                    Text("Keine HF-Werte in Apple Health.").foregroundStyle(.secondary)
+                    EmptyHint(icon: "heart.text.square", title: "Keine Zonen", message: "Keine HF-Werte in Apple Health für diese Einheit.")
                 } else {
-                    ForEach(Array(durations.enumerated().reversed()), id: \.offset) { index, seconds in
-                        LabeledContent("Zone \(index + 1)", value: "\(Int((seconds / 60).rounded())) min")
-                    }
+                    ZoneShareBar(durations: durations)
                 }
             } else if unreadable {
-                Text(UserMessage.healthLocked).foregroundStyle(.secondary)
+                Text(UserMessage.healthLocked).foregroundStyle(Palette.textSecondary)
             } else {
-                LoadingState(text: "Lade Apple-Health-Daten …")
+                LoadingState(text: "Lade Herzfrequenz …")
             }
         } else {
-            Text("Keine Zonen: HFmax fehlt – Geburtsdatum in Apple Health oder im Profil eintragen.").foregroundStyle(.secondary)
+            EmptyHint(icon: "person.crop.circle.badge.questionmark", title: "Keine Zonen",
+                      message: "HFmax fehlt – Geburtsdatum in Apple Health oder im Profil eintragen.")
         }
     }
 
@@ -209,15 +272,28 @@ struct SessionDetailView: View {
     private var gps: some View {
         if let route {
             if route.isEmpty {
-                Text(UserMessage.noGPS).foregroundStyle(.secondary)
+                EmptyHint(icon: "location.slash", title: "Keine GPS-Route", message: UserMessage.noGPS)
             } else {
                 let stats = DeviceCheck.RouteStats(samples: route)
-                if let best, session.kind.isFootball {
-                    SprintReportView(report: SprintReport(session: session, samples: route, best: best), showsSession: false)
-                } else {
-                    LabeledContent("Höchstgeschwindigkeit", value: SpeedAnalysis(samples: route).maxSpeed.map { "\(Format.kmh($0)) km/h" } ?? "–")
+                let report = best.flatMap { session.kind.isFootball ? SprintReport(session: session, samples: route, best: $0) : nil }
+                // Mit Sprintbericht dessen Wert (im Spiel nur Spielzeit) – nie stillschweigend der Wert der ganzen Route.
+                let top = report.map(\.main.maxSpeed) ?? SpeedAnalysis(samples: route).maxSpeed
+                let good = stats.medianAccuracy.map { $0 <= RouteQuality.limitedAccuracy } ?? false
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    MetricHeader(value: top.map(Format.kmh) ?? "–", unit: "km/h", title: "Höchstgeschwindigkeit",
+                                 subtitle: report.flatMap { $0.shareOfBest.map { "\(Int(($0 * 100).rounded())) % deiner Bestleistung" } }
+                                    ?? (report?.isSeparated == true ? "nur Spielzeit" : nil))
+                    StatusChip(status: good ? .good : .moderate,
+                               title: "GPS " + (stats.medianAccuracy.map { "~\(Int($0.rounded())) m" } ?? "ohne Genauigkeit") + (good ? " · gut" : " · eingeschränkt"),
+                               symbol: "location.fill")
                 }
-                // Technik eingeklappt – eine Zeile GPS-Qualität bleibt sichtbar.
+                .padding(.vertical, Spacing.xxs)
+                if let report {
+                    SprintReportView(report: report, showsSession: false, showsHeadline: false)
+                } else if session.kind.isFootball {
+                    Text("Sprintwerte entstehen, sobald es eine persönliche Bestgeschwindigkeit gibt.").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
+                }
+                // Technik eingeklappt.
                 DisclosureGroup {
                     LabeledContent("Routenpunkte", value: "\(stats.points)")
                     LabeledContent("Mit Geschwindigkeit", value: stats.speedShare.map { "\(Int(($0 * 100).rounded())) %" } ?? "–")
@@ -227,11 +303,11 @@ struct SessionDetailView: View {
                         InfoButton(explanation: Explanations.gpsQuality)
                     }
                 } label: {
-                    LabeledContent("GPS-Qualität", value: stats.medianAccuracy.map { "Genauigkeit ~\(Int($0.rounded())) m" } ?? "–")
+                    Text("GPS-Details").font(.ppSecondary)
                 }
             }
         } else if unreadable {
-            Text(UserMessage.healthLocked).foregroundStyle(.secondary)
+            Text(UserMessage.healthLocked).foregroundStyle(Palette.textSecondary)
         } else {
             LoadingState(text: "Lade GPS-Route …")
         }
@@ -272,5 +348,44 @@ nonisolated enum HeartRateReader {
             predicates: [.quantitySample(type: HKQuantityType(.heartRate), predicate: HKQuery.predicateForSamples(withStart: start, end: end))],
             sortDescriptors: [SortDescriptor(\.startDate)]
         ).result(for: healthStore).map { ($0.startDate, $0.quantity.doubleValue(for: .bpm)) }
+    }
+}
+
+/// HF-Zonen als gestapelter Balken (Phase 12.4) – Z1–Z5 in der festen Zonenskala, darunter Zeit und Anteil je Zone.
+/// Die Zeiten kommen fertig aus `HeartRateZone.durations`; der Anteil ist nur ihre Aufteilung (Summe = 100 %).
+struct ZoneShareBar: View {
+    /// Sekunden je Zone, Index 0 = Z1.
+    let durations: [TimeInterval]
+
+    var body: some View {
+        let total = durations.reduce(0, +)
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            GeometryReader { proxy in
+                HStack(spacing: 2) {
+                    ForEach(durations.indices, id: \.self) { index in
+                        if durations[index] > 0 {
+                            Rectangle()
+                                .fill(HeartRateZonePalette.color(index + 1))
+                                .frame(width: max(2, (proxy.size.width - 8) * durations[index] / max(total, 1)))
+                        }
+                    }
+                }
+                .clipShape(.rect(cornerRadius: Radius.chip))
+            }
+            .frame(height: 16)
+            .accessibilityHidden(true)
+            ForEach(durations.indices.reversed(), id: \.self) { index in
+                HStack {
+                    Circle().fill(HeartRateZonePalette.color(index + 1)).frame(width: 10, height: 10).accessibilityHidden(true)
+                    Text("Zone \(index + 1)").font(.ppSecondary)
+                    Spacer()
+                    Text("\(Int((durations[index] / 60).rounded())) min · \(total > 0 ? Int((durations[index] / total * 100).rounded()) : 0) %")
+                        .font(.ppSecondary.monospacedDigit())
+                        .foregroundStyle(Palette.textSecondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(.vertical, Spacing.xxs)
     }
 }

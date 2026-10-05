@@ -130,6 +130,8 @@ struct RouteHeatmapSection: View {
                     if let zones = analysis.zones, analysis.quality.rating != .insufficient, zones.seconds > 0 {
                         ZoneBreakdown(zones: zones, oriented: normalizedOn, limited: analysis.quality.rating == .limited,
                                       showsLanes: pitch.isFullSize)
+                        // Reihenfolge (Phase 12.4): Feldzonen → Vergleich → Teilen.
+                        compareButton
                         // Trainer-Bild im Spiel nur einheitlich ausgerichtet – „Tor A/B“ sagt einem Trainer nichts.
                         if play == nil || normalizedOn {
                             shareButton(pitch: pitch, heatmap: heatmap, analysis: analysis, oriented: normalizedOn,
@@ -144,6 +146,7 @@ struct RouteHeatmapSection: View {
                     RouteMap(segments: analysis.segments, pitch: pitch)
                         .frame(height: 320)
                         .listRowInsets(EdgeInsets())
+                    if pitch != nil { compareButton }
                 }
                 pitchRows(pitch: pitch, attack: attack, play: play)
                 qualityRows(analysis.quality, onPitchShare: analysis.heatmap?.onPitchShare)
@@ -151,20 +154,22 @@ struct RouteHeatmapSection: View {
                 if let position = session.football?.position?.trimmingCharacters(in: .whitespaces), !position.isEmpty {
                     LabeledContent("Position (eingetragen)", value: PlayerProfile.positionTitles[position].map { "\(position) · \($0)" } ?? position)
                 }
-                if pitch != nil {
-                    Button("Mit anderer Einheit vergleichen", systemImage: "rectangle.split.2x1") { comparing = true }
-                        .sheet(isPresented: $comparing) {
-                            ComparisonPicker(session: session, others: others)
-                        }
-                }
             } else {
                 LoadingState(text: "Berechne Heatmap …")
             }
         } header: {
-            Text("Heatmap & Laufspur")
+            // Eigener Abschnitt „Raum“ – deutlich vom Rest der Einheit getrennt.
+            Label("Raum · Heatmap & Laufspur", systemImage: "map.fill")
         } footer: {
             Text(footer(play: play, hasPitch: pitch != nil))
         }
+    }
+
+    private var compareButton: some View {
+        Button("Mit anderer Einheit vergleichen", systemImage: "rectangle.split.2x1") { comparing = true }
+            .sheet(isPresented: $comparing) {
+                ComparisonPicker(session: session, others: others)
+            }
     }
 
     /// Erste Zeile – trägt die Berechnung (läuft erst, wenn der Bereich sichtbar ist) und die Platzauswahl.

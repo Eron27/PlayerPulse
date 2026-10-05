@@ -96,3 +96,24 @@ struct HistoryFilterMonthTests {
         #expect(HistoryFilter.months([]).isEmpty)
     }
 }
+
+// MARK: - Phase 12.4: Monatssumme, sichtbare Chips
+
+struct HistoryMonthSummaryTests {
+    @Test func totalDurationOnlyWhenEverySessionHasOne() {
+        let withDuration = [session(.teamTraining), session(.match)] // je 3600 s
+        let month = HistoryFilter.Month(start: october, sessions: withDuration)
+        #expect(month.totalDuration == 7200)
+        #expect(HistoryFilter.Month.format(7200) == "2:00 h")
+        #expect(HistoryFilter.Month.format(31_320) == "8:42 h")
+        let manual = ActivitySession(match: MatchRecord(date: october, type: .match, opponent: "FC 07 Bensheim"))
+        #expect(manual.duration == nil)
+        #expect(HistoryFilter.Month(start: october, sessions: withDuration + [manual]).totalDuration == nil)
+    }
+
+    @Test func quickCategoriesStartWithAllAndKeepOtherSportsInMenu() {
+        #expect(HistoryFilter.quickCategories.first == .all)
+        #expect(!HistoryFilter.quickCategories.contains(.otherSport))
+        #expect(Set(HistoryFilter.quickCategories).count == HistoryFilter.quickCategories.count)
+    }
+}

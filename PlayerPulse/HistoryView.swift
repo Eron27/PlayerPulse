@@ -36,7 +36,23 @@ nonisolated struct HistoryFilter: Equatable {
         let start: Date
         let sessions: [ActivitySession]
         var id: Date { start }
+
+        /// Summe der Dauer – nur wenn JEDE Einheit eine Dauer hat (z. B. Spiele ohne Uhr haben keine), sonst nil statt
+        /// einer zu kleinen Summe.
+        var totalDuration: TimeInterval? {
+            let durations = sessions.compactMap(\.duration)
+            return durations.count == sessions.count && !durations.isEmpty ? durations.reduce(0, +) : nil
+        }
+
+        /// „8:42 h“
+        static func format(_ duration: TimeInterval) -> String {
+            let minutes = Int((duration / 60).rounded())
+            return "\(minutes / 60):" + String(format: "%02d", minutes % 60) + " h"
+        }
     }
+
+    /// Direkt sichtbare Arten (Phase 12.4) – „Andere Sportarten“ bleibt im Filtermenü.
+    static let quickCategories: [Category] = [.all, .training, .match, .friendly, .individual]
 
     var category = Category.all
     var tag: SessionTag?
@@ -138,19 +154,32 @@ struct HistoryView: View {
                                 Label("Belastung & Kalenderwoche", systemImage: "chart.bar.fill")
                             }
                         }
-                        if filter.isActive || rangeActive {
-                            Section {
+                        // Sichtbare Art-Filter (Phase 12.4) – dieselbe Logik `HistoryFilter`; Schwerpunkt, Zeitraum und
+                        // andere Sportarten weiter im Filtermenü oben links. Kombinierbar mit Suche und Menü.
+                        Section {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: Spacing.xs) {
+                                    ForEach(HistoryFilter.quickCategories) { category in
+                                        FilterChip(title: category.title, isSelected: filter.category == category) { filter.category = category }
+                                    }
+                                }
+                                .padding(.horizontal, Spacing.m)
+                            }
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                            if filter.isActive || rangeActive {
                                 HStack {
                                     Text("\(entries.count) \(entries.count == 1 ? "Einheit" : "Einheiten")"
                                          + ([rangeActive ? range.title : nil, filter.category == .all ? nil : filter.category.title, filter.tag?.title]
                                             .compactMap { $0 }.map { " · \($0)" }.joined()))
-                                        .font(.subheadline)
-                                    Spacer()
-                                    Button("Zurücksetzen") {
+                                        .font(.ppSecondary)
+                                    Spacer(minLength: Spacing.xs)
+                                    Button("Filter zurücksetzen") {
                                         filter = HistoryFilter()
                                         range = .window(.all)
                                     }
-                                    .font(.subheadline)
+                                    .font(.ppSecondary)
+                                    .frame(minHeight: TouchTarget.minimum)
                                 }
                             }
                         }
@@ -174,7 +203,16 @@ struct HistoryView: View {
                                         }
                                 }
                             } header: {
-                                Text("\(month.start.formatted(.dateTime.month(.wide).year())) · \(month.sessions.count) \(month.sessions.count == 1 ? "Einheit" : "Einheiten")")
+                                // Monat groß, darunter Anzahl und – nur wenn jede Einheit eine Dauer hat – die Summe.
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(month.start.formatted(.dateTime.month(.wide).year())).font(.ppTitle).foregroundStyle(Palette.textPrimary)
+                                    Text(["\(month.sessions.count) \(month.sessions.count == 1 ? "Einheit" : "Einheiten")",
+                                          month.totalDuration.map(HistoryFilter.Month.format)].compactMap { $0 }.joined(separator: " · "))
+                                        .font(.ppFootnote.monospacedDigit())
+                                }
+                                .textCase(nil)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(.isHeader)
                             } footer: {
                                 if month.id == months.last?.id {
                                     Text("Nach links wischen: ausblenden oder löschen (nur eigene Einheiten; andere bleiben in Apple Health). Nach rechts: bewerten.")
@@ -291,69 +329,76 @@ struct HistoryView: View {
     }
 }
 
-/// Eine Aufzeichnung – PlayerPulse, Apple Watch oder andere App. Fußball lässt sich per RPE bewerten (E12), damit
-/// Session-RPE auch ohne PlayerPulse-Aufzeichnung die Hauptbelastung sein kann. Jede Zahl trägt ihre Quelle.
-/// Spieldaten und Schwerpunkte nur, wenn eingetragen – nichts ergänzt (Phase 11.3).
+/// Eine Aufzeichnung (Phase 12.4) in Prioritätsreihenfolge: Art · Datum · Gegner/Ergebnis · Dauer und Distanz ·
+/// Belastung (rechts) · Einsatz/Tore · Schwerpunkte. Nur Vorhandenes, kein Platz für leere Werte; Kalorien und HF stehen
+/// im Detail. Fußball lässt sich per RPE bewerten (E12). Bei großer Schrift alles untereinander.
 private struct SessionRow: View {
     let session: ActivitySession
     let note: SessionNote?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        // Große Schrift: Belastung unter den Text statt daneben – nichts abgeschnitten.
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout())
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.xs)) : AnyLayout(HStackLayout(alignment: .top))
         layout {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Label(session.title, systemImage: session.kind.sessionType.symbol).font(.headline)
-                    SourceBadge(source: session.source)
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                // Titel und Quelle nebeneinander, sonst untereinander – nie ein Titel mitten im Wort getrennt.
+                let titleLayout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.xxs))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Spacing.xs))
+                titleLayout {
+                    Label(session.title, systemImage: session.kind.sessionType.symbol)
+                        .font(.ppTitle)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if session.source != .playerPulse { SourceBadge(source: session.source) }
                 }
-                Text(session.start.formatted(.dateTime.weekday(.wide).day().month().year().hour().minute()))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Text([
-                    session.duration.map(Format.minutes),
-                    session.distance.map(Format.km),
-                    session.energy.map { "\(Int($0)) kcal" },
-                    session.heartRate?.average.map { "Ø \(Format.bpm($0))" },
-                ].compactMap { $0 }.joined(separator: " · "))
-                .font(.footnote.monospacedDigit())
+                Text(session.start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))
+                    .font(.ppFootnote)
+                    .foregroundStyle(Palette.textSecondary)
                 if let football = session.football {
                     let match = [football.opponent.map { "gegen \($0)" },
                                  football.teamGoals.flatMap { goals in football.goalsConceded.map { "\(goals):\($0)" } },
                                  football.result?.title].compactMap { $0 }
-                    if !match.isEmpty { Text(match.joined(separator: " · ")).font(.footnote) }
+                    if !match.isEmpty { Text(match.joined(separator: " · ")).font(.ppSecondary.weight(.semibold)) }
+                }
+                let metrics = [session.duration.map(Format.minutes), session.distance.map(Format.km)].compactMap { $0 }
+                if !metrics.isEmpty {
+                    Text(metrics.joined(separator: " · ")).font(.ppSecondary.monospacedDigit())
+                }
+                if let football = session.football {
                     let personal = [football.minutesPlayed.map { "\($0) min" + (football.role.map { " · \($0.title)" } ?? "") },
-                                    football.goals.map { "\($0) \($0 == 1 ? "Tor" : "Tore")" },
-                                    football.assists.map { "\($0) \($0 == 1 ? "Vorlage" : "Vorlagen")" }].compactMap { $0 }
-                    if !personal.isEmpty { Text(personal.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary) }
+                                    football.goals.flatMap { $0 > 0 ? "\($0) \($0 == 1 ? "Tor" : "Tore")" : nil },
+                                    football.assists.flatMap { $0 > 0 ? "\($0) \($0 == 1 ? "Vorlage" : "Vorlagen")" : nil }].compactMap { $0 }
+                    if !personal.isEmpty { Text(personal.joined(separator: " · ")).font(.ppFootnote).foregroundStyle(Palette.textSecondary) }
                 }
-                if let tags = note?.tags, !tags.isEmpty {
-                    Label(tags.map(\.title).joined(separator: ", "), systemImage: "tag")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if session.kind.isFootball {
-                    Text(session.rating.map { "Eigene Einschätzung \($0.rpe)/10" } ?? "Noch nicht bewertet")
-                        .font(.footnote)
-                        .foregroundStyle(session.rating == nil ? .secondary : .primary)
+                let extras = [note?.position, note?.tags.isEmpty == false ? note?.tags.map(\.title).joined(separator: ", ") : nil].compactMap { $0 }
+                if !extras.isEmpty {
+                    Label(extras.joined(separator: " · "), systemImage: "tag").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
                 }
             }
             Spacer(minLength: 0)
-            // Hauptzahl Session-RPE; ohne Bewertung bei PlayerPulse-Einheiten die HF-Belastung.
-            let sessionRPE = session.load(.sessionRPE)
-            if sessionRPE != nil || session.source == .playerPulse {
-                VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing) {
-                    Text(Format.load(sessionRPE?.load ?? session.heartRate?.load))
-                        .font(.title3.bold().monospacedDigit())
-                        .foregroundStyle(sessionRPE == nil ? Palette.textSecondary : MetricKind.load.color)
-                    Text(sessionRPE == nil ? "HF-Belastung" : "Session-RPE")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+            loadColumn
+        }
+        .padding(.vertical, Spacing.xxs)
+    }
+
+    /// Hauptzahl Session-RPE; ohne Bewertung bei PlayerPulse-Einheiten die HF-Belastung – je mit Namen, nie gemischt.
+    /// Unbewertete Fußballeinheit: kurzer Hinweis statt Zahl.
+    @ViewBuilder
+    private var loadColumn: some View {
+        let sessionRPE = session.load(.sessionRPE)
+        VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
+            if sessionRPE != nil || (session.source == .playerPulse && session.heartRate?.load != nil) {
+                Text(Format.load(sessionRPE?.load ?? session.heartRate?.load))
+                    .font(.ppMetric)
+                    .foregroundStyle(sessionRPE == nil ? Palette.textSecondary : MetricKind.load.color)
+                Text(sessionRPE == nil ? "HF-Belastung" : "Session-RPE")
+                    .font(.caption2)
+                    .foregroundStyle(Palette.textSecondary)
+            }
+            if session.kind.isFootball && session.rating == nil {
+                Text("nicht bewertet").font(.caption2).foregroundStyle(Palette.textSecondary)
             }
         }
-        .padding(.vertical, 4)
     }
 }
 

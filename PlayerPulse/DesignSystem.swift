@@ -270,6 +270,30 @@ struct ChipRow<Content: View>: View {
     }
 }
 
+/// Auswählbarer Filter-Chip (Phase 12.4): Text, ausgewählt in Markenfarbe (= aktives Bedienelement, E50), mindestens
+/// 44 pt hoch; VoiceOver meldet „ausgewählt“. Für sichtbare Filter statt versteckter Menüs.
+struct FilterChip: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, Spacing.s)
+                .padding(.vertical, Spacing.xs)
+                .foregroundStyle(isSelected ? Palette.onBrand : Palette.textPrimary)
+                .background(isSelected ? Palette.brand : Palette.surface, in: .capsule)
+                .overlay { Capsule().strokeBorder(isSelected ? .clear : Palette.divider, lineWidth: 1) }
+                .frame(minHeight: TouchTarget.minimum)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
 /// Einheitlicher leerer Zustand: was fehlt und was als Nächstes zu tun ist.
 struct EmptyHint: View {
     let icon: String

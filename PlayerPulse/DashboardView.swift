@@ -503,22 +503,29 @@ struct SprintReportView: View {
     let report: SprintReport
     /// Übersicht: Titel der gemeinten Einheit zeigen.
     var showsSession = true
+    /// Session-Detail (Phase 12.4): Höchstgeschwindigkeit steht dort schon groß darüber.
+    var showsHeadline = true
 
     var body: some View {
         let main = report.main
+        // Ohne Kopfzeile und mit Höchstwert gäbe es hier nichts – dann keine leere Listenzeile.
+        if showsSession || showsHeadline || main.maxSpeed == nil {
         VStack(alignment: .leading, spacing: 2) {
             if showsSession {
                 Text("Letzte Einheit: \(report.session.title), \(report.session.start.formatted(date: .abbreviated, time: .omitted))")
                     .font(.subheadline.weight(.semibold))
             }
             if let max = main.maxSpeed {
-                Text("Höchstgeschwindigkeit \(Format.kmh(max)) km/h" + (report.shareOfBest.map { " (\(Int(($0 * 100).rounded())) % deiner Bestleistung)" } ?? ""))
-                    .font(.subheadline)
+                if showsHeadline {
+                    Text("Höchstgeschwindigkeit \(Format.kmh(max)) km/h" + (report.shareOfBest.map { " (\(Int(($0 * 100).rounded())) % deiner Bestleistung)" } ?? ""))
+                        .font(.subheadline)
+                }
             } else {
                 // Keine falsche Null (E3): ohne GPS-Punkte in der Spielzeit keine Sprintwerte.
                 Text(report.isSeparated ? "Keine GPS-Geschwindigkeit in der Spielzeit." : "Keine GPS-Geschwindigkeit in dieser Einheit.")
                     .font(.subheadline)
             }
+        }
         }
         if main.maxSpeed != nil {
             table(main)
