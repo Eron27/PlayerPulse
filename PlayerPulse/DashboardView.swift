@@ -26,7 +26,7 @@ struct DashboardView: View {
                     let performanceInputs = PerformanceInputs.make(sessions: sessions, vo2max: health.history.vo2max,
                                                                    restingHR: health.history.restingHR, sprints: SprintStore.shared,
                                                                    tests: Array(PerformanceTestStore.shared.tests.values))
-                    VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+                    VStack(alignment: .leading, spacing: Layout.cardGap) {
                         if health.loadFailed {
                             Card(title: "Apple Health", icon: "exclamationmark.triangle.fill") {
                                 EmptyHint(icon: "lock", title: "Daten gerade nicht vollständig", message: UserMessage.healthLocked)
@@ -40,7 +40,7 @@ struct DashboardView: View {
                                                  context: context, available: available)
                                 }
                             case .readiness:
-                                ReadinessCard(sessions: sessions, health: health.history.recent().recovery,
+                                ReadinessCard(context: context, available: available, history: health.history,
                                               wellness: Array(WellnessStore.shared.entries.values), profile: profile)
                             case .wellness:
                                 WellnessCard(entries: Array(WellnessStore.shared.entries.values))
@@ -147,12 +147,8 @@ private struct FeedbackCard: View {
     var body: some View {
         Card(title: "Eigene Einschätzung", icon: "hand.raised.fill", showsChevron: true) {
             if let average = summary.average {
-                HStack(alignment: .firstTextBaseline) {
-                    BigNumber(value: average.formatted(.number.precision(.fractionLength(1))))
-                    Text("Ø RPE · \(summary.recent.count) \(summary.recent.count == 1 ? "Bewertung" : "Bewertungen") in 28 Tagen")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+                MetricHeader(value: average.formatted(.number.precision(.fractionLength(1))), title: "Ø RPE",
+                             subtitle: "\(summary.recent.count) \(summary.recent.count == 1 ? "Bewertung" : "Bewertungen") in 28 Tagen")
             } else {
                 EmptyHint(icon: "hand.raised", title: "Noch keine Bewertungen",
                           message: "Nach dem Training fragt die Uhr: „Wie anstrengend war diese Einheit?“ Hier kannst du Einheiten nachträglich bewerten.")
@@ -185,36 +181,34 @@ private struct WeekCard: View {
 
 /// Bereitschaft heute: Wert, Status, Hinweis, Trend – Faktoren, Verlauf und Wellness im Detail.
 private struct ReadinessCard: View {
-    let sessions: [ActivitySession]
-    let health: RecoveryData
+    let context: SessionContext
+    let available: ClosedRange<Date>
+    let history: HealthHistory
     let wellness: [WellnessEntry]
     let profile: PlayerProfile?
 
     var body: some View {
+        let sessions = context.sessions
+        let health = history.recent().recovery
         let today = Readiness(sessions: sessions, health: health, wellness: wellness, profile: profile)
         // Trend: dieselbe Rechnung für die letzten 7 Tage, jeweils nur mit den Daten bis zu diesem Tag.
         let trend = Readiness.trend((0..<7).map { offset in
             Readiness(sessions: sessions, health: health, wellness: wellness, profile: profile,
                       now: Calendar.current.date(byAdding: .day, value: -offset, to: .now)!).score
         })
-        Card(title: "Bereitschaft", icon: "heart.text.square.fill", showsChevron: true) {
+        // „heute“ im Titel: grenzt die Bereitschaft vom langfristigen Performance Index ab.
+        Card(title: "Bereitschaft heute", icon: "heart.text.square.fill", showsChevron: true) {
             if let score = today.score, let status = today.status {
-                HStack(alignment: .firstTextBaseline) {
-                    BigNumber(value: "\(score)")
-                    Text("/ 100").foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
+                MetricHeader(value: "\(score)", unit: "/ 100",
+                             subtitle: "Trend 7 Tage: \(trend?.title ?? "–") · \(today.factors.count) von \(RecoveryFactor.Kind.allCases.count) Faktoren")
                 ReadinessStatusChip(status: status)
                 Text(today.headline).font(.subheadline)
-                Text("Trend: \(trend?.title ?? "–") · \(today.factors.count) von \(RecoveryFactor.Kind.allCases.count) Faktoren")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             } else {
                 EmptyHint(icon: "hourglass", title: "Noch zu wenig Daten für eine Einschätzung",
                           message: "Es fehlen: \(today.missing.map(\.title).joined(separator: ", ")).")
             }
         }
-        .cardLink { ReadinessDetailView(sessions: sessions, health: health, wellness: wellness, profile: profile) }
+        .cardLink { ReadinessDetailView(context: context, available: available, history: history, wellness: wellness, profile: profile) }
     }
 }
 
@@ -281,14 +275,8 @@ private struct LoadCard: View {
     var body: some View {
         Card(title: "Wochenbelastung", icon: "chart.bar.fill", showsChevron: true) {
             if let analysis = load.shown {
-                HStack(alignment: .firstTextBaseline) {
-                    BigNumber(value: Format.load(analysis.acute))
-                    VStack(alignment: .leading) {
-                        Text(analysis.metric.title).font(.headline)
-                        Text("letzte 7 Tage").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                HStack {
+                MetricHeader(value: Format.load(analysis.acute), title: analysis.metric.title, subtitle: "letzte 7 Tage")
+                ChipRow {
                     LoadStatusChip(status: analysis.status)
                     if analysis.isProvisional { StatusChip(title: "vorläufig", symbol: "hourglass") }
                 }
@@ -297,8 +285,7 @@ private struct LoadCard: View {
                         .foregroundStyle(index == 3 ? Color.green.gradient : Color.gray.opacity(0.5).gradient)
                         .cornerRadius(4)
                 }
-                .frame(height: 90)
-                .accessibilityLabel("Belastung der letzten 4 Wochen")
+                .chartContainer(.compact, label: "Belastung der letzten 4 Wochen")
             } else {
                 EmptyHint(icon: "chart.bar", title: "Noch keine Belastung erfasst",
                           message: "Bewerte nach jeder Einheit, wie anstrengend sie war – daraus entsteht die Session-RPE.")
@@ -322,41 +309,35 @@ private struct PerformanceCard: View {
                     .cardLink { PerformanceDetailView(report: report, age: age, sessions: sessions) }
             } else if let report {
                 // Auch ohne Index: Das Detail zeigt, welche Faktoren fehlen und warum.
-                Card(title: "Performance", icon: "figure.run", showsChevron: true) {
+                Card(title: Self.title, icon: "figure.run", showsChevron: true) {
                     EmptyHint(icon: "chart.line.uptrend.xyaxis", title: "Noch kein Performance Index",
                               message: (PerformanceFactorKind.allCases.compactMap { report.current.missing[$0] }.first ?? "")
                                 + " Gebraucht werden mindestens zwei Faktoren mit etwa 3–4 Monaten Verlauf, davon Cardio-Fitness (VO₂max) oder Sprints mit GPS.")
                 }
                 .cardLink { PerformanceDetailView(report: report, age: age, sessions: sessions) }
             } else {
-                Card(title: "Performance", icon: "figure.run") { LoadingState(text: "Berechne Performance Index …") }
+                Card(title: Self.title, icon: "figure.run") { LoadingState(text: "Berechne Performance Index …") }
             }
         }
         .task(id: inputs) { report = await PerformanceIntelligence.compute(inputs) }
     }
 
+    /// „langfristig“ im Titel: grenzt den Index von der Bereitschaft (heute) ab.
+    private static let title = "Performance langfristig"
+
     private func content(_ report: PerformanceReport) -> some View {
-        Card(title: "Performance", icon: "figure.run", showsChevron: true) {
-            HStack(alignment: .firstTextBaseline) {
-                BigNumber(value: report.current.displayScore.map(String.init) ?? "–")
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Athletic Performance Index").font(.headline)
-                    Text(report.current.score.map(PerformanceIntelligence.band) ?? "").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
+        Card(title: Self.title, icon: "figure.run", showsChevron: true) {
+            MetricHeader(value: report.current.displayScore.map(String.init) ?? "–", unit: "/ 100",
+                         title: "Athletic Performance Index", subtitle: report.current.score.map(PerformanceIntelligence.band))
+            ChipRow {
+                ConfidenceLabel(confidence: report.current.confidence, coverage: report.current.coverage)
                 if let change = report.change(weeks: 13) {
                     let trend = PerformanceTrend(delta: change)
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Image(systemName: trend.symbol).font(.headline)
-                        Text("90 Tage").font(.caption2).foregroundStyle(.secondary)
-                    }
-                    .accessibilityLabel("Trend 90 Tage: \(trend.title)")
+                    StatusChip(title: "90 Tage: \(trend.title)", symbol: trend.symbol)
                 }
             }
-            Text("Persönlich – gegenüber deinen letzten 12 Monaten").font(.caption).foregroundStyle(.secondary)
-            ConfidenceLabel(confidence: report.current.confidence, coverage: report.current.coverage)
-            Text("50 = dein Übliches · nur mit dir selbst verglichen · kein Alter, keine Gesundheitsaussage")
-                .font(.caption2)
+            Text("50 = dein Übliches der letzten 12 Monate · nur mit dir selbst verglichen · kein Alter, keine Gesundheitsaussage")
+                .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
@@ -399,10 +380,8 @@ private struct SprintCard: View {
     var body: some View {
         Card(title: "Sprints", icon: "bolt.fill", showsChevron: true) {
             if let best {
-                HStack(alignment: .firstTextBaseline) {
-                    BigNumber(value: Format.kmh(best.speed))
-                    Text("km/h · deine Bestgeschwindigkeit").font(.subheadline).foregroundStyle(.secondary)
-                }
+                MetricHeader(value: Format.kmh(best.speed), unit: "km/h", title: "Bestgeschwindigkeit",
+                             subtitle: "erreicht am \(best.date.formatted(date: .abbreviated, time: .omitted))")
                 if best.isProvisional {
                     StatusChip(title: "vorläufig · \(best.sessions) \(best.sessions == 1 ? "Einheit" : "Einheiten") mit GPS", symbol: "hourglass")
                 }

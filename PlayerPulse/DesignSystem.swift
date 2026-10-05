@@ -8,6 +8,8 @@ enum Layout {
     static let cardPadding: CGFloat = 18
     static let cardSpacing: CGFloat = 14
     static let sectionSpacing: CGFloat = 12
+    /// Abstand zwischen den Karten der Übersicht – etwas mehr als innerhalb einer Karte, damit Karten klar getrennt wirken.
+    static let cardGap: CGFloat = 16
 }
 
 /// Karte im Dashboard. `showsChevron` nur, wenn die Karte wirklich in eine Detailansicht führt.
@@ -84,6 +86,40 @@ struct BigNumber: View {
     }
 }
 
+/// Hauptkennzahl einer Karte oder Detailansicht (Phase 11.1): großer Wert, optional Einheit/Skala, darunter bzw. daneben
+/// Bezeichnung und Zeitraum – überall gleich aufgebaut. Bei großer Schrift untereinander statt abgeschnitten.
+struct MetricHeader: View {
+    let value: String
+    /// z. B. „/ 100“ oder „km/h“ – kleiner, direkt am Wert.
+    var unit: String?
+    var title: String?
+    var subtitle: String?
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) { number; labels }
+            VStack(alignment: .leading, spacing: 4) { number; labels }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var number: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            BigNumber(value: value)
+            if let unit { Text(unit).font(.title3).foregroundStyle(.secondary) }
+        }
+    }
+
+    @ViewBuilder private var labels: some View {
+        if title != nil || subtitle != nil {
+            VStack(alignment: .leading, spacing: 2) {
+                if let title { Text(title).font(.headline) }
+                if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+    }
+}
+
 struct Stat: View {
     let label: String
     let value: String
@@ -116,13 +152,31 @@ struct StatusChip: View {
     var color: Color = .secondary
 
     var body: some View {
-        Label(title, systemImage: symbol)
+        // HStack statt Label: In Listen rückt Label das Symbol in eine eigene Spalte und reißt den Chip auseinander.
+        HStack(spacing: 4) {
+            Image(systemName: symbol).accessibilityHidden(true)
+            Text(title)
+        }
             .font(.caption.weight(.semibold))
             .foregroundStyle(color)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(color.opacity(0.15), in: .capsule)
-            .lineLimit(1)
+            // Bei großer Schrift zweizeilig statt abgeschnitten; bei einer Zeile wirkt die Ecke wie eine Kapsel.
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(color.opacity(0.15), in: .rect(cornerRadius: 10))
+    }
+}
+
+/// Status-Chips nebeneinander, bei großer Schrift untereinander – nie aus der Karte geschoben.
+struct ChipRow<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { content }
+            VStack(alignment: .leading, spacing: 6) { content }
+        }
     }
 }
 

@@ -39,10 +39,10 @@ struct InsightsCard: View {
                     Text(main.title).font(.headline)
                     // Messwert und Vorschlag sichtbar getrennt – je mit eigenem Symbol, nicht nur über die Farbe.
                     Label(main.deviation, systemImage: "ruler")
-                        .font(.subheadline.monospacedDigit()).lineLimit(2)
+                        .font(.subheadline.monospacedDigit())
                     if let suggestion = main.suggestion {
                         Label(suggestion, systemImage: "arrow.turn.down.right")
-                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
                 if !report.secondary.isEmpty {
@@ -200,7 +200,7 @@ struct InsightDetailView: View {
     private var destination: some View {
         switch insight.destination {
         case .readiness:
-            ReadinessDetailView(sessions: context.sessions, health: health.recent().recovery,
+            ReadinessDetailView(context: context, available: available, history: health,
                                 wellness: Array(WellnessStore.shared.entries.values), profile: ProfileStore.shared.profile)
         case .load: LoadDetailView(context: context, available: available)
         case .sprints: SprintDetailView(context: context, available: available)

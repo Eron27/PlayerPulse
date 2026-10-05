@@ -47,17 +47,21 @@ struct PerformanceDetailView: View {
         let explanation = PerformanceIntelligence.explanation(current)
         List {
             Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        BigNumber(value: current.displayScore.map(String.init) ?? "–")
-                        Text("/ 100").font(.title3).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    MetricHeader(value: current.displayScore.map(String.init) ?? "–", unit: "/ 100",
+                                 title: "Athletic Performance Index", subtitle: current.score.map(PerformanceIntelligence.band))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Persönlicher Leistungsindex – gegenüber deinen letzten 12 Monaten").font(.subheadline.bold())
+                        if let score = current.score {
+                            Text("Im Mittel liegen deine Werte höher als in rund \(Int((score / 5).rounded()) * 5) % deiner eigenen Vergleichswochen. 50 = dein Übliches.")
+                                .font(.subheadline)
+                        }
                     }
-                    Text("Persönlicher Leistungsindex – gegenüber deinen letzten 12 Monaten").font(.subheadline.bold())
-                    if let score = current.score {
-                        Text("Aktuell \(PerformanceIntelligence.band(score)): Im Mittel liegen deine Werte höher als in rund \(Int((score / 5).rounded()) * 5) % deiner eigenen Vergleichswochen. 50 = dein Übliches.")
-                            .font(.subheadline)
+                    // Datenbasis auf einen Blick: Stufe, Abdeckung und welche Faktoren tragen – Details je Faktor unten.
+                    VStack(alignment: .leading, spacing: 6) {
+                        ConfidenceLabel(confidence: current.confidence, coverage: current.coverage)
+                        Text(Self.basisLine(current)).font(.caption).foregroundStyle(.secondary)
                     }
-                    ConfidenceLabel(confidence: current.confidence, coverage: current.coverage)
                 }
                 .padding(.vertical, 4)
                 if let age {
@@ -85,36 +89,45 @@ struct PerformanceDetailView: View {
                     }
                 }
             }
-            // Entwicklung in echten Einheiten – der Index selbst ist über ein Jahr nicht vergleichbar (wandernde Referenz).
-            if PerformanceFactorKind.allCases.contains(where: { report.stats[$0]?.now != nil }) {
+            // Je Faktor ein Block (Phase 11.1): Anteil am Index und Entwicklung in echten Einheiten zusammen – der Index selbst
+            // ist über ein Jahr nicht vergleichbar (wandernde Referenz), die Rohwerte schon.
+            ForEach(PerformanceFactorKind.allCases, id: \.self) { kind in
                 Section {
-                    ForEach(PerformanceFactorKind.allCases, id: \.self) { kind in
-                        if let stats = report.stats[kind], let now = stats.now {
-                            VStack(alignment: .leading, spacing: 2) {
-                                // Immer die Uhr-/GPS-Werte – Testwerte haben ihren eigenen Verlauf unter Leistungstests.
-                                Text(kind.proxyTitle).font(.subheadline.bold())
-                                Text(Self.yearLine(kind, stats: stats, now: now)).font(.caption)
-                                Text([stats.baseline.map { "Dein Übliches (Median 12 Monate): \(kind.format($0))" },
-                                      stats.best.map { "Bestwert 12 Monate: \(kind.format($0))" }].compactMap { $0 }.joined(separator: " · "))
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
+                    if let factor = current.factors.first(where: { $0.kind == kind }) {
+                        FactorRow(factor: factor)
+                    } else {
+                        Text("Fehlt – \(current.missing[kind] ?? "") Zählt nicht als schlecht; die anderen Faktoren werden anteilig gewichtet.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let stats = report.stats[kind], let now = stats.now {
+                        VStack(alignment: .leading, spacing: 2) {
+                            // Immer die Uhr-/GPS-Werte – Testwerte haben ihren eigenen Verlauf unter Leistungstests.
+                            Text("Echte Werte · \(kind.proxyTitle)").font(.subheadline.bold())
+                            Text(Self.yearLine(kind, stats: stats, now: now)).font(.caption)
+                            Text([stats.baseline.map { "Dein Übliches (Median 12 Monate): \(kind.format($0))" },
+                                  stats.best.map { "Bestwert 12 Monate: \(kind.format($0))" }].compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 } header: {
-                    Text("Entwicklung in echten Werten")
+                    Label(kind.title, systemImage: Self.symbol(kind))
                 } footer: {
-                    Text("Unterschiede innerhalb der Messgenauigkeit gelten als gleich (Cardio-Fitness ±3,0 ml/kg/min, Trainingszeit ±10 %, Spitzengeschwindigkeit ±5 %).")
+                    Text((kind == PerformanceFactorKind.allCases.first
+                          ? "Balken: Anteil deiner eigenen Wochen (letzte 52) bzw. früheren Tests, in denen der Wert niedriger lag – 50 = typisch für dich. "
+                          : "") + "Innerhalb der Messgenauigkeit gilt ein Wert als gleich: \(Self.tolerance(kind)).")
                 }
             }
             Section {
-                ForEach(current.factors, id: \.kind) { FactorRow(factor: $0) }
-                ForEach(PerformanceFactorKind.allCases.filter { current.missing[$0] != nil }, id: \.self) { kind in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(kind.title).font(.subheadline.bold())
-                        Text("fehlt – \(current.missing[kind] ?? "") Zählt nicht als schlecht; die anderen Faktoren werden anteilig gewichtet.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                let tested = current.factors.filter { $0.source != .proxy }
+                if tested.isEmpty {
+                    Text("Noch kein standardisierter Test im Index – bis dahin zählen die Uhr- und GPS-Werte.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(tested, id: \.kind) { factor in
+                        Label(factor.title, systemImage: "checkmark.seal").font(.subheadline)
                     }
                 }
                 NavigationLink {
@@ -123,9 +136,9 @@ struct PerformanceDetailView: View {
                     Label("Leistungstests – Sprint, Submax, Yo-Yo", systemImage: "stopwatch")
                 }
             } header: {
-                Text("Faktoren")
+                Text("Standardisierte Tests")
             } footer: {
-                Text("Balken: Anteil deiner eigenen Wochen (letzte 52) bzw. früheren Tests, in denen der Wert niedriger lag – 50 = typisch für dich. Ein standardisierter Test ersetzt die Uhr-Schätzung seines Bereichs, zählt aber nie zusätzlich.")
+                Text("Ein standardisierter Test ersetzt die Uhr-Schätzung seines Bereichs, zählt aber nie zusätzlich.")
             }
             Section("Nicht im Index – bewusst") {
                 ForEach(PerformanceIntelligence.excluded, id: \.factor) { item in
@@ -160,6 +173,31 @@ struct PerformanceDetailView: View {
         }
         .navigationTitle("Performance")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// „Mit Daten: Ausdauer, Schnelligkeit · fehlt: Trainingszeit“ – nur Darstellung der vorhandenen Faktoren.
+    private static func basisLine(_ snapshot: PerformanceSnapshot) -> String {
+        let present = PerformanceFactorKind.allCases.filter { kind in snapshot.factors.contains { $0.kind == kind } }.map(\.title)
+        let missing = PerformanceFactorKind.allCases.filter { snapshot.missing[$0] != nil }.map(\.title)
+        return ["\(present.count) von \(PerformanceFactorKind.allCases.count) Faktoren mit Daten" + (present.isEmpty ? "" : ": " + present.joined(separator: ", ")),
+                missing.isEmpty ? nil : "fehlt: " + missing.joined(separator: ", ")].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private static func symbol(_ kind: PerformanceFactorKind) -> String {
+        switch kind {
+        case .aerobic: "lungs.fill"
+        case .trainingBase: "clock.fill"
+        case .speed: "bolt.fill"
+        }
+    }
+
+    /// Dieselben Toleranzen wie `PerformanceFactorKind.tolerance(for:)` – hier nur als Text.
+    private static func tolerance(_ kind: PerformanceFactorKind) -> String {
+        switch kind {
+        case .aerobic: "Cardio-Fitness ±3,0 ml/kg/min"
+        case .trainingBase: "Trainingszeit ±10 %"
+        case .speed: "Spitzengeschwindigkeit ±5 %"
+        }
     }
 
     /// „vor 12 Monaten 46,0 → jetzt 48,5 ml/kg/min (höher)“ – mit Toleranz, sonst „etwa gleich“.
@@ -203,10 +241,9 @@ struct ConfidenceLabel: View {
     let coverage: Double
 
     var body: some View {
-        Label("Datenbasis \(confidence.title) · \(Int((coverage * 100).rounded())) % der Faktoren",
-              systemImage: confidence == .good ? "checkmark.seal" : confidence == .limited ? "exclamationmark.circle" : "hourglass")
-            .font(.caption)
-            .foregroundStyle(confidence == .good ? Color.secondary : .orange)
+        StatusChip(title: "Datenbasis \(confidence.title) · \(Int((coverage * 100).rounded())) % der Faktoren",
+                   symbol: confidence == .good ? "checkmark.seal" : confidence == .limited ? "exclamationmark.circle" : "hourglass",
+                   color: confidence == .good ? .secondary : .orange)
     }
 }
 
@@ -215,10 +252,11 @@ private struct FactorRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(factor.title).font(.subheadline.bold())
+            HStack(alignment: .firstTextBaseline) {
+                // Der Block trägt schon den Faktornamen; nur ein Test nennt seine Quelle im Titel.
+                Text(factor.source == .proxy ? "Im Index" : factor.title).font(.subheadline.bold())
                 Spacer()
-                Text(factor.formattedValue).font(.subheadline.monospacedDigit())
+                Text(factor.formattedValue).font(.headline.monospacedDigit())
             }
             ShareBar(share: factor.percentile / 100)
             Text("\(PerformanceIntelligence.band(factor.percentile)) · Anteil \(Int((factor.weight * 100).rounded())) % · \(factor.comparisonTitle)"

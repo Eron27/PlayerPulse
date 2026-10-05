@@ -35,13 +35,22 @@ struct SessionLinkRow: View {
 // MARK: Bereitschaft
 
 struct ReadinessDetailView: View {
-    let sessions: [ActivitySession]
-    let health: RecoveryData
+    let context: SessionContext
+    let available: ClosedRange<Date>
+    let history: HealthHistory
     let wellness: [WellnessEntry]
     let profile: PlayerProfile?
     @State private var showWellness = false
 
+    /// Feste Reihenfolge und Gruppen (Phase 11.1): Jeder Faktor steht immer an derselben Stelle – fehlende inklusive.
+    private static let groups: [(title: String, kinds: [RecoveryFactor.Kind])] = [
+        ("Über Nacht gemessen · Apple Watch", [.sleep, .restingHR, .hrv]),
+        ("Training & eigene Angaben", [.load, .wellness, .feel]),
+    ]
+
     var body: some View {
+        let sessions = context.sessions
+        let health = history.recent().recovery
         let today = Readiness(sessions: sessions, health: health, wellness: wellness, profile: profile)
         let days = (0..<14).map { offset -> (date: Date, score: Int?) in
             let date = Calendar.current.date(byAdding: .day, value: -offset, to: .now) ?? .now
@@ -52,14 +61,14 @@ struct ReadinessDetailView: View {
         List {
             Section {
                 if let score = today.score, let status = today.status {
-                    HStack(alignment: .firstTextBaseline) {
-                        BigNumber(value: "\(score)")
-                        Text("/ 100").foregroundStyle(.secondary)
-                        Spacer()
+                    // Ein Block statt drei Listenzeilen: Kennzahl, Status, Hinweis gehören zusammen.
+                    VStack(alignment: .leading, spacing: 10) {
+                        MetricHeader(value: "\(score)", unit: "/ 100", title: "Heute",
+                                     subtitle: "\(today.factors.count) von \(RecoveryFactor.Kind.allCases.count) Faktoren mit Daten")
                         ReadinessStatusChip(status: status)
+                        Text(today.headline).font(.subheadline)
                     }
-                    .accessibilityElement(children: .combine)
-                    Text(today.headline).font(.subheadline)
+                    .padding(.vertical, 4)
                 } else {
                     EmptyHint(icon: "hourglass", title: "Noch zu wenig Daten für eine Einschätzung",
                               message: "Es fehlen: \(today.missing.map(\.title).joined(separator: ", ")). Schlaf, Ruhepuls und HRV misst die Apple Watch über Nacht; bewertete Einheiten ergänzen die Belastung.")
@@ -67,30 +76,17 @@ struct ReadinessDetailView: View {
             } footer: {
                 Text(ScoreExplanation.disclaimer)
             }
-            if !today.factors.isEmpty {
-                Section("Faktoren") {
-                    ForEach(today.factors, id: \.kind) { factor in
-                        HStack(alignment: .firstTextBaseline) {
-                            // Eigenes Symbol je Faktor – Schlaf, Ruhepuls und HRV auf einen Blick getrennt.
-                            Image(systemName: Self.symbol(factor.kind)).foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(factor.title).font(.subheadline.weight(.semibold))
-                                Text(factor.detail).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            RatingChip(rating: factor.rating, title: factor.summary)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
-            if !today.missing.isEmpty {
+            ForEach(Self.groups, id: \.title) { group in
                 Section {
-                    ForEach(today.missing, id: \.self) { Text($0.title) }
+                    ForEach(group.kinds, id: \.self) { kind in
+                        factorRow(kind, factor: today.factors.first { $0.kind == kind })
+                    }
                 } header: {
-                    Text("Fehlt heute")
+                    Text(group.title)
                 } footer: {
-                    Text("Fehlende Faktoren zählen nie als schlecht – die übrigen werden anteilig gewichtet.")
+                    if group.kinds.contains(.feel) {
+                        Text("Wert · Vergleich mit deinem Normalwert. Fehlende Faktoren zählen nie als schlecht – die übrigen werden anteilig gewichtet.")
+                    }
                 }
             }
             if days.contains(where: { $0.score != nil }) {
@@ -120,7 +116,58 @@ struct ReadinessDetailView: View {
         .sheet(isPresented: $showWellness) { WellnessSheet(day: todayKey, existing: todayEntry) }
     }
 
-    private static func symbol(_ kind: RecoveryFactor.Kind) -> String {
+    /// Faktor-Zeile; wo es schon ein Detail mit Verlauf gibt, führt sie dorthin (Wellness: Eintragen weiter unten).
+    @ViewBuilder
+    private func factorRow(_ kind: RecoveryFactor.Kind, factor: RecoveryFactor?) -> some View {
+        let row = ReadinessFactorRow(kind: kind, factor: factor)
+        switch kind {
+        case .load:
+            NavigationLink { LoadDetailView(context: context, available: available) } label: { row }
+        case .sleep, .restingHR, .hrv:
+            NavigationLink {
+                BaselineDetailView(sessions: context.sessions, health: history,
+                                   references: AthleteReferences(profile: profile, health: history, hidden: HiddenWorkouts.shared.hidden))
+            } label: { row }
+        case .feel:
+            NavigationLink { FeedbackDetailView(context: context) } label: { row }
+        case .wellness:
+            row
+        }
+    }
+}
+
+/// Ein Bereitschaftsfaktor: Symbol, Name, Status – darunter Wert und Vergleich mit dem eigenen Normalwert (Text aus der
+/// bestehenden Bewertung, nichts neu berechnet). Fehlt er heute, steht er trotzdem an seinem Platz.
+private struct ReadinessFactorRow: View {
+    let kind: RecoveryFactor.Kind
+    let factor: RecoveryFactor?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: Self.symbol(kind))
+                .foregroundStyle(factor == nil ? Color.secondary : .green)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(kind.title).font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 8)
+                    if let factor {
+                        RatingChip(rating: factor.rating, title: factor.summary)
+                    } else {
+                        StatusChip(title: "fehlt heute", symbol: "minus.circle")
+                    }
+                }
+                Text(factor?.detail ?? "Heute kein Wert – zählt nicht als schlecht.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    static func symbol(_ kind: RecoveryFactor.Kind) -> String {
         switch kind {
         case .load: "chart.bar.fill"
         case .sleep: "bed.double.fill"
