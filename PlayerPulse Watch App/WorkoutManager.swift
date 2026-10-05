@@ -213,9 +213,11 @@ final class WorkoutManager: NSObject {
         session.end()
         // Wächter: Meldet HealthKit kein „beendet“ (Fehler, verlorener Delegate), selbst speichern – nie hängen bleiben,
         // nie ein Workout ohne Speichern oder Verwerfen zurücklassen. FinishGate verhindert doppeltes Speichern.
+        // Nur für DIESE Session (Phase 11.3): Endet ein nächstes Workout innerhalb von 10 s, darf der alte Wächter es nicht
+        // mit seinem alten Zeitpunkt abschließen.
         Task {
             try? await Task.sleep(for: .seconds(Self.endWatchdog))
-            if case .ending = phase, !finishGate.started { await finish(at: requested) }
+            if case .ending = phase, self.session === session, !finishGate.started { await finish(at: requested) }
         }
     }
 

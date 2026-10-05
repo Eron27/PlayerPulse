@@ -44,28 +44,29 @@ struct PerformanceTestsView: View {
     }
 }
 
-/// Übersicht eines Tests: letzter Wert der jüngsten Reihe, Bestwert, Veränderung, Anzahl.
+/// Übersicht eines Tests (Phase 11.3): letzter Wert der jüngsten Reihe als Hauptwert, wann getestet, Veränderung,
+/// Vergleichbarkeit (Methode + Protokoll), Bestwert, Anzahl und die Bedingungen des letzten Tests.
 private struct TestSummaryRow: View {
     let type: PerformanceTestType
     let series: [TestSeries]
     let count: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 8) {
             Label(type.title, systemImage: type.symbol).font(.headline)
             if let current = series.first, let latest = current.latest, let result = latest.result {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(type.format(result)).font(.title3.bold().monospacedDigit())
-                    Text(latest.date.formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    if let change = current.previous {
-                        ChangeLabel(type: type, change: change)
-                    }
+                MetricHeader(value: type.format(result), title: "Letzter Test",
+                             subtitle: "\(latest.date.formatted(date: .abbreviated, time: .omitted)) · \(latest.date.formatted(.relative(presentation: .named)))")
+                ChipRow {
+                    if let change = current.previous { ChangeChip(type: type, change: change) }
+                    SeriesChip(series: current)
                 }
-                if let best = current.best, let value = best.result {
-                    Text("\(type.bestTitle): \(type.format(value)) · \(current.tests.count) gültige Tests · \(current.method.title)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                StatRow {
+                    Stat(label: type.bestTitle, value: current.best?.result.map(type.format) ?? "–")
+                    Stat(label: "Gültige Tests", value: "\(current.tests.count)")
+                }
+                if let conditions = TestConditions.summary(latest) {
+                    Label(conditions, systemImage: "cloud.sun").font(.caption).foregroundStyle(.secondary)
                 }
                 if series.count > 1 {
                     Text("+ \(series.count - 1) weitere Reihe\(series.count == 2 ? "" : "n") (andere Methode oder Protokollversion)")
@@ -73,10 +74,41 @@ private struct TestSummaryRow: View {
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Text(count == 0 ? "Noch kein Test" : "Noch kein vollständiger Test").font(.subheadline).foregroundStyle(.secondary)
+                EmptyHint(icon: type.symbol, title: count == 0 ? "Noch kein Test" : "Noch kein vollständiger Test",
+                          message: "Erfassen unten unter „Neuen Test erfassen“.")
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
+    }
+}
+
+/// Veränderung als Chip – dieselbe Einordnung und Farbe wie `ChangeLabel`, mit Symbol statt nur Farbe.
+private struct ChangeChip: View {
+    let type: PerformanceTestType
+    let change: TestSeries.Change
+
+    var body: some View {
+        StatusChip(title: "\(type.formatDelta(change.delta)) · \(change.assessment.title(for: type))",
+                   symbol: type == .submaxRun ? "arrow.left.arrow.right" : change.assessment == .same ? "equal" : change.assessment == .better ? "arrow.up.right" : "arrow.down.right",
+                   color: ChangeLabel.color(type: type, change: change))
+    }
+}
+
+/// Vergleichbar nur innerhalb dieser Reihe: gleiche Messmethode und Protokollversion (E40).
+private struct SeriesChip: View {
+    let series: TestSeries
+
+    var body: some View {
+        StatusChip(title: "\(series.method.title) · Protokoll v\(series.protocolVersion)", symbol: "ruler")
+    }
+}
+
+/// Bedingungen eines Tests in einer Zeile – nur was eingetragen ist; nil ohne Angaben.
+enum TestConditions {
+    static func summary(_ test: PerformanceTest) -> String? {
+        let parts = [test.surface?.title, test.wind?.title, test.temperature.map { "\($0) °C" },
+                     test.rested.map { $0 ? "ausgeruht" : "nicht ausgeruht" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 
@@ -90,7 +122,11 @@ private struct ChangeLabel: View {
             Text(type.formatDelta(change.delta)).font(.subheadline.monospacedDigit())
             Text(change.assessment.title(for: type)).font(.caption2)
         }
-        .foregroundStyle(change.assessment == .same || type == .submaxRun ? Color.secondary : change.assessment == .better ? .green : .orange)
+        .foregroundStyle(Self.color(type: type, change: change))
+    }
+
+    static func color(type: PerformanceTestType, change: TestSeries.Change) -> Color {
+        change.assessment == .same || type == .submaxRun ? Color.secondary : change.assessment == .better ? .green : .orange
     }
 }
 
@@ -106,9 +142,15 @@ struct TestTypeView: View {
             ForEach(TestSeries.make(all)) { series in
                 Section {
                     SeriesStats(series: series)
-                    if series.tests.count >= 2 { SeriesChart(series: series) }
+                    if series.tests.count >= 2 {
+                        SeriesChart(series: series)
+                    } else {
+                        Text("Verlauf ab 2 gültigen Tests dieser Reihe.").font(.caption).foregroundStyle(.secondary)
+                    }
                 } header: {
                     Text(series.title)
+                } footer: {
+                    Text("Verglichen wird nur innerhalb dieser Reihe – gleiche Messmethode und Protokollversion.")
                 }
             }
             if !all.isEmpty {
@@ -151,7 +193,18 @@ private struct SeriesStats: View {
     var body: some View {
         let type = series.type
         if let latest = series.latest, let result = latest.result {
-            LabeledContent("Letzter Test", value: "\(type.format(result)) · \(latest.date.formatted(date: .abbreviated, time: .omitted))")
+            VStack(alignment: .leading, spacing: 10) {
+                MetricHeader(value: type.format(result), title: "Letzter Test",
+                             subtitle: "\(latest.date.formatted(date: .abbreviated, time: .omitted)) · \(latest.date.formatted(.relative(presentation: .named)))")
+                ChipRow {
+                    QualityLabel(quality: latest.quality)
+                    SeriesChip(series: series)
+                }
+                if let conditions = TestConditions.summary(latest) {
+                    Label(conditions, systemImage: "cloud.sun").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 4)
             if let speed = latest.meanSpeed {
                 LabeledContent("Ø über 30 m", value: Format.kmh(speed) + " km/h")
             }
@@ -209,6 +262,9 @@ private struct TestRow: View {
             Text(test.incompleteReason.map { "Nicht im Vergleich: \($0)" } ?? "\(test.method.title) · \(test.quality.level.title)")
                 .font(.caption)
                 .foregroundStyle(test.isComparable ? Color.secondary : .orange)
+            if let conditions = TestConditions.summary(test) {
+                Text(conditions).font(.caption2).foregroundStyle(.secondary)
+            }
         }
     }
 }

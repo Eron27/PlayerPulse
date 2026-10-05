@@ -130,19 +130,25 @@ struct ReadinessDetailView: View {
         case .feel:
             NavigationLink { FeedbackDetailView(context: context) } label: { row }
         case .wellness:
-            row
+            NavigationLink {
+                RecoveryFactorDetailView(kind: kind, factor: factor, history: history, sessions: context.sessions, profile: profile,
+                                         wellness: wellness)
+            } label: { row }
         }
     }
 }
 
-/// Schlaf, Ruhepuls oder HRV im Detail (Phase 11.2): Wert, Status und Vergleich aus der bestehenden Bewertung, dazu die
-/// Tageswerte der letzten 30 Tage aus Apple Health – nichts neu berechnet, fehlende Tage bleiben Lücken.
+/// Schlaf, Ruhepuls, HRV (Phase 11.2) oder Wellness (Phase 11.3) im Detail: Wert, Status und Vergleich aus der bestehenden
+/// Bewertung, dazu die Tageswerte der letzten 30 Tage (Apple Health bzw. eigene Wellness-Einträge, Tagesmittel der
+/// beantworteten Fragen wie in der Übersicht) – nichts neu berechnet, fehlende Tage bleiben Lücken.
 struct RecoveryFactorDetailView: View {
     let kind: RecoveryFactor.Kind
     let factor: RecoveryFactor?
     let history: HealthHistory
     let sessions: [ActivitySession]
     let profile: PlayerProfile?
+    var wellness: [WellnessEntry] = []
+    @State private var editingWellness = false
 
     static let days = 30
     /// Darunter ist eine Linie kein Verlauf.
@@ -150,7 +156,7 @@ struct RecoveryFactorDetailView: View {
 
     var body: some View {
         let start = Calendar.current.date(byAdding: .day, value: -Self.days, to: .now) ?? .distantPast
-        let recent = Self.series(kind, history: history).filter { $0.date >= start }
+        let recent = Self.series(kind, history: history, wellness: wellness).filter { $0.date >= start }
         List {
             Section {
                 if let factor, let value = factor.value {
@@ -183,12 +189,14 @@ struct RecoveryFactorDetailView: View {
                                 .foregroundStyle(Color.gray) // fest grau – sonst übernimmt Charts die Serienfarbe
                         }
                     }
-                    .chartYScale(domain: .automatic(includesZero: false))
+                    // Wellness auf der ganzen 1–5-Skala, sonst eng um die Werte (nie bis 0 – Schwankungen blieben flach).
+                    .chartYScale(domain: kind == .wellness ? 1...5 : Self.domain(recent))
                     .chartContainer(.large, label: "\(kind.title) der letzten \(Self.days) Tage")
                     LabeledContent("Tage mit Wert", value: "\(recent.count) von \(Self.days)")
                 } else {
                     EmptyHint(icon: "chart.xyaxis.line", title: "Nicht genug Daten für einen Verlauf",
-                              message: "Erst ab \(Self.minimumPoints) Tagen mit Wert in den letzten \(Self.days) Tagen – fehlende Tage werden nicht geschätzt. Trage die Watch über Nacht.")
+                              message: "Erst ab \(Self.minimumPoints) Tagen mit Wert in den letzten \(Self.days) Tagen – fehlende Tage werden nicht geschätzt. "
+                                  + (kind == .wellness ? "Wellness entsteht nur aus deinen eigenen Einträgen." : "Trage die Watch über Nacht."))
                 }
             } header: {
                 Text("Letzte \(Self.days) Tage")
@@ -197,15 +205,29 @@ struct RecoveryFactorDetailView: View {
                     Text("Gestrichelt: dein Vergleichswert (Ø), mit dem die Bereitschaft den heutigen Wert vergleicht.")
                 }
             }
-            Section {
-                NavigationLink {
-                    BaselineDetailView(sessions: sessions, health: history,
-                                       references: AthleteReferences(profile: profile, health: history, hidden: HiddenWorkouts.shared.hidden))
-                } label: {
-                    Label("Normalwert & üblicher Bereich", systemImage: "waveform.path.ecg")
+            if kind == .wellness {
+                let todayKey = WellnessEntry.dayKey(.now, calendar: Calendar(identifier: .iso8601))
+                Section {
+                    Button(wellness.contains { $0.day == todayKey } ? "Wellness heute ändern" : "Wellness heute eintragen", systemImage: "face.smiling") {
+                        editingWellness = true
+                    }
+                } footer: {
+                    Text("Fünf kurze Fragen (Müdigkeit, Schlafqualität, Muskelkater, Stress, Stimmung) – freiwillig, fließen mit 15 % ein.")
                 }
-            } footer: {
-                Text("Längere Zeiträume und dein üblicher Bereich (10.–90. Perzentil).")
+                .sheet(isPresented: $editingWellness) {
+                    WellnessSheet(day: todayKey, existing: wellness.first { $0.day == todayKey })
+                }
+            } else {
+                Section {
+                    NavigationLink {
+                        BaselineDetailView(sessions: sessions, health: history,
+                                           references: AthleteReferences(profile: profile, health: history, hidden: HiddenWorkouts.shared.hidden))
+                    } label: {
+                        Label("Normalwert & üblicher Bereich", systemImage: "waveform.path.ecg")
+                    }
+                } footer: {
+                    Text("Längere Zeiträume und dein üblicher Bereich (10.–90. Perzentil).")
+                }
             }
         }
         .navigationTitle(kind.title)
@@ -213,17 +235,33 @@ struct RecoveryFactorDetailView: View {
         .toolbar { InfoButton(explanation: Explanations.readiness(nil)) }
     }
 
-    static func series(_ kind: RecoveryFactor.Kind, history: HealthHistory) -> [DayValue] {
+    static func series(_ kind: RecoveryFactor.Kind, history: HealthHistory, wellness: [WellnessEntry] = []) -> [DayValue] {
         switch kind {
         case .sleep: history.sleepHours
         case .restingHR: history.restingHR
         case .hrv: history.hrv
-        case .load, .wellness, .feel: []
+        case .wellness:
+            // Tagesmittel der beantworteten Fragen (`WellnessEntry.average`) – Tage ohne Eintrag fehlen, nichts aufgefüllt.
+            wellness.compactMap { entry in
+                entry.average.flatMap { average in
+                    entry.date(calendar: Calendar(identifier: .iso8601)).map { DayValue(date: $0, value: average) }
+                }
+            }
+            .sorted { $0.date < $1.date }
+        case .load, .feel: []
         }
     }
 
+    /// Eng um die Werte, aber nie bis 0 – sonst wird jede Schwankung flach.
+    static func domain(_ values: [DayValue]) -> ClosedRange<Double> {
+        let numbers = values.map(\.value)
+        guard let low = numbers.min(), let high = numbers.max() else { return 0...1 }
+        let pad = max((high - low) * 0.15, 0.5)
+        return (low - pad)...(high + pad)
+    }
+
     static func number(_ kind: RecoveryFactor.Kind, _ value: Double) -> String {
-        kind == .sleep ? value.formatted(.number.precision(.fractionLength(1))) : "\(Int(value.rounded()))"
+        kind == .sleep || kind == .wellness ? value.formatted(.number.precision(.fractionLength(1))) : "\(Int(value.rounded()))"
     }
 
     static func unit(_ kind: RecoveryFactor.Kind) -> String? {
@@ -231,7 +269,8 @@ struct RecoveryFactorDetailView: View {
         case .sleep: "h"
         case .restingHR: "bpm"
         case .hrv: "ms"
-        case .load, .wellness, .feel: nil
+        case .wellness: "von 5"
+        case .load, .feel: nil
         }
     }
 
@@ -250,7 +289,8 @@ struct RecoveryFactorDetailView: View {
         case .sleep: "Kein Schlaf von letzter Nacht oder der Nacht davor in Apple Health – fehlende Nächte werden nicht geschätzt."
         case .restingHR: "Kein Ruhepuls von heute oder gestern – oder noch kein Vergleichswert (7 Tage oder Profilwert)."
         case .hrv: "Für HRV braucht die Bereitschaft mindestens 2 Werte der letzten 3 Tage und 7 Vergleichstage."
-        case .load, .wellness, .feel: "Heute kein Wert."
+        case .wellness: "Heute und gestern noch nicht eingetragen – fünf kurze Fragen, freiwillig."
+        case .load, .feel: "Heute kein Wert."
         }
     }
 }
@@ -599,7 +639,16 @@ struct FeedbackDetailView: View {
         let start = Calendar.current.date(byAdding: .day, value: -FeedbackSummary.days, to: .now) ?? .distantPast
         let football = context.sessions.filter { $0.kind.isFootball && $0.start >= start && $0.start <= .now }
         let rated = football.filter { $0.rating != nil }
+        // Dieselbe Rechnung wie die Karte „Eigene Einschätzung“ (FeedbackSummary, 28 Tage).
+        let summary = FeedbackSummary(context.sessions.compactMap { FeedbackStore.shared.feedback[$0.id] })
         List {
+            if let average = summary.average {
+                Section {
+                    MetricHeader(value: average.formatted(.number.precision(.fractionLength(1))), unit: "/ 10", title: "Ø RPE",
+                                 subtitle: "\(summary.recent.count) \(summary.recent.count == 1 ? "Bewertung" : "Bewertungen") in \(FeedbackSummary.days) Tagen")
+                        .padding(.vertical, 4)
+                }
+            }
             Section {
                 if rated.isEmpty {
                     EmptyHint(icon: "hand.raised", title: "Noch keine Bewertungen in 28 Tagen",

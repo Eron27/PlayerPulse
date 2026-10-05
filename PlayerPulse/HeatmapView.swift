@@ -356,6 +356,7 @@ struct ZoneBreakdown: View {
     let limited: Bool
     /// Korridore nur auf dem Großfeld – auf kleineren Plätzen sind sie schmaler als der GPS-Fehler.
     let showsLanes: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -384,11 +385,23 @@ struct ZoneBreakdown: View {
     }
 
     /// Balken aus dem gerundeten Wert – so zeigen Text und Balken dasselbe, und 0 % bleibt leer.
+    @ViewBuilder
     private func row(_ title: String, percent: Int) -> some View {
-        HStack {
-            Text(title).font(.subheadline).frame(width: 130, alignment: .leading)
-            ShareBar(share: Double(percent) / 100)
-            Text("≈ \(percent) %").font(.subheadline.monospacedDigit()).frame(width: 54, alignment: .trailing)
+        if typeSize.isAccessibilitySize {
+            // Große Schrift: feste Spaltenbreiten schnitten „≈ 45 %“ ab – Titel über Balken und Wert (Phase 11.3).
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.subheadline)
+                HStack {
+                    ShareBar(share: Double(percent) / 100)
+                    Text("≈ \(percent) %").font(.subheadline.monospacedDigit()).fixedSize()
+                }
+            }
+        } else {
+            HStack {
+                Text(title).font(.subheadline).frame(width: 130, alignment: .leading)
+                ShareBar(share: Double(percent) / 100)
+                Text("≈ \(percent) %").font(.subheadline.monospacedDigit()).frame(width: 54, alignment: .trailing)
+            }
         }
     }
 
@@ -630,32 +643,68 @@ struct HalfComparisonSection: View {
 
     private func table(_ comparison: HalfComparison, lanes: Bool) -> some View {
         let sides = [comparison.first, comparison.second, comparison.total]
-        return Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
+        var rows = FieldZones.Third.allCases.reversed().map { third in
+            ZoneTable.Row(title: third.title(oriented: true), values: sides.map { Self.cell($0.zones.thirdPercents[third.rawValue], $0) })
+        }
+        if lanes {
+            rows += FieldZones.Lane.allCases.enumerated().map { index, lane in
+                ZoneTable.Row(title: lane.title, values: sides.map { Self.cell($0.zones.lanePercents[lane.rawValue], $0) }, dividerBefore: index == 0)
+            }
+        }
+        return ZoneTable(columns: ["1. HZ", "2. HZ", "Gesamt"], rows: rows)
+    }
+
+    private static func cell(_ percent: Int, _ side: HalfComparison.Side) -> String {
+        side.quality.rating == .insufficient || side.zones.seconds == 0 ? "–" : "≈ \(percent) %"
+    }
+}
+
+/// Zeitanteile als Tabelle (Halbzeit- und Einheitenvergleich). Passt das Raster nicht (große Schrift), stehen die Werte je
+/// Zeile untereinander statt abgeschnitten (Phase 11.3). Nur Darstellung – die Werte kommen fertig berechnet.
+struct ZoneTable: View {
+    struct Row {
+        let title: String
+        let values: [String]
+        var dividerBefore = false
+    }
+
+    let columns: [String]
+    let rows: [Row]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            grid
+            stacked
+        }
+    }
+
+    private var grid: some View {
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
             GridRow {
                 Text("")
-                ForEach(["1. HZ", "2. HZ", "Gesamt"], id: \.self) { Text($0).font(.caption.bold()).gridColumnAlignment(.trailing) }
+                ForEach(columns.indices, id: \.self) { Text(columns[$0]).font(.caption.bold()).gridColumnAlignment(.trailing) }
             }
-            ForEach(FieldZones.Third.allCases.reversed(), id: \.self) { third in
+            ForEach(rows.indices, id: \.self) { index in
+                if rows[index].dividerBefore { Divider().gridCellUnsizedAxes(.horizontal) }
                 GridRow {
-                    Text(third.title(oriented: true)).font(.caption)
-                    ForEach(sides.indices, id: \.self) { Text(Self.cell(sides[$0].zones.thirdPercents[third.rawValue], sides[$0])).font(.caption.monospacedDigit()) }
-                }
-            }
-            if lanes {
-                Divider().gridCellUnsizedAxes(.horizontal)
-                ForEach(FieldZones.Lane.allCases, id: \.self) { lane in
-                    GridRow {
-                        Text(lane.title).font(.caption)
-                        ForEach(sides.indices, id: \.self) {
-                            Text(Self.cell(sides[$0].zones.lanePercents[lane.rawValue], sides[$0])).font(.caption.monospacedDigit())
-                        }
-                    }
+                    Text(rows[index].title).font(.caption)
+                    ForEach(rows[index].values.indices, id: \.self) { Text(rows[index].values[$0]).font(.caption.monospacedDigit()) }
                 }
             }
         }
     }
 
-    private static func cell(_ percent: Int, _ side: HalfComparison.Side) -> String {
-        side.quality.rating == .insufficient || side.zones.seconds == 0 ? "–" : "≈ \(percent) %"
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(rows.indices, id: \.self) { index in
+                if rows[index].dividerBefore { Divider() }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(rows[index].title).font(.caption.bold())
+                    Text(zip(columns, rows[index].values).map { "\($0) \($1)" }.joined(separator: " · "))
+                        .font(.caption.monospacedDigit())
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
     }
 }

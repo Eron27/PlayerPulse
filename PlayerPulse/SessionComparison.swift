@@ -144,46 +144,35 @@ struct SessionComparisonView: View {
         let same = Set(orientations).count <= 1
         let oriented = orientations.allSatisfy { $0 }
         let lanes = sessions.allSatisfy { sides[$0.id]?.pitch.isFullSize == true }
-        return Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-            GridRow {
-                Text("")
-                ForEach(sessions) { Text($0.start.formatted(.dateTime.day().month(.twoDigits))).font(.caption.bold()).gridColumnAlignment(.trailing) }
+        var rows: [ZoneTable.Row] = []
+        if same {
+            rows += FieldZones.Third.allCases.reversed().map { third in
+                row(third.title(oriented: oriented), zones.map { $0?.thirdPercents[third.rawValue] })
             }
-            if same {
-                ForEach(FieldZones.Third.allCases.reversed(), id: \.self) { third in
-                    row(third.title(oriented: oriented), zones.map { $0?.thirdPercents[third.rawValue] })
+            if lanes {
+                rows += FieldZones.Lane.allCases.enumerated().map { index, lane in
+                    row(lane.title, zones.map { $0?.lanePercents[lane.rawValue] }, dividerBefore: index == 0)
                 }
-                if lanes {
-                    Divider().gridCellUnsizedAxes(.horizontal)
-                    ForEach(FieldZones.Lane.allCases, id: \.self) { lane in
-                        row(lane.title, zones.map { $0?.lanePercents[lane.rawValue] })
-                    }
-                }
-            } else {
-                // Richtungsunabhängige Gruppen, wieder zusammen 100 %.
-                let thirds = zones.map { $0.map { ZoneStats.rounded([$0.thirds[0] + $0.thirds[2], $0.thirds[1]]) } }
-                row("beide Tor-Drittel", thirds.map { $0?[0] })
-                row("mittleres Drittel", thirds.map { $0?[1] })
-                if lanes {
-                    let groups = zones.map { $0.map { z in
-                        ZoneStats.rounded([z.lanes[0] + z.lanes[4], z.lanes[1] + z.lanes[3], z.lanes[2]], step: ZoneStats.laneStep)
-                    } }
-                    Divider().gridCellUnsizedAxes(.horizontal)
-                    row("Flügel (beide)", groups.map { $0?[0] })
-                    row("Halbräume (beide)", groups.map { $0?[1] })
-                    row("Mitte", groups.map { $0?[2] })
-                }
+            }
+        } else {
+            // Richtungsunabhängige Gruppen, wieder zusammen 100 %.
+            let thirds = zones.map { $0.map { ZoneStats.rounded([$0.thirds[0] + $0.thirds[2], $0.thirds[1]]) } }
+            rows.append(row("beide Tor-Drittel", thirds.map { $0?[0] }))
+            rows.append(row("mittleres Drittel", thirds.map { $0?[1] }))
+            if lanes {
+                let groups = zones.map { $0.map { z in
+                    ZoneStats.rounded([z.lanes[0] + z.lanes[4], z.lanes[1] + z.lanes[3], z.lanes[2]], step: ZoneStats.laneStep)
+                } }
+                rows.append(row("Flügel (beide)", groups.map { $0?[0] }, dividerBefore: true))
+                rows.append(row("Halbräume (beide)", groups.map { $0?[1] }))
+                rows.append(row("Mitte", groups.map { $0?[2] }))
             }
         }
+        return ZoneTable(columns: sessions.map { $0.start.formatted(.dateTime.day().month(.twoDigits)) }, rows: rows)
     }
 
-    private func row(_ title: String, _ percents: [Int?]) -> some View {
-        GridRow {
-            Text(title).font(.caption)
-            ForEach(percents.indices, id: \.self) { index in
-                Text(percents[index].map { "≈ \($0) %" } ?? "–").font(.caption.monospacedDigit())
-            }
-        }
+    private func row(_ title: String, _ percents: [Int?], dividerBefore: Bool = false) -> ZoneTable.Row {
+        ZoneTable.Row(title: title, values: percents.map { $0.map { "≈ \($0) %" } ?? "–" }, dividerBefore: dividerBefore)
     }
 
     /// Unterschiedliche Ausrichtung offen sagen – dann bedeutet oben/unten nicht dasselbe.

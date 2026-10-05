@@ -1053,3 +1053,18 @@ final class PerformanceTestStoreKnownIssueTests {
         #expect(relaunch().tests.isEmpty)
     }
 }
+
+/// Phase 11.3: Bedingungen eines Tests in einer Zeile – nur Eingetragenes, ohne Angaben keine Zeile.
+struct TestConditionsSummaryTests {
+    @Test func onlyRecordedConditionsInOrder() {
+        var test = PerformanceTest(type: .sprint30)
+        #expect(TestConditions.summary(test) == nil)
+        test.surface = .artificialTurf
+        test.temperature = 14
+        test.rested = false
+        #expect(TestConditions.summary(test) == "Kunstrasen · 14 °C · nicht ausgeruht")
+        test.wind = .headwind
+        test.rested = true
+        #expect(TestConditions.summary(test) == "Kunstrasen · Gegenwind · 14 °C · ausgeruht")
+    }
+}

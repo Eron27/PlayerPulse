@@ -83,7 +83,7 @@ struct DataContainer<Content: View>: View {
             switch DataState.of(trainingsLoaded: store.isLoaded || store.errorMessage != nil, hasTrainings: !store.trainings.isEmpty, historyLoaded: health.isLoaded,
                                 hasHistory: !health.history.isEmpty, hasMatches: !MatchStore.shared.matches.isEmpty) {
             case .loading:
-                ProgressView("Lade Apple-Health-Daten …")
+                LoadingState(text: "Lade Apple-Health-Daten …")
             case .empty:
                 ContentUnavailableView(
                     "Noch keine Daten",

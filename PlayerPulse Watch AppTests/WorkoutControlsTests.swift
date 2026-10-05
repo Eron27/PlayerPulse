@@ -101,6 +101,40 @@ struct WatchRatingLockTests {
     }
 }
 
+/// Phase 11.3: der ganze Ablauf über die reinen Typen, die der WorkoutManager nutzt – je Schritt genau ein Tipp.
+/// (HealthKit selbst ist im Simulator ohne Freigabe nicht testbar; Gerätetest-Checkliste in ARCHITECTURE.md.)
+struct WatchFlowScenarioTests {
+    @Test func countdownStartEndSaveRateEachOnce() {
+        // Start: Tipp in den Countdown startet sofort, der Timer startet danach nicht noch einmal.
+        var countdown = StartCountdown(begin: at(0))
+        let tap = countdown.startNow(at: at(1))
+        let timer = countdown.tick(at: at(3))
+        #expect(tap && !timer)
+        // Beenden: ein bestätigter Tipp; zweiter Dialog/Doppeltipp/Testende laufen ins Leere, Pause danach gesperrt.
+        var controls = WorkoutControls()
+        let ends = [controls.requestEnd(), controls.requestEnd()]
+        let pause = controls.togglePause(at: at(600))
+        #expect(ends == [.end, nil] && pause == nil)
+        // Speichern: Delegate „beendet“ und Wächter – nur der erste Abschluss speichert.
+        var gate = FinishGate()
+        let saves = [gate.begin(), gate.begin()]
+        #expect(saves == [true, false])
+        #expect(WorkoutLifecycle.outcome(activeDuration: 45 * 60) == .save)
+        // Bewertung nach 1,5 s Speichern: sofort bereit, der erste Tipp zählt.
+        #expect(RatingLock.remaining(endRequested: at(600), shown: at(601.5), now: at(601.5)) == 0)
+    }
+
+    /// Fehlstart bleibt verworfen – unabhängig von Countdown und Sofortstart.
+    @Test func falseStartStillDiscarded() {
+        var countdown = StartCountdown(begin: at(0))
+        let started = countdown.startNow(at: at(0.6))
+        var controls = WorkoutControls()
+        let end = controls.requestEnd()
+        #expect(started && end == .end)
+        #expect(WorkoutLifecycle.outcome(activeDuration: 9.9) == .discard)
+    }
+}
+
 // MARK: - WorkoutManager ohne HealthKit-Session
 
 @MainActor
@@ -156,6 +190,16 @@ struct WatchWorkoutManagerControlsTests {
         manager.cancelCountdown()
         #expect(isIdle(manager.phase))
         #expect(manager.countdown == nil && manager.builder == nil)
+    }
+
+    /// „Fertig“ in der Zusammenfassung: zurück zur Startseite, ohne Rest eines Workouts.
+    @Test func resetReturnsToStart() {
+        let manager = WorkoutManager()
+        manager.reset()
+        #expect(isIdle(manager.phase))
+        #expect(manager.builder == nil && manager.endRequestedAt == nil)
+        manager.rate(5) // keine Bewertung außerhalb der Abfrage
+        #expect(isIdle(manager.phase))
     }
 }
 
