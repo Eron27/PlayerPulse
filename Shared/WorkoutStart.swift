@@ -44,6 +44,16 @@ nonisolated struct StartCountdown: Equatable, Sendable {
         return true
     }
 
+    /// Ein Tipp gilt erst ab so viel Zeit nach Countdown-Beginn als Sofortstart – sonst überspringt der zweite Tipp eines
+    /// Doppeltipps im Startmenü den Countdown (E46).
+    static let minimumTapDelay: TimeInterval = 0.5
+
+    /// Tipp auf die Countdown-Anzeige zum Zeitpunkt `now`: zu früh (Doppeltipp aus dem Menü) → ignoriert.
+    mutating func startNow(at now: Date) -> Bool {
+        guard now.timeIntervalSince(begin) >= Self.minimumTapDelay else { return false }
+        return startNow()
+    }
+
     /// Abbrechen ist nur vor dem Start möglich – danach gilt der normale, bestätigte Stop-Flow.
     mutating func cancel() -> Bool {
         guard state == .counting else { return false }
@@ -64,5 +74,86 @@ nonisolated enum WorkoutLifecycle {
 
     static func outcome(activeDuration: TimeInterval) -> Outcome {
         activeDuration.isFinite && activeDuration >= minimumDuration ? .save : .discard
+    }
+}
+
+/// Bedienzustand während eines Workouts (Phase 11): HealthKit meldet Pause, Fortsetzen und Ende erst asynchron per
+/// Delegate. Damit ein Tipp sofort sichtbar wirkt und ein zweiter Tipp nichts rückgängig macht, merkt sich die Watch den
+/// angeforderten Zustand, bis HealthKit ihn bestätigt (oder nach `confirmationTimeout` aufgibt). Reiner Werttyp, testbar.
+nonisolated struct WorkoutControls: Equatable, Sendable {
+    enum Command: Equatable, Sendable {
+        case pause, resume, end
+    }
+
+    /// So lange gilt ein angeforderter Zustand als unterwegs; danach zählt wieder der bestätigte.
+    static let confirmationTimeout: TimeInterval = 3
+
+    /// Von HealthKit bestätigt.
+    private(set) var isPaused = false
+    /// Angefordert, noch nicht bestätigt.
+    private(set) var pendingPause: Bool?
+    private(set) var pendingSince: Date?
+    /// Beenden ist angefordert – ab jetzt keine Pause/Fortsetzen und kein zweites Beenden.
+    private(set) var isEnding = false
+
+    /// Was die Anzeige zeigt: sofort der angeforderte Zustand, solange er unterwegs ist.
+    func displayedPaused(at now: Date) -> Bool {
+        isPending(at: now) ? pendingPause ?? isPaused : isPaused
+    }
+
+    /// Unterwegs nur innerhalb der Frist; springt die Uhr zurück (negative Zeit), gilt die Anforderung als abgelaufen.
+    func isPending(at now: Date) -> Bool {
+        guard pendingPause != nil, let since = pendingSince else { return false }
+        let elapsed = now.timeIntervalSince(since)
+        return elapsed >= 0 && elapsed < Self.confirmationTimeout
+    }
+
+    /// Abgelaufene, unbestätigte Anforderung verwerfen – eine echte Wertänderung, damit die Anzeige neu zeichnet
+    /// (eine Selbstzuweisung desselben Werts meldet @Observable nicht). true = es gab etwas zu verwerfen.
+    @discardableResult
+    mutating func expire(at now: Date) -> Bool {
+        guard pendingPause != nil, !isPending(at: now) else { return false }
+        pendingPause = nil
+        pendingSince = nil
+        return true
+    }
+
+    /// Tipp auf Pause/Fortsetzen. nil = ignoriert (gleicher Wechsel noch unterwegs, oder Beenden läuft).
+    mutating func togglePause(at now: Date) -> Command? {
+        guard !isEnding, !isPending(at: now) else { return nil }
+        let target = !isPaused
+        pendingPause = target
+        pendingSince = now
+        return target ? .pause : .resume
+    }
+
+    /// HealthKit-Delegate: neuer bestätigter Zustand. true = er war angefordert (Haptik kam schon beim Tipp).
+    @discardableResult
+    mutating func confirm(paused: Bool) -> Bool {
+        let requested = pendingPause == paused
+        isPaused = paused
+        pendingPause = nil
+        pendingSince = nil
+        return requested
+    }
+
+    /// Bestätigtes Beenden. nil = läuft schon (Doppeltipp, zweiter Dialog, automatisches Ende).
+    mutating func requestEnd() -> Command? {
+        guard !isEnding else { return nil }
+        isEnding = true
+        pendingPause = nil
+        pendingSince = nil
+        return .end
+    }
+}
+
+/// Speichern genau einmal: Der Delegate kann „beendet“ mehrfach melden – nur der erste Abschluss zählt.
+nonisolated struct FinishGate: Equatable, Sendable {
+    private(set) var started = false
+
+    mutating func begin() -> Bool {
+        guard !started else { return false }
+        started = true
+        return true
     }
 }

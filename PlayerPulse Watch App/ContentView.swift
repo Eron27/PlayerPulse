@@ -8,7 +8,9 @@ struct ContentView: View {
     var body: some View {
         Group {
             switch manager.phase {
-            case .idle, .starting: StartView()
+            case .idle: StartView()
+            case .starting: ProgressStateView(title: "Startet …", symbol: "figure.soccer")
+            case .ending: ProgressStateView(title: "Wird gespeichert …", symbol: "checkmark.circle")
             case .countdown(let type): CountdownView(type: type)
             case .running:
                 if manager.test == nil { LiveView() } else { TestLiveView() }
@@ -110,6 +112,22 @@ private struct CountdownView: View {
         case .count(let value): "\(value)"
         case .go: "START"
         }
+    }
+}
+
+/// Übergang ohne Bedienung (E46): Starten bzw. Speichern – klar sichtbar statt eines scheinbar eingefrorenen Bildschirms.
+private struct ProgressStateView: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol).font(.title2).foregroundStyle(.green).accessibilityHidden(true)
+            ProgressView()
+            Text(title).font(.headline)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -249,17 +267,19 @@ private struct ControlsPage: View {
                     showMetrics()
                 }
                 if manager.test == nil {
-                    control(manager.isPaused ? "Fortsetzen" : "Pause", manager.isPaused ? "arrow.clockwise" : "pause.fill", .yellow) {
+                    // Sofort der angeforderte Zustand (E46) – kein zweiter Tipp nötig, bis HealthKit bestätigt.
+                control(manager.displayedPaused ? "Fortsetzen" : "Pause", manager.displayedPaused ? "arrow.clockwise" : "pause.fill", .yellow) {
                         manager.togglePause()
                     }
                 }
             }
             control("Beenden", "xmark", .red) { confirmEnd = true }
         }
-        .confirmationDialog(manager.test != nil ? "Test abbrechen?" : manager.timeline == nil ? "Training beenden?" : "Spiel beenden?", isPresented: $confirmEnd) {
+        .confirmationDialog(manager.test != nil ? "Test abbrechen?" : manager.timeline == nil ? "Training beenden?" : "Spiel beenden?", isPresented: $confirmEnd, titleVisibility: .visible) {
             if manager.test != nil {
                 // Vorzeitig beendet: gespeichert, am iPhone als unvollständig markiert (nicht im Vergleich).
-                Button("Abbrechen & speichern", role: .destructive) { manager.end() }
+                // Nicht „Abbrechen …“ – das stünde direkt neben dem Abbrechen des Dialogs.
+                Button("Test beenden & speichern", role: .destructive) { manager.end() }
             } else if manager.timeline?.kickoff != nil {
                 Button("Abpfiff & speichern", role: .destructive) { manager.endMatch() }
                 // Ausgewechselt, verletzt, abgebrochen: kein falscher Abpfiff in den Daten.
@@ -308,7 +328,7 @@ private struct DataPage: View {
     var body: some View {
         Ticking { now, dimmed in
             VStack(alignment: .leading, spacing: 2) {
-                Text(header).font(.system(size: 13, weight: .bold)).foregroundStyle(manager.isPaused ? .yellow : .secondary).lineLimit(1)
+                Text(header).font(.system(size: 13, weight: .bold)).foregroundStyle(manager.displayedPaused ? .yellow : .secondary).lineLimit(1)
                 ForEach(Array(fields.enumerated()), id: \.element) { index, field in
                     FieldRow(field: field, now: now, dimmed: dimmed, primary: index == 0)
                 }
@@ -318,7 +338,7 @@ private struct DataPage: View {
 
     /// Sprintwerte sind live nur vorläufig – das steht dort, wo sie angezeigt werden (kurz, passt auf 45 mm).
     private var header: String {
-        if manager.isPaused { return "PAUSIERT" }
+        if manager.displayedPaused { return "PAUSIERT" }
         guard fields.contains(where: \.isSprint) else { return manager.sessionType.title.uppercased() }
         return manager.sprints == nil ? "SPRINTS: KEIN BESTWERT" : "SPRINTS VORLÄUFIG"
     }
@@ -357,7 +377,7 @@ private struct FieldRow: View {
         return switch field {
         case .duration:
             (Duration.seconds(elapsed).formatted(.time(pattern: dimmed ? .hourMinute : .hourMinuteSecond)), "", "DAUER",
-             manager.isPaused ? .secondary : .yellow, .secondary)
+             manager.displayedPaused ? .secondary : .yellow, .secondary)
         case .heartRate: (manager.heartRate > 0 ? "\(Int(manager.heartRate))" : "--", "bpm", "HF", .primary, .red)
         case .heartRateZone: ("", "", "", .primary, .secondary) // eigenes Abzeichen
         case .distance: ((manager.distance / 1000).formatted(.number.precision(.fractionLength(2))), "km", "DISTANZ", .primary, .secondary)
@@ -423,9 +443,9 @@ private struct MatchPage: View {
             let phase = timeline.phase(at: now)
             let clock = Self.clock(timeline, phase, at: now)
             VStack(alignment: .leading, spacing: 2) {
-                Text(manager.isPaused ? "PAUSIERT" : Self.title(phase))
+                Text(manager.displayedPaused ? "PAUSIERT" : Self.title(phase))
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(manager.isPaused ? .yellow : .secondary)
+                    .foregroundStyle(manager.displayedPaused ? .yellow : .secondary)
                 // Gedimmt nur Minuten wie im Fußball (23'), sonst stünden eingefrorene Sekunden da.
                 Text(dimmed ? "\(Int((clock / 60).rounded(.up)))'" : Duration.seconds(clock).formatted(.time(pattern: .minuteSecond)))
                     .font(.system(size: 44, weight: .semibold, design: .rounded).monospacedDigit())
@@ -439,9 +459,12 @@ private struct MatchPage: View {
                 }
                 Spacer(minLength: 4)
                 if !dimmed, let action = Self.action(phase) {
-                    Button(action.title) { manager.mark(action.kind) }
-                        .font(.system(size: 18, weight: .bold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    Button { manager.mark(action.kind) } label: {
+                        // Trefferfläche im Label – sonst ist nur der Text antippbar, nicht die ganze Taste.
+                        Text(action.title)
+                            .font(.system(size: 18, weight: .bold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
                         .buttonStyle(.bordered)
                         .tint(action.color)
                         // Doppeltipp-Sperre sichtbar: 3 s grau statt still verworfen.
@@ -480,6 +503,8 @@ private struct MatchPage: View {
 private struct RatingView: View {
     private let manager = WorkoutManager.shared
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
+    /// Kurz gesperrt: Das Raster erscheint unter dem Finger, der gerade „Beenden“ bestätigt hat – kein Versehens-Wert.
+    @State private var ready = false
 
     var body: some View {
         ScrollView {
@@ -498,12 +523,17 @@ private struct RatingView: View {
                             .tint(Self.color(for: value))
                     }
                 }
+                .disabled(!ready)
                 Button("Überspringen") { manager.rate(nil) }
                     .font(.footnote)
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
                     .padding(.top, 4)
             }
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(1))
+            ready = true
         }
     }
 

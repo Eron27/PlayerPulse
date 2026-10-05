@@ -12,6 +12,8 @@ final class WorkoutManager: NSObject {
         /// 3-2-1 vor dem Start (E42) – noch kein Workout, Abbrechen hinterlässt nichts.
         case countdown(SessionType)
         case starting, running
+        /// Beenden bestätigt – HealthKit speichert noch (E46). Sichtbarer Zustand statt weiterlaufender Live-Seiten.
+        case ending
         /// Workout ist gespeichert, jetzt fragt die Uhr nach der eigenen Einschätzung (RPE).
         case rating(Summary)
         case summary(Summary)
@@ -46,6 +48,9 @@ final class WorkoutManager: NSObject {
     }
 
     private(set) var phase = Phase.idle
+    /// Angeforderte vs. bestätigte Pause und laufendes Beenden (E46) – ein Tipp wirkt sofort, ein zweiter macht nichts rückgängig.
+    private(set) var controls = WorkoutControls()
+    private(set) var finishGate = FinishGate()
     /// Laufender Start-Countdown (E42).
     private(set) var countdown: StartCountdown?
     private var countdownTimer: Timer?
@@ -108,7 +113,7 @@ final class WorkoutManager: NSObject {
 
     /// Tipp auf die Countdown-Anzeige: sofort starten – derselbe Start wie nach 1-2-3.
     func startNow() {
-        guard case .countdown(let type) = phase, countdown?.startNow() == true else { return }
+        guard case .countdown(let type) = phase, countdown?.startNow(at: .now) == true else { return }
         launch(type)
     }
 
@@ -159,6 +164,7 @@ final class WorkoutManager: NSObject {
         UserDefaults.standard.set(type.rawValue, forKey: PlayerPulseMetadata.sessionType)
         heartRate = 0; energy = 0; distance = 0; load = 0; samples = []
         isPaused = false; currentSpeed = nil; topSpeed = nil; recentSpeeds = []; pauses = []; pausedAt = nil
+        controls = WorkoutControls(); finishGate = FinishGate()
         sprints = test == nil ? LiveSprints.best(context: PhoneContext.stored).map(LiveSprints.init(best:)) : nil
         do {
             try await HealthAccess.requestIfNeeded(healthStore)
@@ -194,19 +200,44 @@ final class WorkoutManager: NSObject {
         }
     }
 
-    func end() {
-        session?.end()
+    /// Bestätigtes Beenden (E46): sofort „Wird gespeichert …“ und Haptik, genau einmal – weitere Tipps, ein zweiter Dialog
+    /// oder das automatische Testende laufen ins Leere. HealthKit meldet das Ende danach per Delegate → `finish`.
+    func end(haptic: Bool = true) {
+        guard let session, case .running = phase, controls.requestEnd() != nil else { return }
+        phase = .ending
+        if haptic { WKInterfaceDevice.current().play(.click) }
+        let requested = Date.now
+        session.end()
+        // Wächter: Meldet HealthKit kein „beendet“ (Fehler, verlorener Delegate), selbst speichern – nie hängen bleiben,
+        // nie ein Workout ohne Speichern oder Verwerfen zurücklassen. FinishGate verhindert doppeltes Speichern.
+        Task {
+            try? await Task.sleep(for: .seconds(Self.endWatchdog))
+            if case .ending = phase, !finishGate.started { await finish(at: requested) }
+        }
     }
 
+    /// So lange wartet „Wird gespeichert …“ auf HealthKits „beendet“, bevor die Watch selbst abschließt.
+    static let endWatchdog: TimeInterval = 10
+
+    /// Angezeigter Pausenzustand: sofort der angeforderte, bis HealthKit bestätigt (höchstens `confirmationTimeout`).
+    var displayedPaused: Bool { controls.displayedPaused(at: .now) }
+
     /// Pause/Fortsetzen wie in der Workout-App (Dauer und Messung ruhen). Im Spiel zusätzlich ein Pause-Marker in der
-    /// Timeline (E30) – die Spieluhr richtet sich weiter nach Anpfiff/Halbzeit.
+    /// Timeline (E30) – die Spieluhr richtet sich weiter nach Anpfiff/Halbzeit. Haptik sofort beim Tipp; ein zweiter Tipp,
+    /// solange HealthKit noch nicht bestätigt hat, wird ignoriert statt den Wechsel rückgängig zu machen.
     func togglePause() {
-        guard let session else { return }
-        if isPaused {
-            session.resume()
-        } else {
+        guard let session, case .running = phase, let command = controls.togglePause(at: .now) else { return }
+        WKInterfaceDevice.current().play(command == .pause ? .stop : .start)
+        if command == .pause {
             session.pause()
             append(.pause)
+        } else {
+            session.resume()
+        }
+        // Bestätigt HealthKit nicht, gilt nach Ablauf wieder der bestätigte Zustand – Anzeige dann neu zeichnen.
+        Task {
+            try? await Task.sleep(for: .seconds(WorkoutControls.confirmationTimeout + 0.1))
+            controls.expire(at: .now)
         }
     }
 
@@ -225,6 +256,8 @@ final class WorkoutManager: NSObject {
     /// Abpfiff (bestätigt, daher ohne Doppeltipp-Sperre) → wie gewohnt beenden → speichern → RPE → Zusammenfassung.
     /// Ohne Abpfiff (Auswechslung, Verletzung, Abbruch): `end()` – die Timeline zeigt dann „Abpfiff nicht erfasst“.
     func endMatch() {
+        // Nur während das Spiel läuft – kein zweiter Abpfiff hinter dem ersten, während gespeichert wird.
+        guard case .running = phase, !controls.isEnding else { return }
         append(.matchEnd)
         end()
     }
@@ -257,6 +290,7 @@ final class WorkoutManager: NSObject {
             maxHRReference = resolveMaxHR()
             sprints = LiveSprints.best(context: PhoneContext.stored).map(LiveSprints.init(best:))
             attach(session)
+            controls = WorkoutControls(); finishGate = FinishGate()
             setPaused(session.state == .paused, at: .now, haptic: false) // Pausenbeginn unbekannt → ab jetzt
             // Live-Belastung nach dem Neustart nicht bei 0 beginnen: bisherige HF-Werte aus Health nachladen.
             if let start = builder?.startDate, let stored = await heartRateSamples(from: start, to: .now), !stored.isEmpty {
@@ -314,7 +348,7 @@ final class WorkoutManager: NSObject {
             case .finished:
                 device.play(.success)
                 stopTestTimer()
-                end()
+                end(haptic: false) // .success reicht – keine zweite Haptik
             }
         }
         testElapsed = max(testElapsed, elapsed) // Uhrzeit springt zurück → Signale nicht doppelt
@@ -340,7 +374,9 @@ final class WorkoutManager: NSObject {
 
     /// Wechsel spürbar machen: Eine unbemerkte Pause kostet Sprintdaten (GPS-Punkte darin zählen nicht).
     private func setPaused(_ paused: Bool, at date: Date, haptic: Bool = true) {
-        if haptic, paused != isPaused { WKInterfaceDevice.current().play(paused ? .stop : .start) }
+        // Selbst angefordert → Haptik kam schon beim Tipp; nur fremde Wechsel (System) hier spürbar machen.
+        let requested = controls.confirm(paused: paused)
+        if haptic, paused != isPaused, !requested { WKInterfaceDevice.current().play(paused ? .stop : .start) }
         if paused, pausedAt == nil {
             pausedAt = date
             currentSpeed = nil
@@ -399,7 +435,9 @@ final class WorkoutManager: NSObject {
     }
 
     private func finish(at date: Date) async {
-        guard let builder else { return }
+        // Genau einmal speichern – auch wenn HealthKit „beendet“ mehrfach meldet.
+        guard let builder, finishGate.begin() else { return }
+        if case .running = phase { phase = .ending } // Ende ohne eigenen Tipp (System, Wasser-Sperre o. Ä.)
         route.stop()
         stopTestTimer()
         motion.stopSensors()
@@ -484,14 +522,20 @@ final class WorkoutManager: NSObject {
 extension WorkoutManager: HKWorkoutSessionDelegate {
     nonisolated func workoutSession(_ session: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {
         Task { @MainActor in
-            setPaused(toState == .paused, at: date)
+            // Nur die aktuelle Session – ein verspätetes „beendet“ einer gescheiterten Start-Session beendet kein neues Workout.
+            guard session === self.session else { return }
+            // Ende aus der Pause ist kein „Fortsetzen“ – keine .start-Haptik; die Ende-Haptik kam schon beim Tipp.
+            setPaused(toState == .paused, at: date, haptic: toState != .ended)
             if toState == .ended { await finish(at: date) }
         }
     }
 
     nonisolated func workoutSession(_ session: HKWorkoutSession, didFailWithError error: Error) {
         let message = error.localizedDescription
-        Task { @MainActor in errorMessage = message }
+        Task { @MainActor in
+            errorMessage = message
+            // Kein Abräumen hier: Beim Beenden schließt der Wächter in `end()` sauber ab (speichern oder Fehlstart).
+        }
     }
 }
 
