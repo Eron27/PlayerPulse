@@ -93,9 +93,9 @@ struct ReadinessDetailView: View {
                 Section("Letzte 14 Tage") {
                     Chart(days.filter { $0.score != nil }, id: \.date) { day in
                         LineMark(x: .value("Tag", day.date, unit: .day), y: .value("Bereitschaft", day.score ?? 0))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(MetricKind.recovery.color)
                         PointMark(x: .value("Tag", day.date, unit: .day), y: .value("Bereitschaft", day.score ?? 0))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(MetricKind.recovery.color)
                     }
                     .chartYScale(domain: 0...100)
                     .chartContainer(.regular, label: "Bereitschaft der letzten 14 Tage")
@@ -175,18 +175,21 @@ struct RecoveryFactorDetailView: View {
             }
             Section {
                 if recent.count >= Self.minimumPoints {
+                    let band = Self.band(kind, sessions: sessions, history: history)
                     Chart {
+                        // Normalbereich (P10–P90, 90 Tage) als Band – fertig aus `AthleteBaseline`, nichts neu berechnet.
+                        if let band { NormalBand(range: band) }
                         ForEach(recent, id: \.date) { day in
                             LineMark(x: .value("Tag", day.date, unit: .day), y: .value(kind.title, day.value))
-                                .foregroundStyle(.green)
+                                .foregroundStyle(kind.metric.color)
                             PointMark(x: .value("Tag", day.date, unit: .day), y: .value(kind.title, day.value))
-                                .foregroundStyle(.green)
+                                .foregroundStyle(kind.metric.color)
                                 .symbolSize(20)
                         }
                         if let usual = factor?.usual {
                             RuleMark(y: .value("Vergleichswert", usual))
                                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                                .foregroundStyle(Color.gray) // fest grau – sonst übernimmt Charts die Serienfarbe
+                                .foregroundStyle(Palette.textSecondary) // fest – sonst übernimmt Charts die Serienfarbe
                         }
                     }
                     // Wellness auf der ganzen 1–5-Skala, sonst eng um die Werte (nie bis 0 – Schwankungen blieben flach).
@@ -201,8 +204,10 @@ struct RecoveryFactorDetailView: View {
             } header: {
                 Text("Letzte \(Self.days) Tage")
             } footer: {
-                if factor?.usual != nil {
-                    Text("Gestrichelt: dein Vergleichswert (Ø), mit dem die Bereitschaft den heutigen Wert vergleicht.")
+                if factor?.usual != nil || Self.band(kind, sessions: sessions, history: history) != nil {
+                    Text([Self.band(kind, sessions: sessions, history: history) == nil ? nil : "Fläche: dein üblicher Bereich (90 Tage, 10.–90. Perzentil).",
+                          factor?.usual == nil ? nil : "Gestrichelt: dein Vergleichswert (Ø), mit dem die Bereitschaft den heutigen Wert vergleicht."]
+                        .compactMap { $0 }.joined(separator: " "))
                 }
             }
             if kind == .wellness {
@@ -250,6 +255,19 @@ struct RecoveryFactorDetailView: View {
             .sorted { $0.date < $1.date }
         case .load, .feel: []
         }
+    }
+
+    /// Üblicher Bereich (P10–P90, 90 Tage) aus `AthleteBaseline` – nur Darstellung, dieselben Werte wie im Normalwert-Detail.
+    static func band(_ kind: RecoveryFactor.Kind, sessions: [ActivitySession], history: HealthHistory) -> ClosedRange<Double>? {
+        let baseline = AthleteBaseline(sessions: sessions, health: history, window: .days90)
+        let range: AthleteBaseline.Range? = switch kind {
+        case .sleep: baseline.sleep
+        case .restingHR: baseline.restingHR
+        case .hrv: baseline.hrv
+        case .load, .wellness, .feel: nil
+        }
+        guard let range, range.low < range.high else { return nil }
+        return range.low...range.high
     }
 
     /// Eng um die Werte, aber nie bis 0 – sonst wird jede Schwankung flach.
@@ -304,7 +322,7 @@ private struct ReadinessFactorRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: Self.symbol(kind))
-                .foregroundStyle(factor == nil ? Color.secondary : .green)
+                .foregroundStyle(factor == nil ? Palette.textSecondary : kind.metric.color)
                 .frame(width: 24)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
@@ -338,14 +356,26 @@ private struct ReadinessFactorRow: View {
     }
 }
 
+/// Welche Messgrößenfarbe ein Bereitschaftsfaktor trägt (nur Darstellung).
+extension RecoveryFactor.Kind {
+    var metric: MetricKind {
+        switch self {
+        case .load: .load
+        case .sleep, .hrv: .recovery
+        case .restingHR: .heartRate
+        case .wellness, .feel: .wellness
+        }
+    }
+}
+
 struct ReadinessStatusChip: View {
     let status: Readiness.Status
 
     var body: some View {
         switch status {
-        case .good: StatusChip(title: status.title, symbol: "checkmark.circle.fill", color: .green)
-        case .moderate: StatusChip(title: status.title, symbol: "minus.circle.fill", color: .yellow)
-        case .low: StatusChip(title: status.title, symbol: "exclamationmark.triangle.fill", color: .orange)
+        case .good: StatusChip(status: .good, title: status.title, symbol: "checkmark.circle.fill")
+        case .moderate: StatusChip(status: .moderate, title: status.title, symbol: "minus.circle.fill")
+        case .low: StatusChip(status: .attention, title: status.title, symbol: "exclamationmark.triangle.fill")
         }
     }
 }
@@ -356,9 +386,9 @@ private struct RatingChip: View {
 
     var body: some View {
         switch rating {
-        case .good: StatusChip(title: title, symbol: "checkmark", color: .green)
-        case .normal: StatusChip(title: title, symbol: "minus", color: .yellow)
-        case .attention: StatusChip(title: title, symbol: "exclamationmark", color: .orange)
+        case .good: StatusChip(status: .good, title: title, symbol: "checkmark")
+        case .normal: StatusChip(status: .moderate, title: title, symbol: "minus")
+        case .attention: StatusChip(status: .attention, title: title, symbol: "exclamationmark")
         }
     }
 }
@@ -370,9 +400,9 @@ struct LoadStatusChip: View {
 
     var body: some View {
         switch status {
-        case .recovery: StatusChip(title: "Erholung", symbol: "leaf.fill", color: .blue)
-        case .normal: StatusChip(title: "Normal", symbol: "checkmark.circle.fill", color: .green)
-        case .high: StatusChip(title: "Hohe Belastung", symbol: "exclamationmark.triangle.fill", color: .orange)
+        case .recovery: StatusChip(status: .info, title: "Erholung", symbol: "leaf.fill")
+        case .normal: StatusChip(status: .good, title: "Normal", symbol: "checkmark.circle.fill")
+        case .high: StatusChip(status: .attention, title: "Hohe Belastung", symbol: "exclamationmark.triangle.fill")
         case nil: StatusChip(title: "Noch kein Status", symbol: "hourglass")
         }
     }
@@ -404,7 +434,7 @@ struct LoadDetailView: View {
                     Text(analysis.explanation).font(.subheadline).foregroundStyle(.secondary)
                     Chart(Array(analysis.weeklyLoads.enumerated()), id: \.offset) { index, value in
                         BarMark(x: .value("Woche", Self.weekLabels[index]), y: .value(analysis.metric.title, value))
-                            .foregroundStyle(index == 3 ? Color.green.gradient : Color.gray.opacity(0.5).gradient)
+                            .foregroundStyle(ChartTone.bar(.load, current: index == 3))
                             .cornerRadius(4)
                     }
                     .chartContainer(.regular, label: "Belastung der letzten 4 Wochen")
@@ -428,7 +458,7 @@ struct LoadDetailView: View {
                     } else {
                         Chart(weeks, id: \.start) { week in
                             BarMark(x: .value("Woche", week.start, unit: .weekOfYear), y: .value(analysis.metric.title, week.load))
-                                .foregroundStyle(Color.green.gradient)
+                                .foregroundStyle(MetricKind.load.color)
                         }
                         .chartContainer(.large, label: "\(analysis.metric.title) je Woche, \(range.title)")
                     }
@@ -478,7 +508,7 @@ struct WeekChart: View {
     var body: some View {
         Chart(week.days, id: \.date) { day in
             BarMark(x: .value("Tag", day.date, unit: .day), y: .value("Minuten", day.minutes))
-                .foregroundStyle(.green.gradient)
+                .foregroundStyle(MetricKind.load.color)
                 .cornerRadius(4)
         }
         .chartXAxis {
@@ -530,7 +560,7 @@ struct SprintDetailView: View {
                 } else {
                     Chart(measured, id: \.session.id) { item in
                         PointMark(x: .value("Datum", item.session.start), y: .value("km/h", item.speed * 3.6))
-                            .foregroundStyle((item.accuracy ?? .infinity) <= RouteQuality.limitedAccuracy ? Color.green : .gray)
+                            .foregroundStyle((item.accuracy ?? .infinity) <= RouteQuality.limitedAccuracy ? MetricKind.speed.color : Palette.chartHistory)
                             .symbol((item.accuracy ?? .infinity) <= RouteQuality.limitedAccuracy ? .circle : .triangle)
                     }
                     .chartContainer(.large, label: "Höchstgeschwindigkeit je Einheit, \(range.title)")
@@ -598,7 +628,7 @@ struct BaselineDetailView: View {
                     if baseline.months.count > 1 {
                         Chart(baseline.months, id: \.month) { month in
                             BarMark(x: .value("Monat", month.month, unit: .month), y: .value("Minuten", month.minutes))
-                                .foregroundStyle(.green.gradient)
+                                .foregroundStyle(MetricKind.load.color)
                         }
                         .chartContainer(.medium, label: "Trainingsminuten je Monat")
                     }
@@ -656,7 +686,7 @@ struct FeedbackDetailView: View {
                 } else {
                     Chart(rated, id: \.id) { session in
                         PointMark(x: .value("Datum", session.start), y: .value("RPE", session.rating?.rpe ?? 0))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(MetricKind.wellness.color) // RPE
                     }
                     .chartYScale(domain: 1...10)
                     .chartContainer(.regular, label: "RPE der Einheiten der letzten 28 Tage")

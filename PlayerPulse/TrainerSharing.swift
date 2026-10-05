@@ -23,7 +23,7 @@ struct TrainerShareView: View {
             HStack(alignment: .firstTextBaseline) {
                 Label("PlayerPulse", systemImage: "waveform.path.ecg")
                     .font(.caption.bold())
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Palette.brand)
                 Spacer()
                 Text(card.date).font(.system(size: 11)).foregroundStyle(.secondary)
             }

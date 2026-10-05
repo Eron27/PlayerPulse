@@ -18,7 +18,7 @@ struct ContentView: View {
                 ProfileView(store: store, health: health)
             }
         }
-        .tint(.green)
+        .tint(Palette.brand)
         .preferredColorScheme(appearance.colorScheme)
         // Neue Einheit (z. B. frisch von der Watch) → Historie sofort aktualisieren, nicht erst nach einer Stunde.
         // Erstes Laden der Trainings (nil → ID) nicht: Das übernimmt der parallele Start-Load.

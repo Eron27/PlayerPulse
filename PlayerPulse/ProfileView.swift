@@ -16,7 +16,7 @@ struct ProfileView: View {
                         PlayerProfileForm(health: health)
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "person.crop.circle.fill").font(.largeTitle).foregroundStyle(.green).accessibilityHidden(true)
+                            Image(systemName: "person.crop.circle.fill").font(.largeTitle).foregroundStyle(Palette.brand).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(profile?.name ?? "Spielerprofil").font(.headline)
                                 Text(Self.summary(profile)).font(.subheadline).foregroundStyle(.secondary)
@@ -116,7 +116,7 @@ struct HealthDataView: View {
         List {
             Section {
                 if health.loadFailed {
-                    Label(UserMessage.healthLocked, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Label(UserMessage.healthLocked, systemImage: "exclamationmark.triangle").foregroundStyle(StatusLevel.attention.color)
                 }
                 LabeledContent("Stand", value: health.lastLoaded.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "noch nicht geladen")
             }
@@ -152,7 +152,7 @@ struct HealthDataView: View {
     private func row(_ title: String, count: Int, latest: Date?) -> some View {
         LabeledContent(title) {
             Text(count == 0 ? "keine Daten" : "\(count) · zuletzt \(latest?.formatted(date: .abbreviated, time: .omitted) ?? "–")")
-                .foregroundStyle(count == 0 ? .orange : .secondary)
+                .foregroundStyle(count == 0 ? StatusLevel.moderate.color : Palette.textSecondary)
         }
     }
 }

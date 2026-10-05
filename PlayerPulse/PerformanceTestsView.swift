@@ -88,9 +88,8 @@ private struct ChangeChip: View {
     let change: TestSeries.Change
 
     var body: some View {
-        StatusChip(title: "\(type.formatDelta(change.delta)) · \(change.assessment.title(for: type))",
-                   symbol: type == .submaxRun ? "arrow.left.arrow.right" : change.assessment == .same ? "equal" : change.assessment == .better ? "arrow.up.right" : "arrow.down.right",
-                   color: ChangeLabel.color(type: type, change: change))
+        StatusChip(status: ChangeLabel.status(type: type, change: change), title: "\(type.formatDelta(change.delta)) · \(change.assessment.title(for: type))",
+                   symbol: type == .submaxRun ? "arrow.left.arrow.right" : change.assessment == .same ? "equal" : change.assessment == .better ? "arrow.up.right" : "arrow.down.right")
     }
 }
 
@@ -126,7 +125,12 @@ private struct ChangeLabel: View {
     }
 
     static func color(type: PerformanceTestType, change: TestSeries.Change) -> Color {
-        change.assessment == .same || type == .submaxRun ? Color.secondary : change.assessment == .better ? .green : .orange
+        status(type: type, change: change).color
+    }
+
+    /// Einordnung als Status: gleich/Submax ohne Wertung, besser gut, schlechter auffällig (wie bisher, nur zentral).
+    static func status(type: PerformanceTestType, change: TestSeries.Change) -> StatusLevel {
+        change.assessment == .same || type == .submaxRun ? .neutral : change.assessment == .better ? .good : .attention
     }
 }
 
@@ -261,7 +265,7 @@ private struct TestRow: View {
             }
             Text(test.incompleteReason.map { "Nicht im Vergleich: \($0)" } ?? "\(test.method.title) · \(test.quality.level.title)")
                 .font(.caption)
-                .foregroundStyle(test.isComparable ? Color.secondary : .orange)
+                .foregroundStyle(test.isComparable ? Palette.textSecondary : StatusLevel.moderate.color)
             if let conditions = TestConditions.summary(test) {
                 Text(conditions).font(.caption2).foregroundStyle(.secondary)
             }
@@ -308,7 +312,7 @@ struct TestDetailView: View {
                     LabeledContent("Protokoll", value: "v\(test.protocolVersion)")
                     LabeledContent("Messung", value: test.method.title + (test.method.isAutomatic ? " · automatisch" : " · manuell eingetragen"))
                 } footer: {
-                    if let reason = test.incompleteReason { Text("Nicht im Vergleich: \(reason)").foregroundStyle(.orange) }
+                    if let reason = test.incompleteReason { Text("Nicht im Vergleich: \(reason)").foregroundStyle(StatusLevel.moderate.color) }
                 }
                 Section("Qualität") {
                     QualityLabel(quality: test.quality)
@@ -412,8 +416,7 @@ struct QualityLabel: View {
 
     var body: some View {
         // Gemeinsamer Status-Chip (Symbol + Text, nie nur Farbe).
-        StatusChip(title: quality.level.title, symbol: quality.level.symbol,
-                   color: quality.level == .standardized ? .green : .orange)
+        StatusChip(status: quality.level == .standardized ? .good : .moderate, title: quality.level.title, symbol: quality.level.symbol)
     }
 }
 
@@ -479,7 +482,7 @@ struct TestForm: View {
                     ForEach(attempts.indices, id: \.self) { index in
                         TextField("Versuch \(index + 1) (s)", text: $attempts[index]).keyboardType(.decimalPad)
                         if let value = Self.number(attempts[index]), !PerformanceTest.attemptRange.contains(value) {
-                            Text("Außerhalb 3,5–8 s – wird nicht gewertet.").font(.caption).foregroundStyle(.orange)
+                            Text("Außerhalb 3,5–8 s – wird nicht gewertet.").font(.caption).foregroundStyle(StatusLevel.attention.color)
                         }
                     }
                 } header: {
@@ -513,7 +516,7 @@ struct TestForm: View {
                 }
                 TextField("Temperatur (°C)", text: $temperature).keyboardType(.numbersAndPunctuation)
                 if let value = Self.number(temperature), !PerformanceTest.temperatureRange.contains(value) {
-                    Text("Außerhalb −30…50 °C – wird nicht gespeichert.").font(.caption).foregroundStyle(.orange)
+                    Text("Außerhalb −30…50 °C – wird nicht gespeichert.").font(.caption).foregroundStyle(StatusLevel.attention.color)
                 }
                 Picker("Ausgeruht", selection: $test.rested) {
                     Text("–").tag(Bool?.none)

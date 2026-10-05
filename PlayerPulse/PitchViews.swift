@@ -99,7 +99,7 @@ struct PitchPickerView: View {
                             }
                             .swipeActions {
                                 Button("Löschen", role: .destructive) { deleting = candidate.pitch }
-                                Button("Bearbeiten") { editing = candidate.pitch }.tint(.blue)
+                                Button("Bearbeiten") { editing = candidate.pitch }.tint(Palette.brand)
                             }
                         }
                     }
@@ -161,7 +161,7 @@ struct PitchPickerView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if selected { Image(systemName: "checkmark").foregroundStyle(.green) }
+            if selected { Image(systemName: "checkmark").foregroundStyle(Palette.brand) }
         }
         .contentShape(.rect)
     }

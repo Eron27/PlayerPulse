@@ -126,7 +126,7 @@ struct SessionComparisonView: View {
                 }
                 Text("GPS \(side.analysis.quality.rating.title)")
                     .font(.caption2.bold())
-                    .foregroundStyle(side.analysis.quality.rating == .good ? .green : side.analysis.quality.rating == .limited ? .orange : .red)
+                    .foregroundStyle((side.analysis.quality.rating == .good ? StatusLevel.good : side.analysis.quality.rating == .limited ? .moderate : .attention).color)
             } else if loaded {
                 Text("Keine Route oder kein Spielfeld").font(.caption).foregroundStyle(.secondary).frame(minHeight: 120)
             } else {

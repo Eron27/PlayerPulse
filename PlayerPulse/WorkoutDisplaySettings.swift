@@ -160,7 +160,7 @@ private struct FieldLabel: View {
     var body: some View {
         HStack(spacing: 8) {
             Label(field.title, systemImage: field.symbol)
-            if field.isSprint { StatusChip(title: "vorläufig", symbol: "hourglass", color: .orange) }
+            if field.isSprint { StatusChip(status: .moderate, title: "vorläufig", symbol: "hourglass") }
         }
     }
 }
@@ -179,7 +179,7 @@ private struct WatchPagePreview: View {
                 HStack(spacing: 4) {
                     Image(systemName: field.symbol).font(position == 0 ? .caption : .caption2)
                     Text(field.title).font(position == 0 ? .caption.weight(.semibold) : .caption2).lineLimit(1)
-                    if field.isSprint { Text("*").font(.caption2).foregroundStyle(.orange) }
+                    if field.isSprint { Text("*").font(.caption2).foregroundStyle(StatusLevel.moderate.color) }
                 }
                 .foregroundStyle(.white)
             }

@@ -161,7 +161,7 @@ struct HistoryView: View {
                                         .swipeActions(edge: .leading) {
                                             if session.kind.isFootball {
                                                 Button("Bewerten", systemImage: "hand.raised") { rating = session }
-                                                    .tint(.orange)
+                                                    .tint(MetricKind.wellness.color) // Bewerten = RPE
                                             }
                                         }
                                 }
@@ -248,13 +248,13 @@ struct HistoryView: View {
             Button("Löschen", role: .destructive) { pending = .match(match) }
         } else if isHidden {
             Button("Einblenden") { HiddenWorkouts.shared.show(session.id) }
-                .tint(.green)
+                .tint(StatusLevel.info.color) // weiße Schrift: Lime wäre hier unlesbar
         } else {
             if session.source.canDelete {
                 Button("Löschen", role: .destructive) { pending = .session(session) }
             }
             Button("Ausblenden") { HiddenWorkouts.shared.hide(session.id) }
-                .tint(.gray)
+                .tint(StatusLevel.neutral.color)
         }
     }
 
@@ -338,7 +338,7 @@ private struct SessionRow: View {
                 VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing) {
                     Text(Format.load(sessionRPE?.load ?? session.heartRate?.load))
                         .font(.title3.bold().monospacedDigit())
-                        .foregroundStyle(sessionRPE == nil ? Color.secondary : Color.green)
+                        .foregroundStyle(sessionRPE == nil ? Palette.textSecondary : MetricKind.load.color)
                     Text(sessionRPE == nil ? "HF-Belastung" : "Session-RPE")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -357,6 +357,6 @@ private struct SourceBadge: View {
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(source == .playerPulse ? Color.green.opacity(0.25) : Color.gray.opacity(0.25), in: .capsule)
+            .background(source == .playerPulse ? Palette.brand.opacity(0.25) : StatusLevel.neutral.color.opacity(0.25), in: .capsule)
     }
 }

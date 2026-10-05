@@ -155,7 +155,7 @@ struct SessionDetailView: View {
             let points = stride(from: 0, to: heartRates.count, by: step).map { heartRates[$0] }
             Chart(points, id: \.date) { point in
                 LineMark(x: .value("Zeit", point.date), y: .value("HF", point.bpm))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(MetricKind.heartRate.color)
                     .interpolationMethod(.monotone)
             }
             .chartYScale(domain: .automatic(includesZero: false))

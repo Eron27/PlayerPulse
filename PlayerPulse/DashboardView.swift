@@ -28,7 +28,7 @@ struct DashboardView: View {
                                                                    tests: Array(PerformanceTestStore.shared.tests.values))
                     VStack(alignment: .leading, spacing: Layout.cardGap) {
                         if health.loadFailed {
-                            Card(title: "Apple Health", icon: "exclamationmark.triangle.fill") {
+                            Card(title: "Apple Health", icon: "exclamationmark.triangle.fill", tint: StatusLevel.attention.color) {
                                 EmptyHint(icon: "lock", title: "Daten gerade nicht vollständig", message: UserMessage.healthLocked)
                             }
                         }
@@ -84,7 +84,7 @@ struct DashboardView: View {
                             .font(.subheadline)
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .padding()
+                    .padding(Spacing.m)
                     // Jede Änderung der Fußball-Einheiten (neu, ausgeblendet, späte Timeline) → Sprintbasis nachrechnen.
                     .task(id: sessions.filter { $0.kind.isFootball && $0.workoutID != nil }) {
                         await SprintStore.shared.update(sessions: sessions)
@@ -97,6 +97,8 @@ struct DashboardView: View {
                         await PerformanceTestStore.shared.importWatchTests(store.trainings)
                     }
                 }
+                // Gruppenhintergrund (Phase 12.1): Karten heben sich auch im hellen Modus ab – vorher weiß auf weiß.
+                .background(Palette.background)
             }
             .navigationTitle("Übersicht")
             .toolbar {
@@ -117,7 +119,7 @@ private struct LastSessionCard: View {
     let session: ActivitySession
 
     var body: some View {
-        Card(title: "Letzte Einheit · \(session.source.title)", icon: session.kind.sessionType.symbol, showsChevron: true) {
+        Card(title: "Letzte Einheit", icon: session.kind.sessionType.symbol, showsChevron: true, context: session.source.title) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(session.title).font(.title2.bold())
                 Text(session.start.formatted(date: .complete, time: .shortened))
@@ -143,7 +145,7 @@ private struct FeedbackCard: View {
     let summary: FeedbackSummary
 
     var body: some View {
-        Card(title: "Eigene Einschätzung", icon: "hand.raised.fill", showsChevron: true) {
+        Card(title: "Eigene Einschätzung", icon: "hand.raised.fill", showsChevron: true, tint: MetricKind.wellness.color) {
             if let average = summary.average {
                 MetricHeader(value: average.formatted(.number.precision(.fractionLength(1))), title: "Ø RPE",
                              subtitle: "\(summary.recent.count) \(summary.recent.count == 1 ? "Bewertung" : "Bewertungen") in 28 Tagen")
@@ -159,7 +161,7 @@ private struct WeekCard: View {
     let week: WeekSummary
 
     var body: some View {
-        Card(title: "Kalenderwoche (Mo–So) · alle Workouts", icon: "calendar", showsChevron: true) {
+        Card(title: "Kalenderwoche", icon: "calendar", showsChevron: true, tint: MetricKind.load.color, context: "Mo–So · alle Workouts") {
             if week.sessions == 0 {
                 EmptyHint(icon: "calendar.badge.clock", title: "Diese Kalenderwoche noch keine Einheit",
                           message: "Workouts aus Apple Health und Spiele ohne Uhr erscheinen hier automatisch.")
@@ -193,7 +195,7 @@ private struct ReadinessCard: View {
                       now: Calendar.current.date(byAdding: .day, value: -offset, to: .now)!).score
         })
         // „heute“ im Titel: grenzt die Bereitschaft vom langfristigen Performance Index ab.
-        Card(title: "Bereitschaft heute", icon: "heart.text.square.fill", showsChevron: true) {
+        Card(title: "Bereitschaft heute", icon: "heart.text.square.fill", showsChevron: true, tint: MetricKind.recovery.color) {
             if let score = today.score, let status = today.status {
                 MetricHeader(value: "\(score)", unit: "/ 100",
                              subtitle: "Trend 7 Tage: \(trend?.title ?? "–") · \(today.factors.count) von \(RecoveryFactor.Kind.allCases.count) Faktoren")
@@ -216,7 +218,7 @@ private struct WellnessCard: View {
     var body: some View {
         let todayKey = WellnessEntry.dayKey(.now, calendar: Calendar(identifier: .iso8601))
         let today = entries.first { $0.day == todayKey }
-        Card(title: "Wellness", icon: "face.smiling") {
+        Card(title: "Wellness", icon: "face.smiling", tint: MetricKind.wellness.color) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(today?.average.map { "Heute Ø \($0.formatted(.number.precision(.fractionLength(1)))) von 5" } ?? "Heute noch nicht eingetragen")
@@ -242,7 +244,7 @@ private struct BaselineCard: View {
 
     var body: some View {
         let baseline = AthleteBaseline(sessions: sessions, health: health, window: .days90)
-        Card(title: "Dein Normalwert · 90 Tage", icon: "waveform.path.ecg", showsChevron: true) {
+        Card(title: "Dein Normalwert", icon: "waveform.path.ecg", showsChevron: true, tint: MetricKind.recovery.color, context: "90 Tage") {
             if baseline.coveredDays == 0 {
                 EmptyHint(icon: "calendar.badge.exclamationmark", title: "Noch keine Daten",
                           message: "Trage die Watch über Nacht, damit Schlaf, Ruhepuls und HRV entstehen.")
@@ -267,7 +269,7 @@ private struct LoadCard: View {
     private static let weekLabels = ["−3", "−2", "−1", "7 T"]
 
     var body: some View {
-        Card(title: "Wochenbelastung", icon: "chart.bar.fill", showsChevron: true) {
+        Card(title: "Wochenbelastung", icon: "chart.bar.fill", showsChevron: true, tint: MetricKind.load.color) {
             if let analysis = load.shown {
                 MetricHeader(value: Format.load(analysis.acute), title: analysis.metric.title, subtitle: "letzte 7 Tage")
                 ChipRow {
@@ -276,7 +278,7 @@ private struct LoadCard: View {
                 }
                 Chart(Array(analysis.weeklyLoads.enumerated()), id: \.offset) { index, value in
                     BarMark(x: .value("Woche", Self.weekLabels[index]), y: .value(analysis.metric.title, value))
-                        .foregroundStyle(index == 3 ? Color.green.gradient : Color.gray.opacity(0.5).gradient)
+                        .foregroundStyle(ChartTone.bar(.load, current: index == 3))
                         .cornerRadius(4)
                 }
                 .chartContainer(.compact, label: "Belastung der letzten 4 Wochen")
@@ -372,7 +374,7 @@ private struct SprintCard: View {
     let report: SprintReport?
 
     var body: some View {
-        Card(title: "Sprints", icon: "bolt.fill", showsChevron: true) {
+        Card(title: "Sprints", icon: "bolt.fill", showsChevron: true, tint: MetricKind.speed.color) {
             if let best {
                 MetricHeader(value: Format.kmh(best.speed), unit: "km/h", title: "Bestgeschwindigkeit",
                              subtitle: "erreicht am \(best.date.formatted(date: .abbreviated, time: .omitted))")

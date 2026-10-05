@@ -1,54 +1,110 @@
+import Charts
 import SwiftUI
 
-// Gemeinsame Bausteine (Phase 9.9) – einheitliche Karten, Status-Chips, Leer-/Fehlerzustände und das ⓘ-System.
-// Bewusst kein finales Design: nur feste Maße an EINER Stelle, damit das spätere Redesign hier ansetzen kann.
+// Gemeinsame Bausteine (Phase 9.9, finales Design System Phase 12.1/E50) – Karten, Kennzahlen, Status-Chips, Leer-/
+// Fehlerzustände, Diagramm-Grundlage und das ⓘ-System. Alle Werte kommen aus den Token (`Shared/DesignTokens.swift`).
 
+/// Ältere Namen – zeigen auf die Token, damit bestehende Aufrufer unverändert bleiben.
 enum Layout {
-    static let cardRadius: CGFloat = 22
-    static let cardPadding: CGFloat = 18
-    static let cardSpacing: CGFloat = 14
-    static let sectionSpacing: CGFloat = 12
-    /// Abstand zwischen den Karten der Übersicht – etwas mehr als innerhalb einer Karte, damit Karten klar getrennt wirken.
-    static let cardGap: CGFloat = 16
+    static let cardRadius = Radius.card
+    static let cardPadding = Spacing.m
+    static let cardSpacing = Spacing.s
+    static let sectionSpacing = Spacing.s
+    /// Abstand zwischen den Karten der Übersicht.
+    static let cardGap = Spacing.m
 }
 
-/// Karte im Dashboard. `showsChevron` nur, wenn die Karte wirklich in eine Detailansicht führt.
+/// Kartenvarianten (Phase 12.1): Hero für die zentrale Tagesinformation, Standard für Inhaltskarten, Kachel für kompakte
+/// Nebeninformationen (zwei nebeneinander).
+enum CardStyle {
+    case hero, standard, tile
+
+    var radius: CGFloat {
+        switch self {
+        case .hero: Radius.hero
+        case .standard: Radius.card
+        case .tile: Radius.tile
+        }
+    }
+
+    var padding: CGFloat {
+        switch self {
+        case .hero: Spacing.l
+        case .standard: Spacing.m
+        case .tile: Spacing.s
+        }
+    }
+
+    var spacing: CGFloat { self == .tile ? Spacing.xs : Spacing.s }
+
+    var fill: Color { self == .hero ? Palette.surfaceElevated : Palette.surface }
+}
+
+/// Karte. `showsChevron` nur, wenn die Karte wirklich in eine Detailansicht führt. `tint` = Messgrößenfarbe des Symbols
+/// (nil = neutral) – nie dekorativ. `context` = optionaler Zeitraum/Kontext neben dem Titel.
 struct Card<Content: View>: View {
     let title: String
     let icon: String
     var showsChevron = false
+    var style = CardStyle.standard
+    var tint: Color?
+    var context: String?
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Layout.cardSpacing) {
-            HStack {
-                Label(title, systemImage: icon)
-                    .textCase(.uppercase)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .labelStyle(CardTitleStyle())
-                Spacer(minLength: 4)
-                if showsChevron {
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-            }
-            .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: style.spacing) {
+            CardHeader(title: title, icon: icon, tint: tint, context: context, showsChevron: showsChevron)
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Layout.cardPadding)
-        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: Layout.cardRadius))
+        .padding(style.padding)
+        .background(style.fill, in: .rect(cornerRadius: style.radius, style: .continuous))
+        // Hero hebt sich im hellen Modus (weiße Fläche auf hellem Grund) über einen feinen Rand ab.
+        .overlay {
+            if style == .hero {
+                RoundedRectangle(cornerRadius: style.radius, style: .continuous).strokeBorder(Palette.divider, lineWidth: 0.5)
+            }
+        }
     }
 }
 
-/// Symbol in Grün, Titel zurückhaltend – so bleibt der Inhalt die Hauptsache.
+/// Kartenkopf (Phase 12.1): Symbol in Messgrößenfarbe, normaler Titel (keine grauen Großbuchstaben), optional Kontext.
+struct CardHeader: View {
+    let title: String
+    let icon: String
+    var tint: Color?
+    var context: String?
+    var showsChevron = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint ?? Palette.textSecondary)
+                .accessibilityHidden(true)
+            // Titel und Kontext dürfen umbrechen – bei großer Schrift nichts abschneiden.
+            (Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.textPrimary)
+                + Text(context.map { "  \($0)" } ?? "").font(.footnote).foregroundStyle(Palette.textSecondary))
+            Spacer(minLength: Spacing.xxs)
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Palette.textSecondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Früherer Kartentitel-Stil – Symbol jetzt neutral; neue Karten nutzen `CardHeader`.
 struct CardTitleStyle: LabelStyle {
+    var tint: Color?
+
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 6) {
-            configuration.icon.foregroundStyle(.green)
+            configuration.icon.foregroundStyle(tint ?? Palette.textSecondary)
             configuration.title
         }
     }
@@ -80,7 +136,7 @@ struct BigNumber: View {
 
     var body: some View {
         Text(value)
-            .font(.system(.largeTitle, design: .rounded).weight(.bold).monospacedDigit())
+            .font(.ppHero)
             .lineLimit(1)
             .minimumScaleFactor(0.6)
     }
@@ -106,15 +162,15 @@ struct MetricHeader: View {
     private var number: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             BigNumber(value: value)
-            if let unit { Text(unit).font(.title3).foregroundStyle(.secondary) }
+            if let unit { Text(unit).font(.title3).foregroundStyle(Palette.textSecondary) }
         }
     }
 
     @ViewBuilder private var labels: some View {
         if title != nil || subtitle != nil {
             VStack(alignment: .leading, spacing: 2) {
-                if let title { Text(title).font(.headline) }
-                if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+                if let title { Text(title).font(.ppTitle) }
+                if let subtitle { Text(subtitle).font(.ppFootnote).foregroundStyle(Palette.textSecondary) }
             }
         }
     }
@@ -130,13 +186,13 @@ struct Stat: View {
         VStack(alignment: .leading, spacing: 2) {
             // Große Schrift: umbrechen statt verkleinern – keine unlesbaren Mini-Zahlen (Phase 11.2).
             Text(value)
-                .font(.headline.monospacedDigit())
-                .foregroundStyle(highlight ? .green : .primary)
+                .font(.ppTileMetric)
+                .foregroundStyle(highlight ? Palette.brand : Palette.textPrimary)
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.7)
             Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.ppFootnote)
+                .foregroundStyle(Palette.textSecondary)
                 .lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -161,26 +217,40 @@ struct StatRow<Content: View>: View {
     }
 }
 
-/// Status immer mit Symbol UND Text – nie nur über die Farbe.
+/// Status immer mit Symbol UND Text – nie nur über die Farbe (Phase 12.1: EIN Chip für alle Bewertungen).
+/// `status` bestimmt die Farbe; das Symbol kommt von der fachlichen Stelle oder als Standard vom Status.
 struct StatusChip: View {
     let title: String
     let symbol: String
-    var color: Color = .secondary
+    let status: StatusLevel
+
+    init(status: StatusLevel, title: String, symbol: String? = nil) {
+        self.status = status
+        self.title = title
+        self.symbol = symbol ?? status.symbol
+    }
+
+    /// Neutraler Chip (z. B. „vorläufig“, Reihe, Datenbasis) – Kurzform für `status: .neutral`.
+    init(title: String, symbol: String) {
+        self.init(status: .neutral, title: title, symbol: symbol)
+    }
 
     var body: some View {
         // HStack statt Label: In Listen rückt Label das Symbol in eine eigene Spalte und reißt den Chip auseinander.
-        HStack(spacing: 4) {
+        HStack(spacing: Spacing.xxs) {
             Image(systemName: symbol).accessibilityHidden(true)
             Text(title)
         }
             .font(.caption.weight(.semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .foregroundStyle(status.color)
+            .padding(.horizontal, Spacing.xs)
+            .padding(.vertical, Spacing.xxs)
             // Bei großer Schrift zweizeilig statt abgeschnitten; bei einer Zeile wirkt die Ecke wie eine Kapsel.
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
-            .background(color.opacity(0.15), in: .rect(cornerRadius: 10))
+            .background(status.color.opacity(0.15), in: .rect(cornerRadius: Radius.chip + 2))
+            // Genau einmal vorgelesen: nur der Text, das Symbol ist Dekoration.
+            .accessibilityElement(children: .combine)
     }
 }
 
@@ -229,7 +299,9 @@ struct LoadingState: View {
     }
 }
 
-/// Diagramm-Container: einheitliche Höhe je Stufe und immer ein Accessibility-Label (Charts sind sonst stumm).
+/// Diagramm-Container: einheitliche Höhe je Stufe, immer ein Accessibility-Label (Charts sind sonst stumm) und der gemeinsame
+/// Diagrammstil (Phase 12.1): dezente Gitterlinien, kleine Achsenbeschriftung. Eigene Achsen einer Ansicht (z. B. Wochentage)
+/// gehen vor – sie sitzen näher am Diagramm.
 enum ChartSize: CGFloat {
     case compact = 90, medium = 120, regular = 140, large = 160
 }
@@ -237,8 +309,41 @@ enum ChartSize: CGFloat {
 extension View {
     func chartContainer(_ size: ChartSize = .regular, label: String) -> some View {
         frame(height: size.rawValue)
+            .chartYAxis {
+                AxisMarks { _ in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Palette.chartGrid)
+                    AxisValueLabel().font(.caption2).foregroundStyle(Palette.textSecondary)
+                }
+            }
+            .chartXAxis {
+                AxisMarks { _ in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Palette.chartGrid)
+                    AxisValueLabel().font(.caption2).foregroundStyle(Palette.textSecondary)
+                }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(label)
+    }
+}
+
+/// Persönlicher Normalbereich als Band (Phase 12.1) – z. B. P10–P90 aus `AthleteBaseline`. Nur Darstellung: der Bereich
+/// kommt fertig berechnet; ohne Bereich kein Band (nichts geschätzt).
+struct NormalBand: ChartContent {
+    let range: ClosedRange<Double>
+    var label = "Dein üblicher Bereich"
+
+    var body: some ChartContent {
+        RectangleMark(yStart: .value(label, range.lowerBound), yEnd: .value(label, range.upperBound))
+            .foregroundStyle(Palette.textSecondary.opacity(0.14))
+            .accessibilityLabel(label)
+            .accessibilityValue("\(range.lowerBound.formatted(.number.precision(.fractionLength(0...1)))) bis \(range.upperBound.formatted(.number.precision(.fractionLength(0...1))))")
+    }
+}
+
+/// Diagrammfarben: der aktuelle Wert in der Messgrößenfarbe, Vergangenes zurückhaltend.
+enum ChartTone {
+    static func bar(_ metric: MetricKind, current: Bool) -> Color {
+        current ? metric.color : Palette.chartHistory
     }
 }
 

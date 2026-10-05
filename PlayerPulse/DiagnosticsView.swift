@@ -113,8 +113,8 @@ struct DiagnosticsView: View {
 
     private static func color(_ status: DeviceCheck.Status) -> Color {
         switch status {
-        case .ok: .green
-        case .missing: .orange
+        case .ok: StatusLevel.good.color
+        case .missing: StatusLevel.moderate.color
         case .pending, .notNeeded: .secondary
         }
     }

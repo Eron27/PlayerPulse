@@ -217,7 +217,7 @@ struct RouteHeatmapSection: View {
                         Text("GPS eingeschränkt: \(quality.issues.joined(separator: " · "))")
                     }
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(StatusLevel.moderate.color)
                 }
             }
         }
@@ -292,9 +292,9 @@ struct RouteHeatmapSection: View {
     @ViewBuilder
     private func qualityRows(_ quality: RouteQuality, onPitchShare: Double?) -> some View {
         let (symbol, color): (String, Color) = switch quality.rating {
-        case .good: ("checkmark.circle.fill", .green)
-        case .limited: ("exclamationmark.circle.fill", .orange)
-        case .insufficient: ("xmark.circle.fill", .red)
+        case .good: ("checkmark.circle.fill", StatusLevel.good.color)
+        case .limited: ("exclamationmark.circle.fill", StatusLevel.moderate.color)
+        case .insufficient: ("xmark.circle.fill", StatusLevel.attention.color)
         }
         LabeledContent("GPS-Qualität") {
             // HStack statt Label: Label stapelt Symbol und Text in LabeledContent und verdoppelt die Zeilenhöhe.
@@ -362,7 +362,7 @@ struct ZoneBreakdown: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Zeitanteile").font(.subheadline.bold())
-                if limited { Text("· GPS eingeschränkt").font(.caption).foregroundStyle(.orange) }
+                if limited { Text("· GPS eingeschränkt").font(.caption).foregroundStyle(StatusLevel.moderate.color) }
             }
             ForEach(FieldZones.Third.allCases.reversed(), id: \.self) { third in
                 row(third.title(oriented: oriented), percent: zones.thirdPercents[third.rawValue])
@@ -634,7 +634,7 @@ struct HalfComparisonSection: View {
                 HeatmapCanvas(heatmap: side.heatmap, pitch: pitch, trail: nil,
                               marks: side.zones.center.map { [.init(position: $0, label: nil)] } ?? [])
                 if side.quality.rating == .limited {
-                    Text("GPS eingeschränkt").font(.caption2).foregroundStyle(.orange)
+                    Text("GPS eingeschränkt").font(.caption2).foregroundStyle(StatusLevel.moderate.color)
                 }
             }
         }

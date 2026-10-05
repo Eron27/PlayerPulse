@@ -27,7 +27,7 @@ struct InsightsCard: View {
 
     var body: some View {
         let report = InsightEngine.report(.make(sessions: sessions, health: health, performanceInputs: performanceInputs, performance: performance))
-        Card(title: "Heute für dich", icon: "lightbulb.fill", showsChevron: true) {
+        Card(title: "Heute für dich", icon: "lightbulb.fill", showsChevron: true, tint: Palette.brand) {
             if let main = report.main {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
@@ -146,8 +146,7 @@ struct InsightDetailView: View {
                 Text(insight.title).font(.title3.bold())
                 HStack {
                     StatusChip(title: insight.domain.title, symbol: InsightsCard.symbol(insight.domain))
-                    StatusChip(title: insight.quality.title, symbol: insight.quality == .solid ? "checkmark.seal" : "exclamationmark.circle",
-                               color: insight.quality == .solid ? .green : .orange)
+                    StatusChip(status: insight.quality == .solid ? .good : .moderate, title: insight.quality.title, symbol: insight.quality == .solid ? "checkmark.seal" : "exclamationmark.circle")
                 }
             }
             Section("Festgestellt (Messwert)") {

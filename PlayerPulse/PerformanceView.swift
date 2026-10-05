@@ -241,9 +241,8 @@ struct ConfidenceLabel: View {
     let coverage: Double
 
     var body: some View {
-        StatusChip(title: "Datenbasis \(confidence.title) · \(Int((coverage * 100).rounded())) % der Faktoren",
-                   symbol: confidence == .good ? "checkmark.seal" : confidence == .limited ? "exclamationmark.circle" : "hourglass",
-                   color: confidence == .good ? .secondary : .orange)
+        StatusChip(status: confidence == .good ? .neutral : .moderate, title: "Datenbasis \(confidence.title) · \(Int((coverage * 100).rounded())) % der Faktoren",
+                   symbol: confidence == .good ? "checkmark.seal" : confidence == .limited ? "exclamationmark.circle" : "hourglass")
     }
 }
 
@@ -262,7 +261,7 @@ private struct FactorRow: View {
             Text("\(PerformanceIntelligence.band(factor.percentile)) · Anteil \(Int((factor.weight * 100).rounded())) % · \(factor.comparisonTitle)"
                  + (factor.provisional ? " · vorläufig" : ""))
                 .font(.caption)
-                .foregroundStyle(factor.provisional ? .orange : .secondary)
+                .foregroundStyle(factor.provisional ? StatusLevel.moderate.color : Palette.textSecondary)
             if factor.source == .proxy {
                 Text(factor.kind.measure + " – " + factor.kind.source).font(.caption2).foregroundStyle(.secondary)
             } else {
