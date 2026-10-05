@@ -48,7 +48,7 @@ struct PerformanceTestsView: View {
                             StatusChip(title: "\(summary.withData.count) von \(PerformanceTestType.allCases.count) Testreihen mit Daten", symbol: "list.bullet")
                         }
                     } else {
-                        EmptyHint(icon: "stopwatch", title: "Noch kein Leistungstest",
+                        EmptyHint(.noData, title: "Noch kein Leistungstest",
                                   message: "30-m-Sprint, Submax-Lauf oder Yo-Yo-Test – standardisiert gemessen, nur mit dir selbst verglichen.")
                     }
                     // Erfassen sichtbar oben statt unter langen Inhalten.
@@ -460,7 +460,7 @@ struct TestDetailView: View {
                 Text(test.method.isAutomatic ? "Das Workout bleibt in Apple Health; der Test wird nicht erneut übernommen." : "Das lässt sich nicht rückgängig machen.")
             }
         } else {
-            ContentUnavailableView("Test gelöscht", systemImage: "trash")
+            EmptyHint(.noData, title: "Test gelöscht", message: "Dieser Test existiert nicht mehr.").padding()
         }
     }
 }

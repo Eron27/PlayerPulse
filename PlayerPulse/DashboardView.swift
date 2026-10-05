@@ -65,7 +65,7 @@ struct DashboardView: View {
                     VStack(alignment: .leading, spacing: Spacing.m) {
                         if health.loadFailed {
                             Card(title: "Apple Health", icon: "exclamationmark.triangle.fill", tint: StatusLevel.attention.color) {
-                                EmptyHint(icon: "lock", title: "Daten gerade nicht vollständig", message: UserMessage.healthLocked)
+                                EmptyHint(.sourceUnavailable, title: "Daten gerade nicht vollständig", message: UserMessage.healthLocked)
                             }
                         }
                         TodayHero(data: data, healthLoaded: health.isLoaded, performance: performance)
@@ -209,7 +209,7 @@ private struct ReadinessSummary: View {
                     .foregroundStyle(Palette.textSecondary)
                 Text(today.headline).font(.ppSecondary)
             } else {
-                EmptyHint(icon: "hourglass", title: "Noch zu wenig Daten für die Bereitschaft",
+                EmptyHint(.notEnoughPersonalData, title: "Noch zu wenig Daten für die Bereitschaft",
                           message: "Es fehlen: \(today.missing.map(\.title).joined(separator: ", ")).")
             }
         }
@@ -242,7 +242,7 @@ private struct InsightSummary: View {
                     Label(insight.title, systemImage: insight.domain.symbol).font(.ppSecondary)
                 }
             } else if report.buildingUp {
-                EmptyHint(icon: "hourglass", title: "Hinweise im Aufbau",
+                EmptyHint(.buildingUp, title: "Hinweise im Aufbau",
                           message: "Erste Hinweise nach etwa 1–2 Wochen mit Uhr – PlayerPulse vergleicht nur mit deinem eigenen Verlauf.")
             } else {
                 EmptyHint(icon: "checkmark.circle", title: "Nichts Auffälliges",
@@ -283,7 +283,7 @@ private struct WeekSection: View {
                 }
                 .chartContainer(.compact, label: "Belastung der letzten 4 Wochen")
             } else {
-                EmptyHint(icon: "chart.bar", title: "Noch keine Belastung erfasst",
+                EmptyHint(.noData, title: "Noch keine Belastung erfasst",
                           message: "Bewerte nach jeder Einheit, wie anstrengend sie war – daraus entsteht die Session-RPE.")
             }
             Divider()
@@ -351,7 +351,7 @@ struct PerformanceIndexCard: View {
                         .foregroundStyle(Palette.textSecondary)
                 } else {
                     // Auch ohne Index: Das Detail zeigt, welche Faktoren fehlen und warum.
-                    EmptyHint(icon: "chart.line.uptrend.xyaxis", title: "Noch kein Performance Index",
+                    EmptyHint(.notEnoughPersonalData, title: "Noch kein Performance Index",
                               message: (PerformanceFactorKind.allCases.compactMap { report.current.missing[$0] }.first ?? "")
                                 + " Gebraucht werden mindestens zwei Faktoren mit etwa 3–4 Monaten Verlauf, davon Cardio-Fitness (VO₂max) oder Sprints mit GPS.")
                 }
@@ -436,7 +436,7 @@ private struct RecentSection: View {
             }
         } else {
             Card(title: "Letzte Einheit", icon: "soccerball") {
-                EmptyHint(icon: "applewatch", title: "Noch keine Einheit",
+                EmptyHint(.noData, title: "Noch keine Einheit",
                           message: "Starte auf der Apple Watch „Fußball starten“ – oder trage ein Spiel ohne Uhr unter Training ein.")
             }
         }
@@ -457,7 +457,7 @@ private struct TrendsSection: View {
             let baseline = AthleteBaseline(sessions: data.sessions, health: data.history, window: .days90)
             if baseline.coveredDays == 0 {
                 Card(title: "Dein Normalwert", icon: "waveform.path.ecg", tint: MetricKind.recovery.color) {
-                    EmptyHint(icon: "calendar.badge.exclamationmark", title: "Noch keine Daten",
+                    EmptyHint(.noData, title: "Noch keine Daten",
                               message: "Trage die Watch über Nacht, damit Schlaf, Ruhepuls und HRV entstehen.")
                 }
             } else {

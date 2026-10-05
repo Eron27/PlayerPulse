@@ -27,7 +27,8 @@ nonisolated enum Explanations {
                 "Die Watch misst HRV punktuell (SDNN), nicht standardisiert am Morgen – deshalb nur gegen deinen eigenen Verlauf.",
                 "Ohne Schlaf- oder Herzwerte (Uhr nachts nicht getragen) fehlen Faktoren – fehlend zählt nie als schlecht.",
                 "Keine Diagnose: Krankheit, Verletzungen oder Übertraining erkennt die Bereitschaft nicht.",
-            ]
+            ],
+            usage: "Heute-Seite (Hero) und Bereitschafts-Detail; auffällige Faktoren können Hinweise unter „Heute“ auslösen. Keine Trainingsvorgabe."
         )
     }
 
@@ -51,7 +52,8 @@ nonisolated enum Explanations {
                 "Keine Verletzungsprognose: Das Verhältnis zum Wochenschnitt beschreibt nur die Veränderung deiner Belastung.",
                 "Session-RPE ist subjektiv – gleiche Skala und zeitnahe Bewertung machen sie vergleichbar.",
                 "Messgrößen werden nie umgerechnet oder gemischt; ein Wechsel der Messgröße ist kein Belastungssprung.",
-            ]
+            ],
+            usage: "„Diese Woche“ auf Heute, Belastungs-Detail und Faktor Belastung der Bereitschaft; hohe Belastung kann einen Hinweis auslösen."
         )
     }
 
@@ -71,7 +73,8 @@ nonisolated enum Explanations {
         limitations: [
             "Subjektiv – ein fehlender Wert bleibt eine Lücke und wird nie geschätzt.",
             "Einsatzminuten im Spiel sind nicht die Belastungsdauer: gezählt wird die ganze Einheit inkl. Aufwärmen.",
-        ]
+        ],
+        usage: "Session-RPE ist die Hauptmessgröße der Wochenbelastung (wenn genug Einheiten bewertet sind); deine RPE der letzten Einheiten ist der Faktor Empfinden der Bereitschaft."
     )
 
     static let sprint = ScoreExplanation(
@@ -91,7 +94,8 @@ nonisolated enum Explanations {
             "1-Hz-GPS unterschätzt kurze Spitzen; Antritte über wenige Meter erfasst es kaum.",
             "Keine Sprintzeiten: Dafür gibt es den 30-m-Sprinttest unter Leistungstests.",
             "Live-Sprintwerte auf der Watch sind vorläufig – gültig ist die Auswertung am iPhone.",
-        ]
+        ],
+        usage: "Bestgeschwindigkeit setzt deine persönliche Sprintschwelle (auch live auf der Watch); Einheiten mit guter GPS-Qualität bilden den Faktor Schnelligkeit im Performance Index."
     )
 
     static let gpsQuality = ScoreExplanation(
@@ -108,6 +112,7 @@ nonisolated enum Explanations {
         limitations: [
             "Die Positionsgenauigkeit ist eine Schätzung der Watch, keine Messung gegen eine Referenz.",
             "In der Halle gibt es keine Route – dann fehlen Geschwindigkeit, Sprints und Heatmap, nichts wird geschätzt.",
-        ]
+        ],
+        usage: "Entscheidet, ob eine Einheit in den Faktor Schnelligkeit des Performance Index eingeht (Median bis 15 m) und ob eine Heatmap gezeichnet wird."
     )
 }

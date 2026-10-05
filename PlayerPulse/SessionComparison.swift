@@ -14,7 +14,7 @@ struct ComparisonPicker: View {
             let suggestion = sorted.first { $0.start < session.start && $0.kind.sessionType == session.kind.sessionType }
             List {
                 if others.isEmpty {
-                    EmptyHint(icon: "rectangle.split.2x1", title: "Noch keine Vergleichseinheit",
+                    EmptyHint(.noData, title: "Noch keine Vergleichseinheit",
                               message: "Sobald es eine weitere Fußballeinheit gibt, lässt sie sich hier gegenüberstellen.")
                 }
                 if let suggestion {

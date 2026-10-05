@@ -113,7 +113,7 @@ struct PerformanceHero: View {
                     .foregroundStyle(Palette.textSecondary)
             } else {
                 // Auch ohne Index: Die Faktoren unten zeigen, was fehlt und warum.
-                EmptyHint(icon: "chart.line.uptrend.xyaxis", title: "Noch kein Performance Index",
+                EmptyHint(.notEnoughPersonalData, title: "Noch kein Performance Index",
                           message: (PerformanceFactorKind.allCases.compactMap { current.missing[$0] }.first ?? "")
                             + " Gebraucht werden mindestens zwei Faktoren mit etwa 3–4 Monaten Verlauf, davon Cardio-Fitness (VO₂max) oder Sprints mit GPS.")
             }

@@ -137,12 +137,10 @@ struct HistoryView: View {
         NavigationStack {
             DataContainer(store: store, health: health) {
                 if all.isEmpty {
-                    ContentUnavailableView {
-                        Label("Noch keine Einheiten", systemImage: "soccerball")
-                    } description: {
-                        Text("Workouts aus Apple Health erscheinen hier automatisch – Fußball, Läufe und andere Sportarten. Spiele ohne Uhr trägst du selbst ein.")
-                    } actions: {
-                        Button("Spiel ohne Uhr eintragen") { addingMatch = true }
+                    CenteredEmptyState {
+                        EmptyHint(.noData, title: "Noch keine Einheiten",
+                                  message: "Workouts aus Apple Health erscheinen hier automatisch – Fußball, Läufe und andere Sportarten. Spiele ohne Uhr trägst du selbst ein.",
+                                  action: ("Spiel ohne Uhr eintragen", { addingMatch = true }))
                     }
                 } else {
                     List {

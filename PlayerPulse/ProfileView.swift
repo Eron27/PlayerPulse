@@ -9,9 +9,10 @@ struct ProfileView: View {
 
     var body: some View {
         let profile = ProfileStore.shared.profile
+        // Phase 12.5 (E54): Mein Profil · App · Daten & Gesundheit · Labor (experimentell, klar getrennt) · Über.
         NavigationStack {
             List {
-                Section("Profil") {
+                Section("Mein Profil") {
                     NavigationLink {
                         PlayerProfileForm(health: health)
                     } label: {
@@ -19,21 +20,10 @@ struct ProfileView: View {
                             Image(systemName: "person.crop.circle.fill").font(.largeTitle).foregroundStyle(Palette.brand).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(profile?.name ?? "Spielerprofil").font(.headline)
-                                Text(Self.summary(profile)).font(.subheadline).foregroundStyle(.secondary)
+                                Text(Self.summary(profile)).font(.subheadline).foregroundStyle(Palette.textSecondary)
                             }
                         }
                     }
-                }
-                Section {
-                    NavigationLink { HealthDataView(health: health) } label: { Label("Apple Health & Datenquellen", systemImage: "heart.text.square") }
-                } header: {
-                    Text("Gesundheit & Daten")
-                } footer: {
-                    Text("Welche Daten PlayerPulse liest, wie aktuell sie sind und wo du die Freigaben änderst.")
-                }
-                Section("Apple Watch") {
-                    NavigationLink { WorkoutDisplayView() } label: { Label("Workout-Anzeige", systemImage: "applewatch") }
-                    NavigationLink { DiagnosticsView(store: store) } label: { Label("Gerätetest", systemImage: "stethoscope") }
                 }
                 Section {
                     NavigationLink { DashboardSettingsView() } label: { Label("Heute anpassen", systemImage: "slider.horizontal.3") }
@@ -42,21 +32,44 @@ struct ProfileView: View {
                     } label: {
                         Label("Darstellung", systemImage: "circle.lefthalf.filled")
                     }
-                    NavigationLink { ExplanationsListView() } label: { Label("Erklärungen der Werte", systemImage: "info.circle") }
+                    NavigationLink { WorkoutDisplayView() } label: { Label("Workout-Anzeige auf der Watch", systemImage: "applewatch") }
+                } header: {
+                    Text("App")
+                }
+                Section {
+                    NavigationLink { HealthDataView(health: health) } label: { Label("Apple Health & Datenquellen", systemImage: "heart.text.square") }
+                } header: {
+                    Text("Daten & Gesundheit")
+                } footer: {
+                    Text("Welche Daten PlayerPulse liest, ob sie gemessen oder geschätzt sind, wie aktuell sie sind und wo du die Freigaben änderst.")
+                }
+                Section {
+                    NavigationLink { DiagnosticsView(store: store) } label: { Label("Gerätetest", systemImage: "stethoscope") }
                     NavigationLink {
                         List { MotionPrototypeSection() }.navigationTitle("Sensor-Prototyp").navigationBarTitleDisplayMode(.inline)
                     } label: {
-                        Label("Experimentell: Sensor-Prototyp", systemImage: "flask")
+                        Label("Sensor-Prototyp", systemImage: "flask")
                     }
+                    NavigationLink { SensorValidationView() } label: { Label("Sensor-Validierung", systemImage: "rectangle.split.2x1") }
                 } header: {
-                    Text("App")
+                    Text("Labor · experimentell")
                 } footer: {
-                    Text("PlayerPulse \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") · Alle Daten bleiben auf deinen Geräten und in Apple Health.")
+                    Text("Werkzeuge für Gerätetests und Messversuche. Sie fließen nicht in Bereitschaft, Belastung oder Performance Index ein.")
+                }
+                Section {
+                    NavigationLink { ExplanationsListView() } label: { Label("Erklärungen & Methodik", systemImage: "info.circle") }
+                    NavigationLink { AboutView() } label: { Label("Über PlayerPulse & Datenschutz", systemImage: "hand.raised.square") }
+                } header: {
+                    Text("Über")
+                } footer: {
+                    Text("PlayerPulse \(Self.version) · Alle Daten bleiben auf deinen Geräten und in Apple Health.")
                 }
             }
             .navigationTitle("Profil")
         }
     }
+
+    static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
 
     private static func summary(_ profile: PlayerProfile?) -> String {
         guard let profile, !profile.sanitized().isEmpty else { return "Position, Fuß, Team, Ziele – freiwillig" }
@@ -92,16 +105,55 @@ enum Appearance: String, CaseIterable {
     }
 }
 
-/// Alle ⓘ-Erklärungen an einem Ort.
+/// Alle Erklärungen an einem Ort (Phase 12.5): nach Themen gruppiert aus `MetricTopic`; Themen ohne geprüften Text stehen
+/// ehrlich als „in Vorbereitung“ da. Dazu die Leistungstests.
 struct ExplanationsListView: View {
     var body: some View {
-        let explanations: [ScoreExplanation] = [
-            Explanations.readiness(nil), Explanations.load(nil), Explanations.rpe, Explanations.sprint, Explanations.gpsQuality,
-        ] + PerformanceTestType.allCases.filter { $0 != .yoyoIR2 }.map(\.explanation)
-        List(explanations, id: \.title) { explanation in
-            NavigationLink(explanation.title) { ExplanationView(explanation: explanation) }
+        List {
+            ForEach(MetricTopic.Group.allCases, id: \.self) { group in
+                Section(group.rawValue) {
+                    ForEach(MetricTopic.allCases.filter { $0.group == group }) { topic in
+                        if let explanation = topic.explanation {
+                            NavigationLink(topic.title) { ExplanationView(explanation: explanation) }
+                        } else {
+                            LabeledContent(topic.title) { Text("in Vorbereitung").foregroundStyle(Palette.textSecondary) }
+                        }
+                    }
+                }
+            }
+            Section("Leistungstests") {
+                ForEach(PerformanceTestType.allCases.filter { $0 != .yoyoIR2 }) { type in
+                    NavigationLink(type.explanation.title) { ExplanationView(explanation: type.explanation) }
+                }
+            }
         }
-        .navigationTitle("Erklärungen")
+        .navigationTitle("Erklärungen & Methodik")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Über PlayerPulse (Phase 12.5) – nur Aussagen, die die App bereits einhält: lokal, Apple Health, keine Profivergleiche.
+struct AboutView: View {
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("Version", value: ProfileView.version)
+            }
+            Section("Datenschutz") {
+                Label("Alle Daten bleiben auf deinen Geräten und in Apple Health.", systemImage: "iphone")
+                Label("PlayerPulse schreibt nur eigene Workouts mit Herzfrequenz, Energie, Distanz und GPS-Route.", systemImage: "heart.text.square")
+                Label("Freigaben änderst du in der Health-App unter Profil › Apps › PlayerPulse.", systemImage: "lock.shield")
+            }
+            Section("Grundsätze") {
+                Label("Verglichen wird nur mit dir selbst – keine Profi- oder Altersnormen.", systemImage: "person")
+                Label("Fehlende Daten bleiben leer – geschätzt wird nichts.", systemImage: "tray")
+                Label(ScoreExplanation.disclaimer, systemImage: "cross.case")
+            }
+            Section {
+                NavigationLink { ExplanationsListView() } label: { Label("Erklärungen & Methodik", systemImage: "info.circle") }
+            }
+        }
+        .navigationTitle("Über PlayerPulse")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -121,21 +173,25 @@ struct HealthDataView: View {
                 LabeledContent("Stand", value: health.lastLoaded.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "noch nicht geladen")
             }
             Section {
-                row("Workouts", count: history.workouts.count, latest: history.workouts.map(\.start).max())
-                row("Schlaf", count: history.sleepHours.count, latest: history.sleepHours.last?.date)
-                row("Ruhepuls", count: history.restingHR.count, latest: history.restingHR.last?.date)
-                row("HRV", count: history.hrv.count, latest: history.hrv.last?.date)
-                row("Cardio-Fitness (VO₂max)", count: history.vo2max.count, latest: history.vo2max.last?.date)
-                row("Trainingsminuten", count: history.exerciseMinutes.count, latest: history.exerciseMinutes.last?.date)
+                row("Workouts", kind: "Aufzeichnung", count: history.workouts.count, latest: history.workouts.map(\.start).max())
+                row("Schlaf", kind: "Watch · gemessen", count: history.sleepHours.count, latest: history.sleepHours.last?.date, topic: .sleep)
+                row("Ruhepuls", kind: "Watch · gemessen", count: history.restingHR.count, latest: history.restingHR.last?.date, topic: .restingHR)
+                row("HRV", kind: "Watch · gemessen (SDNN)", count: history.hrv.count, latest: history.hrv.last?.date, topic: .hrv)
+                row("Cardio-Fitness (VO₂max)", kind: "Apple-Schätzung", count: history.vo2max.count, latest: history.vo2max.last?.date, topic: .vo2max)
+                row("Trainingsminuten", kind: "Apple Health", count: history.exerciseMinutes.count, latest: history.exerciseMinutes.last?.date)
             } header: {
                 Text("Gelesen aus Apple Health")
             } footer: {
-                Text("Anzahl Tage bzw. Workouts und letzter Wert. Fehlt etwas, fehlt meist die Freigabe oder die Watch wurde nachts nicht getragen. Geschätzt wird nichts.")
+                Text("Je Datenart: Herkunft, Anzahl Tage bzw. Workouts und wann zuletzt ein Wert kam. „Keine Daten“ heißt: Apple Health liefert nichts – meist fehlt die Freigabe oder die Watch wurde nachts nicht getragen. PlayerPulse selbst schätzt nichts.")
             }
-            Section("Referenzwerte (wirksam)") {
+            Section {
                 LabeledContent("HFmax", value: references.maxHR.map { "\(Int($0.value.rounded())) bpm · \($0.source.title)" } ?? "–")
                 LabeledContent("Ruhepuls", value: references.restingHR.map { "\(Int($0.value.rounded())) bpm · \($0.source.title)" } ?? "–")
                 LabeledContent("Alter", value: references.age.map { "\($0) Jahre" } ?? "–")
+            } header: {
+                Text("Referenzwerte (wirksam)")
+            } footer: {
+                Text("In Klammern die Herkunft: Apple Health oder gemessen = aus deinen Daten; Profil = von dir eingetragen; „220 − Alter“ = Schätzformel, wenn nichts anderes vorliegt.")
             }
             Section {
                 Link(destination: URL(string: "x-apple-health://")!) { Label("Health-App öffnen", systemImage: "arrow.up.forward.app") }
@@ -149,10 +205,19 @@ struct HealthDataView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func row(_ title: String, count: Int, latest: Date?) -> some View {
-        LabeledContent(title) {
-            Text(count == 0 ? "keine Daten" : "\(count) · zuletzt \(latest?.formatted(date: .abbreviated, time: .omitted) ?? "–")")
+    /// Datenart mit Herkunft (gemessen/geschätzt), Anzahl und letztem Wert relativ („vor 3 Tagen“); ⓘ, wo es eine Erklärung gibt.
+    private func row(_ title: String, kind: String, count: Int, latest: Date?, topic: MetricTopic? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(kind).font(.ppFootnote).foregroundStyle(Palette.textSecondary)
+            }
+            Spacer(minLength: Spacing.xs)
+            Text(count == 0 ? "keine Daten" : "\(count) · zuletzt \(latest?.formatted(.relative(presentation: .named)) ?? "–")")
+                .font(.ppSecondary)
+                .multilineTextAlignment(.trailing)
                 .foregroundStyle(count == 0 ? StatusLevel.moderate.color : Palette.textSecondary)
+            if let explanation = topic?.explanation { InfoButton(explanation: explanation) }
         }
     }
 }

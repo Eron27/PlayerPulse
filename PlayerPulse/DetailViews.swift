@@ -77,7 +77,7 @@ struct ReadinessDetailView: View {
                             .foregroundStyle(Palette.textSecondary)
                         Text(today.headline).font(.ppSecondary)
                     } else {
-                        EmptyHint(icon: "hourglass", title: "Noch zu wenig Daten für eine Einschätzung",
+                        EmptyHint(.notEnoughPersonalData, title: "Noch zu wenig Daten für eine Einschätzung",
                                   message: "Es fehlen: \(today.missing.map(\.title).joined(separator: ", ")). Schlaf, Ruhepuls und HRV misst die Apple Watch über Nacht; bewertete Einheiten ergänzen die Belastung.")
                     }
                     Text(ScoreExplanation.disclaimer).font(.ppFootnote).foregroundStyle(Palette.textSecondary)
@@ -220,7 +220,7 @@ struct RecoveryFactorDetailView: View {
                     }
                     .padding(.vertical, 4)
                 } else {
-                    EmptyHint(icon: "hourglass", title: "Heute kein Wert", message: Self.missing(kind))
+                    EmptyHint(.missingToday, title: "Heute kein Wert", message: Self.missing(kind))
                 }
             } footer: {
                 Text(ScoreExplanation.disclaimer)
@@ -249,7 +249,7 @@ struct RecoveryFactorDetailView: View {
                     .chartContainer(.large, label: "\(kind.title) der letzten \(Self.days) Tage")
                     LabeledContent("Tage mit Wert", value: "\(recent.count) von \(Self.days)")
                 } else {
-                    EmptyHint(icon: "chart.xyaxis.line", title: "Nicht genug Daten für einen Verlauf",
+                    EmptyHint(.notEnoughPersonalData, title: "Nicht genug Daten für einen Verlauf",
                               message: "Erst ab \(Self.minimumPoints) Tagen mit Wert in den letzten \(Self.days) Tagen – fehlende Tage werden nicht geschätzt. "
                                   + (kind == .wellness ? "Wellness entsteht nur aus deinen eigenen Einträgen." : "Trage die Watch über Nacht."))
                 }
@@ -289,7 +289,30 @@ struct RecoveryFactorDetailView: View {
         }
         .navigationTitle(kind.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { InfoButton(explanation: Explanations.readiness(nil)) }
+        // Erklärung DIESES Faktors mit deinem Wert, Vergleichswert und üblichem Bereich (Phase 12.5).
+        .toolbar { InfoButton(explanation: Self.topic(kind)?.explanation ?? Explanations.readiness(nil), context: context) }
+    }
+
+    static func topic(_ kind: RecoveryFactor.Kind) -> MetricTopic? {
+        switch kind {
+        case .sleep: .sleep
+        case .restingHR: .restingHR
+        case .hrv: .hrv
+        case .wellness: .wellness
+        case .load: .load
+        case .feel: .rpe
+        }
+    }
+
+    /// Aktueller Wert, Einordnung, Vergleichswert und üblicher Bereich – dieselben Zahlen wie oben, nur für das ⓘ.
+    private var context: MetricContext {
+        let unit = Self.unit(kind).map { " \($0)" } ?? ""
+        let band = Self.band(kind, sessions: sessions, history: history)
+        return MetricContext(
+            value: factor?.value.map { Self.number(kind, $0) + unit + " · " + Self.period(kind, age: factor?.age ?? 0) },
+            status: factor?.summary,
+            usual: factor?.usual.map { "Ø " + Self.number(kind, $0) + unit },
+            range: band.map { "\(Self.number(kind, $0.lowerBound))–\(Self.number(kind, $0.upperBound))\(unit) (90 Tage, 10.–90. Perzentil)" })
     }
 
     static func series(_ kind: RecoveryFactor.Kind, history: HealthHistory, wellness: [WellnessEntry] = []) -> [DayValue] {
@@ -505,7 +528,7 @@ struct LoadDetailView: View {
                 }
             } else {
                 Section {
-                    EmptyHint(icon: "chart.bar", title: "Noch keine Belastung erfasst",
+                    EmptyHint(.noData, title: "Noch keine Belastung erfasst",
                               message: "Fußball-Hauptbelastung ist die Session-RPE: Bewerte nach jeder Einheit, wie anstrengend sie war (RPE × Minuten).")
                 }
             }
@@ -589,7 +612,7 @@ struct SprintDetailView: View {
                     }
                     .padding(.vertical, Spacing.xxs)
                 } else {
-                    EmptyHint(icon: "location.slash", title: "Noch keine GPS-Geschwindigkeit", message: UserMessage.noGPS)
+                    EmptyHint(.noData, title: "Noch keine GPS-Geschwindigkeit", message: UserMessage.noGPS)
                 }
             } footer: {
                 Text("Nur deine eigenen Werte aus der Watch-GPS-Route – keine Profivergleiche.")
@@ -748,7 +771,7 @@ struct FeedbackDetailView: View {
             }
             Section {
                 if rated.isEmpty {
-                    EmptyHint(icon: "hand.raised", title: "Noch keine Bewertungen in 28 Tagen",
+                    EmptyHint(.noData, title: "Noch keine Bewertungen in 28 Tagen",
                               message: "Nach dem Training fragt die Uhr nach deiner Einschätzung. Hier kannst du jede Einheit nachträglich bewerten.")
                 } else {
                     Chart(rated, id: \.id) { session in

@@ -294,25 +294,91 @@ struct FilterChip: View {
     }
 }
 
-/// Einheitlicher leerer Zustand: was fehlt und was als Nächstes zu tun ist.
+/// Warum etwas fehlt (Phase 12.5, E54) – damit „keine Daten“ nie behauptet wird, wenn eigentlich die Freigabe fehlt oder
+/// Health gerade nicht lesbar ist. Jeder Grund hat ein eigenes Symbol und eine kurze Kennzeichnung.
+enum EmptyReason: CaseIterable {
+    /// Noch nie Daten dieser Art.
+    case noData
+    /// Grundsätzlich vorhanden, aber nicht für heute/diese Einheit.
+    case missingToday
+    /// Daten da, aber zu wenig für einen persönlichen Vergleich.
+    case notEnoughPersonalData
+    /// Apple-Health-Freigabe fehlt (oder ist nicht feststellbar).
+    case permission
+    /// Quelle gerade nicht erreichbar (iPhone gesperrt, Health nicht lesbar, Watch nicht verbunden).
+    case sourceUnavailable
+    /// Funktion braucht noch Zeit/Daten zum Aufbau (z. B. erste Wochen).
+    case buildingUp
+
+    var symbol: String {
+        switch self {
+        case .noData: "tray"
+        case .missingToday: "calendar.badge.exclamationmark"
+        case .notEnoughPersonalData: "chart.line.uptrend.xyaxis"
+        case .permission: "lock.shield"
+        case .sourceUnavailable: "exclamationmark.icloud"
+        case .buildingUp: "hourglass"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .noData: "Noch keine Daten"
+        case .missingToday: "Heute fehlt der Wert"
+        case .notEnoughPersonalData: "Noch zu wenig persönliche Daten"
+        case .permission: "Freigabe fehlt"
+        case .sourceUnavailable: "Datenquelle nicht verfügbar"
+        case .buildingUp: "Im Aufbau"
+        }
+    }
+}
+
+/// Einheitlicher leerer Zustand: was fehlt, warum, und was als Nächstes zu tun ist (optional als Aktion).
 struct EmptyHint: View {
     let icon: String
     let title: String
     let message: String
+    var reason: EmptyReason?
+    var action: (title: String, run: () -> Void)?
+
+    init(icon: String, title: String, message: String) {
+        self.icon = icon
+        self.title = title
+        self.message = message
+    }
+
+    /// Mit Grund (Phase 12.5): Symbol und Kennzeichnung kommen vom Grund.
+    init(_ reason: EmptyReason, title: String, message: String, action: (title: String, run: () -> Void)? = nil) {
+        self.icon = reason.symbol
+        self.title = title
+        self.message = message
+        self.reason = reason
+        self.action = action
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: Spacing.s) {
             Image(systemName: icon)
                 .font(.title2)
-                .foregroundStyle(.secondary)
-                .frame(width: 32)
+                .foregroundStyle(Palette.textSecondary)
+                .frame(width: IconSize.large)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                if let reason {
+                    Text(reason.label.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(Palette.textSecondary)
+                }
                 Text(title).font(.subheadline.weight(.semibold))
-                Text(message).font(.caption).foregroundStyle(.secondary)
+                Text(message).font(.caption).foregroundStyle(Palette.textSecondary)
+                if let action {
+                    Button(action.title, action: action.run)
+                        .buttonStyle(.bordered)
+                        .tint(Palette.brand)
+                        .frame(minHeight: TouchTarget.minimum)
+                        .padding(.top, Spacing.xxs)
+                }
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: action == nil ? .combine : .contain)
     }
 }
 
@@ -452,6 +518,8 @@ enum UserMessage {
 /// ⓘ neben einem Wert → Erklärung als Sheet (nie als Textwand im Dashboard).
 struct InfoButton: View {
     let explanation: ScoreExplanation
+    /// Phase 12.5: der aktuelle Wert dazu – erscheint im Sheet unter „Was bedeutet dein Wert?“.
+    var context: MetricContext?
     @State private var showing = false
 
     var body: some View {
@@ -466,7 +534,7 @@ struct InfoButton: View {
         .accessibilityLabel("Erklärung: \(explanation.title)")
         .sheet(isPresented: $showing) {
             NavigationStack {
-                ExplanationView(explanation: explanation)
+                ExplanationView(explanation: explanation, context: context)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) { Button("Fertig") { showing = false } }
                     }
@@ -476,43 +544,62 @@ struct InfoButton: View {
     }
 }
 
-/// Eine Erklärung vollständig: Bedeutung, Berechnung, Daten, Einordnung, Einflüsse, Grenzen, Quellen.
+/// Eine Erklärung vollständig (Phase 12.5, E54) – immer dieselben Fragen in derselben Reihenfolge: Was ist das? · Was bedeutet
+/// dein Wert? · Vergleich mit deinem Verlauf · Wie gemessen/berechnet? · Wofür nutzt PlayerPulse es? · Wie zuverlässig? ·
+/// Was lässt sich nicht ableiten? Fehlt ein Teil, fällt sein Abschnitt weg – nichts wird ergänzt.
 struct ExplanationView: View {
     let explanation: ScoreExplanation
+    var context: MetricContext?
 
     var body: some View {
         List {
-            Section {
+            Section("Was ist das?") {
                 Text(explanation.meaning)
-            } footer: {
-                Text(ScoreExplanation.disclaimer)
             }
-            Section("Wie wird er berechnet?") { Text(explanation.calculation).font(.subheadline) }
-            if !explanation.used.isEmpty || !explanation.dataSources.isEmpty {
-                Section("Welche Daten?") {
-                    ForEach(explanation.used + explanation.dataSources, id: \.self) { Text($0).font(.subheadline) }
+            if let context, context.value != nil || context.status != nil {
+                Section("Was bedeutet dein Wert?") {
+                    if let value = context.value { LabeledContent("Dein Wert", value: value) }
+                    if let status = context.status { LabeledContent("Einordnung", value: status) }
                 }
+            }
+            Section("Vergleich mit deinem Verlauf") {
+                if let usual = context?.usual { LabeledContent("Dein Vergleichswert", value: usual) }
+                if let range = context?.range { LabeledContent("Dein üblicher Bereich", value: range) }
+                Text(explanation.fluctuation).font(.subheadline)
+            }
+            Section("Wie wird er gemessen bzw. berechnet?") {
+                Text(explanation.calculation).font(.subheadline)
+                ForEach(explanation.used + explanation.dataSources, id: \.self) { Label($0, systemImage: "tray.full").font(.subheadline) }
             }
             if !explanation.missing.isEmpty {
                 Section("Fehlt gerade") {
                     ForEach(explanation.missing, id: \.self) { Text($0).font(.subheadline) }
                 }
             }
-            Section("Einordnung") { Text(explanation.fluctuation).font(.subheadline) }
+            if let usage = explanation.usage {
+                Section("Wofür nutzt PlayerPulse das?") { Text(usage).font(.subheadline) }
+            }
             if !explanation.influences.isEmpty {
-                Section("Was beeinflusst ihn?") {
+                Section("Was beeinflusst den Wert?") {
                     ForEach(explanation.influences, id: \.self) { Text($0).font(.subheadline) }
                 }
             }
-            Section("Grenzen") {
+            if let reliability = explanation.reliability {
+                Section("Wie zuverlässig ist das?") { Text(reliability).font(.subheadline) }
+            }
+            Section {
                 ForEach(explanation.limitations, id: \.self) { Text($0).font(.subheadline) }
+            } header: {
+                Text("Was lässt sich daraus nicht ableiten?")
+            } footer: {
+                Text(ScoreExplanation.disclaimer)
             }
             if !explanation.references.isEmpty {
                 Section("Wissenschaftliche Grundlage") {
                     ForEach(explanation.references, id: \.citation) { reference in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(reference.supports).font(.subheadline)
-                            Text(reference.citation).font(.caption).foregroundStyle(.secondary)
+                            Text(reference.citation).font(.caption).foregroundStyle(Palette.textSecondary)
                         }
                     }
                 }

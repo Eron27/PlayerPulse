@@ -21,4 +21,22 @@ nonisolated struct ScoreExplanation: Equatable, Sendable {
     let fluctuation: String
     let references: [Reference]
     let limitations: [String]
+    /// Phase 12.5 (E54): Wofür nutzt PlayerPulse den Wert? nil = (noch) nicht beschrieben.
+    var usage: String? = nil
+    /// Phase 12.5: Wie zuverlässig ist die Messung? nil = nicht beschrieben (dann nur „Grenzen“).
+    var reliability: String? = nil
+}
+
+/// Der aktuelle Wert zu einer Erklärung (Phase 12.5) – nur Anzeige bereits vorhandener Werte, nichts neu berechnet.
+nonisolated struct MetricContext: Equatable, Sendable {
+    /// z. B. „6,1 h · letzte Nacht“
+    var value: String?
+    /// Bewertung aus der bestehenden Logik, z. B. „etwas kurz“.
+    var status: String?
+    /// Persönlicher Vergleich, z. B. „Ø 7,3 h“.
+    var usual: String?
+    /// Üblicher Bereich, z. B. „6,7–7,9 h (90 Tage, 10.–90. Perzentil)“.
+    var range: String?
+
+    var isEmpty: Bool { value == nil && status == nil && usual == nil && range == nil }
 }

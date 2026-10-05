@@ -164,7 +164,7 @@ struct SessionDetailView: View {
     private var heartRateSection: some View {
         Section {
             if session.heartRate == nil {
-                EmptyHint(icon: "heart.slash", title: "Keine HF-Messung", message: "Diese Einheit hat keine Herzfrequenz.")
+                EmptyHint(.noData, title: "Keine HF-Messung", message: "Diese Einheit hat keine Herzfrequenz – z. B. ohne Uhr aufgezeichnet.")
             } else {
                 StatRow {
                     Stat(label: "Ø HF", value: Format.bpm(session.heartRate?.average))
@@ -174,7 +174,13 @@ struct SessionDetailView: View {
                 zones(maxHR)
             }
         } header: {
-            Label("Herzfrequenz", systemImage: "heart.fill").foregroundStyle(MetricKind.heartRate.color)
+            HStack {
+                Label("Herzfrequenz", systemImage: "heart.fill").foregroundStyle(MetricKind.heartRate.color)
+                Spacer()
+                if let zones = MetricTopic.heartRateZones.explanation {
+                    InfoButton(explanation: zones, context: maxHR.map { MetricContext(value: "HFmax \(Int($0.value.rounded())) bpm · \($0.source.title)") })
+                }
+            }
         } footer: {
             if let maxHR, session.heartRate != nil {
                 Text("Zonen nach Anteil an HFmax \(Int(maxHR.value.rounded())) bpm (\(maxHR.source.title)): Z1 ab 50 %, Z2 60 %, Z3 70 %, Z4 80 %, Z5 90 %. Lücken über 60 s zählen nicht.")
@@ -186,7 +192,7 @@ struct SessionDetailView: View {
     private var loadSection: some View {
         Section {
             if session.load(.sessionRPE) == nil && session.heartRate?.load == nil && session.minutes == nil {
-                EmptyHint(icon: "chart.bar", title: "Keine Belastung erfasst",
+                EmptyHint(.noData, title: "Keine Belastung erfasst",
                           message: session.rating == nil ? "Weder Bewertung noch HF oder Dauer." : "RPE \(session.rating?.rpe ?? 0)/10 – ohne Dauer keine Session-RPE.")
             } else {
                 StatRow {
@@ -253,17 +259,17 @@ struct SessionDetailView: View {
             if let heartRates {
                 let durations = HeartRateZone.durations(samples: heartRates, maxHR: reference.value)
                 if durations.allSatisfy({ $0 == 0 }) {
-                    EmptyHint(icon: "heart.text.square", title: "Keine Zonen", message: "Keine HF-Werte in Apple Health für diese Einheit.")
+                    EmptyHint(.noData, title: "Keine Zonen", message: "Keine HF-Werte in Apple Health für diese Einheit.")
                 } else {
                     ZoneShareBar(durations: durations)
                 }
             } else if unreadable {
-                Text(UserMessage.healthLocked).foregroundStyle(Palette.textSecondary)
+                EmptyHint(.sourceUnavailable, title: "Apple Health gerade nicht lesbar", message: UserMessage.healthLocked)
             } else {
                 LoadingState(text: "Lade Herzfrequenz …")
             }
         } else {
-            EmptyHint(icon: "person.crop.circle.badge.questionmark", title: "Keine Zonen",
+            EmptyHint(.notEnoughPersonalData, title: "Keine Zonen",
                       message: "HFmax fehlt – Geburtsdatum in Apple Health oder im Profil eintragen.")
         }
     }
@@ -272,7 +278,7 @@ struct SessionDetailView: View {
     private var gps: some View {
         if let route {
             if route.isEmpty {
-                EmptyHint(icon: "location.slash", title: "Keine GPS-Route", message: UserMessage.noGPS)
+                EmptyHint(.noData, title: "Keine GPS-Route", message: UserMessage.noGPS)
             } else {
                 let stats = DeviceCheck.RouteStats(samples: route)
                 let report = best.flatMap { session.kind.isFootball ? SprintReport(session: session, samples: route, best: $0) : nil }
@@ -307,7 +313,7 @@ struct SessionDetailView: View {
                 }
             }
         } else if unreadable {
-            Text(UserMessage.healthLocked).foregroundStyle(Palette.textSecondary)
+            EmptyHint(.sourceUnavailable, title: "Apple Health gerade nicht lesbar", message: UserMessage.healthLocked)
         } else {
             LoadingState(text: "Lade GPS-Route …")
         }

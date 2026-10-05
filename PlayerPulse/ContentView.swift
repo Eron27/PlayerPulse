@@ -75,13 +75,11 @@ struct DataContainer<Content: View>: View {
     var body: some View {
         // Trainings nicht lesbar, aber Health-Historie da (Schlaf, Herzwerte, Workouts): trotzdem anzeigen.
         if let error = store.errorMessage, health.history.isEmpty {
-            ContentUnavailableView {
-                Label("Apple Health nicht lesbar", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(UserMessage.health(error))
-            } actions: {
-                Button("Erneut versuchen") { Task { await store.observe() } }
-                Link("Health-App öffnen", destination: URL(string: "x-apple-health://")!)
+            // Phase 12.5: eigener Grund „Datenquelle nicht verfügbar“ – nicht „keine Daten“.
+            CenteredEmptyState {
+                EmptyHint(.sourceUnavailable, title: "Apple Health nicht lesbar", message: UserMessage.health(error),
+                          action: ("Erneut versuchen", { Task { await store.observe() } }))
+                Link("Health-App öffnen", destination: URL(string: "x-apple-health://")!).frame(minHeight: TouchTarget.minimum)
             }
         } else {
             switch DataState.of(trainingsLoaded: store.isLoaded || store.errorMessage != nil, hasTrainings: !store.trainings.isEmpty, historyLoaded: health.isLoaded,
@@ -89,11 +87,12 @@ struct DataContainer<Content: View>: View {
             case .loading:
                 LoadingState(text: "Lade Apple-Health-Daten …")
             case .empty:
-                ContentUnavailableView(
-                    "Noch keine Daten",
-                    systemImage: "heart.text.square",
-                    description: Text("PlayerPulse nutzt deine Apple-Health-Daten: Workouts, Schlaf, Ruhepuls, HRV. Starte ein Training mit „Fußball starten“ auf der Apple Watch – oder erlaube in der Health-App unter Apps › PlayerPulse den Lesezugriff.")
-                )
+                // Apple verrät nicht, ob Lesen erlaubt ist – deshalb beide Möglichkeiten offen benennen.
+                CenteredEmptyState {
+                    EmptyHint(.noData, title: "Noch keine Daten – oder keine Freigabe",
+                              message: "PlayerPulse nutzt deine Apple-Health-Daten: Workouts, Schlaf, Ruhepuls, HRV. Starte ein Training mit „Fußball starten“ auf der Apple Watch – oder erlaube in der Health-App unter Profil › Apps › PlayerPulse den Lesezugriff.")
+                    Link("Health-App öffnen", destination: URL(string: "x-apple-health://")!).frame(minHeight: TouchTarget.minimum)
+                }
             case .ready:
                 content
             }
@@ -103,4 +102,19 @@ struct DataContainer<Content: View>: View {
 
 #Preview {
     ContentView()
+}
+
+/// Leerzustand einer ganzen Seite (Phase 12.5) – `EmptyHint` mittig mit Rand, statt einer zweiten Leerzustands-Komponente.
+struct CenteredEmptyState<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.s) { content }
+                .padding(Spacing.l)
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity, minHeight: 320)
+        }
+        .background(Palette.background)
+    }
 }
