@@ -21,7 +21,10 @@ struct PlayerPulse_Watch_AppApp: App {
         }
         // Gescheiterte Übertragungen beim nächsten Öffnen erneut versuchen – ohne Endlosschleife bei Dauerfehlern.
         .onChange(of: scenePhase) {
-            if scenePhase == .active { Outboxes.resendPending() }
+            if scenePhase == .active {
+                Outboxes.resendPending()
+                MotionOutbox.resendPending()
+            }
         }
     }
 }
@@ -45,6 +48,7 @@ final class AppDelegate: NSObject, WKApplicationDelegate, WCSessionDelegate {
         let context = session.receivedApplicationContext
         Task { @MainActor in
             Outboxes.resendPending()
+            MotionOutbox.resendPending()
             WorkoutManager.shared.apply(context)
         }
     }
@@ -56,7 +60,10 @@ final class AppDelegate: NSObject, WKApplicationDelegate, WCSessionDelegate {
 
     /// Sensor-Prototyp: übertragene Messdatei aus dem Temp-Ordner entfernen (bei Fehler bleibt sie, System versucht erneut).
     nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
-        if error == nil { try? FileManager.default.removeItem(at: fileTransfer.file.fileURL) }
+        guard fileTransfer.file.metadata?[MotionRecording.transferKey] as? Bool == true else { return }
+        // Über den Dateinamen – der Pfad im Transfer kann vom eigenen abweichen (Kopie des Systems).
+        let name = fileTransfer.file.fileURL.lastPathComponent, success = error == nil
+        Task { @MainActor in MotionOutbox.finished(name, success: success) }
     }
 
     nonisolated func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer, error: Error?) {

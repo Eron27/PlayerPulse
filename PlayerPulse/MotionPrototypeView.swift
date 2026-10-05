@@ -1,10 +1,24 @@
+import Charts
 import OSLog
 import SwiftUI
 
-/// Sensor-Prototyp (E41): Dateien der Watch-Messungen in Caches – verwerfbar, kein Store, keine Auswertung außerhalb des
-/// Gerätetests. Zum Teilen (Analyse am Rechner) und zum A/B-Vergleich von Akku, CPU und Datenqualität.
+/// Sensor-Prototyp (E41): Dateien der Watch-Messungen in Application Support (Phase 11: nicht mehr Caches – den Ordner darf
+/// iOS leeren, die Validierung braucht Einheit A über Wochen). Kein Store, keine Auswertung außerhalb des Gerätetests.
 nonisolated enum MotionPrototypeFiles {
-    static var folder: URL { .cachesDirectory.appending(path: "MotionPrototype") }
+    static var folder: URL { .applicationSupportDirectory.appending(path: "MotionPrototype") }
+    /// Bis Phase 10 hier – wird beim Lesen übernommen.
+    static var legacyFolder: URL { .cachesDirectory.appending(path: "MotionPrototype") }
+
+    /// Alte Dateien aus Caches übernehmen; gleichnamige im neuen Ordner haben Vorrang (identische Messung).
+    static func migrate(from legacy: URL = legacyFolder, to folder: URL = folder) {
+        let manager = FileManager.default
+        guard let urls = try? manager.contentsOfDirectory(at: legacy, includingPropertiesForKeys: nil), !urls.isEmpty else { return }
+        try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        for url in urls {
+            let target = folder.appending(path: url.lastPathComponent)
+            if manager.fileExists(atPath: target.path) { try? manager.removeItem(at: url) } else { try? manager.moveItem(at: url, to: target) }
+        }
+    }
 
     /// Muss synchron laufen: WatchConnectivity löscht die Datei nach der Rückkehr des Delegates.
     static func receive(_ url: URL, into folder: URL = folder) {
@@ -23,7 +37,8 @@ nonisolated enum MotionPrototypeFiles {
     }
 
     /// Neueste zuerst; unlesbare Dateien fallen weg.
-    static func all(in folder: URL = folder) -> [(url: URL, recording: MotionRecording)] {
+    static func all(in folder: URL = folder, legacy: URL = legacyFolder) -> [(url: URL, recording: MotionRecording)] {
+        migrate(from: legacy, to: folder)
         let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return urls.compactMap { url in
             (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(MotionRecording.self, from: $0) }.map { (url, $0) }
@@ -40,6 +55,11 @@ struct MotionPrototypeSection: View {
             if files.isEmpty {
                 Text("Noch keine Messung. Auf der Watch unter „Sensor-Prototyp“ A oder B wählen und eine Einheit aufzeichnen.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            NavigationLink {
+                SensorValidationView()
+            } label: {
+                Label("Sensor-Validierung: zwei Einheiten vergleichen", systemImage: "rectangle.split.2x1")
             }
             ForEach(MotionPrototypeMode.allCases.filter { $0 != .off }, id: \.self) { mode in
                 let values = files.compactMap { $0.recording.mode == mode ? $0.recording.batteryPerHour : nil }
@@ -87,5 +107,100 @@ struct MotionPrototypeSection: View {
 
     private static func decimal(_ value: Double, digits: Int = 1) -> String {
         value.formatted(.number.precision(.fractionLength(digits)))
+    }
+}
+
+/// Sensor-Validierung (E41): Einheit A und B mit denselben Kennzahlen nebeneinander – Unterschiede ohne Wertung, keine
+/// PlayerPulse-Metrik. Jede Messung bleibt eine eigene Datei; nichts wird überschrieben.
+struct SensorValidationView: View {
+    @State private var files: [(url: URL, recording: MotionRecording)] = []
+    @State private var unitA: UUID?
+    @State private var unitB: UUID?
+
+    /// Nur Modus-B-Messungen mit Bewegungsdaten, mindestens 10 min (Funktionstests fallen weg).
+    private static func candidates(_ files: [(url: URL, recording: MotionRecording)]) -> [MotionRecording] {
+        files.map(\.recording).filter { $0.mode == .motion && $0.motion != nil && ($0.duration ?? 0) >= 600 }
+            .sorted { $0.start < $1.start }
+    }
+
+    var body: some View {
+        let candidates = Self.candidates(files)
+        let a = candidates.first { $0.id == unitA }
+        let b = candidates.first { $0.id == unitB }
+        let metricsA = a.flatMap(SensorValidation.metrics)
+        let metricsB = b.flatMap(SensorValidation.metrics)
+        List {
+            Section {
+                Picker("Einheit A", selection: $unitA) {
+                    ForEach(candidates) { Text(Self.title($0)).tag(UUID?.some($0.id)) }
+                }
+                Picker("Einheit B", selection: $unitB) {
+                    Text("–").tag(UUID?.none)
+                    ForEach(candidates.filter { $0.id != unitA }) { Text(Self.title($0)).tag(UUID?.some($0.id)) }
+                }
+            } footer: {
+                Text("Modus-B-Messungen ab 10 min. Standard: A = erste Messung, B = neueste. Nur Unterschiede – keine Bewertung „gut/schlecht“.")
+            }
+            if let metricsA {
+                Section("Kennzahlen") {
+                    ForEach(SensorValidation.rows(metricsA, metricsB), id: \.label) { row in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.label).font(.subheadline)
+                            HStack {
+                                Text("A \(row.a)").monospacedDigit()
+                                if metricsB != nil {
+                                    Text("B \(row.b)").monospacedDigit()
+                                    Spacer()
+                                    Text("Δ \(row.difference)").monospacedDigit().foregroundStyle(.secondary)
+                                }
+                            }
+                            .font(.caption)
+                        }
+                    }
+                }
+                Section {
+                    Chart {
+                        ForEach(metricsA.minutes, id: \.minute) { minute in
+                            LineMark(x: .value("Minute", minute.minute), y: .value("g", minute.intensity), series: .value("Einheit", "A"))
+                                .foregroundStyle(by: .value("Einheit", "A"))
+                        }
+                        if let metricsB {
+                            ForEach(metricsB.minutes, id: \.minute) { minute in
+                                LineMark(x: .value("Minute", minute.minute), y: .value("g", minute.intensity), series: .value("Einheit", "B"))
+                                    .foregroundStyle(by: .value("Einheit", "B"))
+                            }
+                        }
+                    }
+                    .chartContainer(.large, label: "Bewegungsintensität pro Minute, Einheit A und B")
+                } header: {
+                    Text("Kandidat: Bewegungsintensität pro Minute")
+                } footer: {
+                    Text("Ø Beschleunigung ohne Schwerkraft je Minute (Handgelenk). Pausen fallen weg, wenn die Messung sie kennt.")
+                }
+                Section {
+                    ShareLink(item: SensorValidation.report((a.map(Self.title) ?? "A", metricsA), metricsB.map { (b.map(Self.title) ?? "B", $0) })) {
+                        Label("Bericht teilen", systemImage: "square.and.arrow.up")
+                    }
+                } footer: {
+                    Text("Validierungsparameter (vorläufig, aus der Auswertung vom 01.10.): Niedrigbewegung < \(SensorValidation.Parameter.lowMotion.formatted()) g, keine GPS-Bewegung < \(SensorValidation.Parameter.stillSpeed.formatted()) m/s, Spitze ≥ P99 der eigenen Einheit. Sprint, Antritt, Abbremsen, Richtungswechsel, Schuss, Zweikampf und Sprung werden nicht erkannt.")
+                }
+            } else {
+                Section {
+                    Text("Noch keine Modus-B-Messung ab 10 min.").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("Sensor-Validierung")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            files = MotionPrototypeFiles.all()
+            let candidates = Self.candidates(files)
+            if unitA == nil { unitA = candidates.first?.id }
+            if unitB == nil { unitB = candidates.last.flatMap { $0.id == unitA ? nil : $0.id } }
+        }
+    }
+
+    private static func title(_ recording: MotionRecording) -> String {
+        "\(recording.start.formatted(date: .abbreviated, time: .shortened)) · \(Int(((recording.duration ?? 0) / 60).rounded())) min"
     }
 }

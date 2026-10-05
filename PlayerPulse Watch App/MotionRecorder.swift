@@ -97,8 +97,11 @@ final class MotionRecorder {
     }
 
     /// Stoppt die Sensoren, schließt die Aufzeichnung ab und überträgt sie ans iPhone. Liefert sie für die Zusammenfassung.
-    func end(workoutID: UUID?) -> MotionRecording? {
+    /// `pauses` = Workout-Pausen (auch eine noch offene bis jetzt) – für die Validierung, damit Pausen nicht als Ruhe zählen.
+    /// `endDate` = echtes Workout-Ende – nicht „jetzt“ nach dem Speichern, sonst zählt die Speicherzeit mit.
+    func end(workoutID: UUID?, pauses: [DateInterval] = [], endDate: Date = .now) -> MotionRecording? {
         guard var recording else { return nil }
+        recording.pauses = MotionRecording.Pause.from(pauses, workoutStart: recording.start, now: endDate)
         self.recording = nil
         if manager.isDeviceMotionActive { manager.stopDeviceMotionUpdates() }
         let buffer = buffer
@@ -109,11 +112,11 @@ final class MotionRecorder {
         }
         buffer.aggregator = nil
         let device = WKInterfaceDevice.current()
-        recording.end = .now
+        recording.end = max(endDate, recording.start)
         recording.workoutID = workoutID
         recording.batteryEnd = device.batteryLevel >= 0 ? Double(device.batteryLevel) : nil
         recording.cpuSeconds = cpuStart.map { Self.cpuTime() - $0 }
-        Self.transfer(recording)
+        MotionOutbox.send(recording)
         return recording
     }
 
@@ -124,15 +127,79 @@ final class MotionRecorder {
         func seconds(_ time: timeval) -> Double { Double(time.tv_sec) + Double(time.tv_usec) / 1_000_000 }
         return seconds(usage.ru_utime) + seconds(usage.ru_stime)
     }
+}
 
-    /// Als Datei per WatchConnectivity – kommt auch an, wenn das iPhone gerade nicht erreichbar ist.
-    private static func transfer(_ recording: MotionRecording) {
-        let url = FileManager.default.temporaryDirectory.appending(path: "motion-\(recording.id.uuidString).json")
+/// Ausgang der Messdateien (Phase 11): Dateien liegen in Application Support (nicht tmp – das räumt das System), werden
+/// per WatchConnectivity gesendet, nach bestätigter Übertragung gelöscht und sonst beim Aktivieren erneut versucht
+/// (`MotionTransferPlan`). Nichts davon berührt Health, Auswertungen oder Scores.
+enum MotionOutbox {
+    static var folder: URL { .applicationSupportDirectory.appending(path: "MotionOutbox") }
+    private static let attemptsKey = "motionOutboxAttempts"
+    private static let confirmedKey = "motionOutboxConfirmed"
+
+    static func send(_ recording: MotionRecording) {
         do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appending(path: "motion-\(recording.id.uuidString).json")
             try JSONEncoder().encode(recording).write(to: url, options: .atomic)
-            WCSession.default.transferFile(url, metadata: [MotionRecording.transferKey: true])
+            // Ohne aktive Verbindung zählt das nicht als Versuch – resendPending sendet dann mit vollen 3 Versuchen.
+            var attempts = UserDefaults.standard.dictionary(forKey: attemptsKey) as? [String: Int] ?? [:]
+            attempts[url.lastPathComponent] = transfer(url) ? 1 : 0
+            UserDefaults.standard.set(attempts, forKey: attemptsKey)
         } catch {
-            Log.sync.error("Sensor-Prototyp nicht übertragen: \(error.localizedDescription, privacy: .public)")
+            Log.sync.error("Sensor-Prototyp nicht gesichert: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// Ergebnis einer Übertragung (Delegate). Erfolg → bestätigt und gelöscht; Fehler → beim nächsten Aktivieren erneut.
+    static func finished(_ name: String, success: Bool) {
+        guard success else {
+            Log.sync.notice("Sensor-Prototyp-Übertragung gescheitert: \(name, privacy: .public) – erneuter Versuch beim nächsten Öffnen")
+            return
+        }
+        var confirmed = Set(UserDefaults.standard.stringArray(forKey: confirmedKey) ?? [])
+        confirmed.insert(name)
+        UserDefaults.standard.set(Array(confirmed), forKey: confirmedKey)
+        try? FileManager.default.removeItem(at: folder.appending(path: name))
+    }
+
+    /// Beim Aktivieren: alte tmp-Dateien übernehmen, dann je Datei behalten, erneut senden oder aufräumen.
+    static func resendPending(now: Date = .now) {
+        guard WCSession.default.activationState == .activated else { return }
+        let manager = FileManager.default
+        try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Bis Phase 10 lagen die Dateien in tmp – übernehmen statt verlieren.
+        for legacy in (try? manager.contentsOfDirectory(at: manager.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+        where legacy.lastPathComponent.hasPrefix("motion-") && legacy.pathExtension == "json" {
+            let target = folder.appending(path: legacy.lastPathComponent)
+            if manager.fileExists(atPath: target.path) { try? manager.removeItem(at: legacy) } else { try? manager.moveItem(at: legacy, to: target) }
+        }
+        let outstanding = Set(WCSession.default.outstandingFileTransfers.map(\.file.fileURL.lastPathComponent))
+        let confirmed = Set(UserDefaults.standard.stringArray(forKey: confirmedKey) ?? [])
+        var attempts = UserDefaults.standard.dictionary(forKey: attemptsKey) as? [String: Int] ?? [:]
+        let files = (try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        for url in files where url.pathExtension == "json" {
+            let name = url.lastPathComponent
+            let created = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? now
+            switch MotionTransferPlan.action(age: now.timeIntervalSince(created), outstanding: outstanding.contains(name),
+                                             confirmed: confirmed.contains(name), attempts: attempts[name] ?? 1) {
+            case .keep: break
+            case .delete: try? manager.removeItem(at: url)
+            case .resend:
+                if transfer(url) { attempts[name] = (attempts[name] ?? 1) + 1 }
+            }
+        }
+        // Buchführung nur für Dateien, die es noch gibt.
+        let remaining = Set(((try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).map(\.lastPathComponent))
+        UserDefaults.standard.set(attempts.filter { remaining.contains($0.key) }, forKey: attemptsKey)
+        UserDefaults.standard.set(Array(confirmed.intersection(remaining)), forKey: confirmedKey)
+    }
+
+    /// true = an WatchConnectivity übergeben; ohne aktive Verbindung später über resendPending.
+    @discardableResult
+    private static func transfer(_ url: URL) -> Bool {
+        guard WCSession.default.activationState == .activated else { return false }
+        WCSession.default.transferFile(url, metadata: [MotionRecording.transferKey: true])
+        return true
     }
 }

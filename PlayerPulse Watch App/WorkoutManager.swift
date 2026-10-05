@@ -448,7 +448,9 @@ final class WorkoutManager: NSObject {
                 submax: test == SubmaxProtocol.id
                     ? SubmaxAnalysis.analyze(samples: (stored.isEmpty ? samples : stored).map { ($0.date, $0.bpm) }, start: builder.startDate ?? date)
                     : nil,
-                motion: motion.end(workoutID: workout?.uuid)
+                motion: motion.end(workoutID: workout?.uuid,
+                                   pauses: pauses + [pausedAt.map { DateInterval(start: $0, end: max($0, date)) }].compactMap { $0 },
+                                   endDate: date)
             )
             // Timeline an die Einheit hängen (Workout-UUID) und wie die RPE über den Ausgang ans iPhone.
             if let timeline, let workoutID = workout?.uuid {

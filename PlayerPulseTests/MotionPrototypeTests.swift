@@ -406,8 +406,8 @@ private extension MotionSummary {
     }
 
     @Test func allSkipsBrokenFilesAndSortsNewestFirst() throws {
-        let folder = Self.temporaryFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = Self.temporaryFolder(), legacy = Self.temporaryFolder()
+        defer { [folder, legacy].forEach { try? FileManager.default.removeItem(at: $0) } }
         let recordings = [0.0, 3600, -3600].map { MotionRecording(id: UUID(), mode: .motion, start: t0.addingTimeInterval($0)) }
         for recording in recordings {
             try Self.write(JSONEncoder().encode(recording), to: folder.appending(path: "motion-\(recording.id.uuidString).json"))
@@ -417,13 +417,14 @@ private extension MotionSummary {
         try Self.write(Data(#"{"a":1}"#.utf8), to: folder.appending(path: "other.json"))
         try FileManager.default.createDirectory(at: folder.appending(path: "sub"), withIntermediateDirectories: true)
 
-        let all = MotionPrototypeFiles.all(in: folder)
+        // Eigener (leerer) Legacy-Ordner: sonst würde der echte Caches-Ordner des Test-Hosts hierher migriert.
+        let all = MotionPrototypeFiles.all(in: folder, legacy: legacy)
 
         #expect(all.map(\.recording) == [recordings[1], recordings[0], recordings[2]])
         #expect(all.map(\.url.lastPathComponent) == [1, 0, 2].map { "motion-\(recordings[$0].id.uuidString).json" })
     }
 
     @Test func allOnMissingFolderIsEmpty() {
-        #expect(MotionPrototypeFiles.all(in: Self.temporaryFolder()).isEmpty)
+        #expect(MotionPrototypeFiles.all(in: Self.temporaryFolder(), legacy: Self.temporaryFolder()).isEmpty)
     }
 }

@@ -166,6 +166,23 @@ nonisolated struct MotionRecording: Codable, Equatable, Identifiable, Sendable {
     /// GPS-Tempo (m/s, mit Geschwindigkeitsgenauigkeit ≤ 2 m/s) und HF je Sekunde – nur zum Vergleich.
     var speeds: [Point] = []
     var heartRates: [Point] = []
+    /// Workout-Pausen in Sekunden seit Workout-Start (halboffen [start, end)); nil = unbekannt (Dateien vor dem
+    /// Validierungsschritt). In Pausen läuft die Bewegungsmessung weiter, GPS nicht – die Auswertung lässt sie weg.
+    var pauses: [Pause]?
+
+    struct Pause: Codable, Equatable, Sendable {
+        let start: Int
+        let end: Int
+
+        /// Workout-Pausen → Sekunden seit Workout-Start, nach außen gerundet; vor dem Start beschnitten, leere fallen weg.
+        static func from(_ intervals: [DateInterval], workoutStart: Date, now: Date = .now) -> [Pause] {
+            intervals.compactMap { pause in
+                let start = max(0, Int(pause.start.timeIntervalSince(workoutStart).rounded(.down)))
+                let end = Int(min(pause.end, now).timeIntervalSince(workoutStart).rounded(.up))
+                return end > start ? Pause(start: start, end: end) : nil
+            }
+        }
+    }
 
     /// Metadaten-Schlüssel der WatchConnectivity-Datei.
     static let transferKey = "motionPrototype"
@@ -223,5 +240,24 @@ nonisolated enum MotionComparison {
             guard let before = speed[second - 1] else { return nil }
             return (item.meanAcceleration, abs(now - before))
         }
+    }
+}
+
+/// Ausgang der Messdateien auf der Watch (Phase 11): Was passiert mit einer Datei, die noch im Ausgang liegt?
+/// Bestätigt → löschen; unterwegs → behalten; sonst bis zu 3 Versuche erneut senden (das iPhone ersetzt gleichnamige
+/// Dateien, doppelt ankommen schadet nicht); nach 14 Tagen ohne Bestätigung aufräumen – nie unbegrenzt Speicher belegen.
+nonisolated enum MotionTransferPlan {
+    enum Action: Equatable, Sendable {
+        case keep, resend, delete
+    }
+
+    static let maxAttempts = 3
+    static let maxAge: TimeInterval = 14 * 86400
+
+    static func action(age: TimeInterval, outstanding: Bool, confirmed: Bool, attempts: Int) -> Action {
+        if confirmed { return .delete }
+        if outstanding { return .keep }
+        if age > maxAge { return .delete }
+        return attempts < maxAttempts ? .resend : .keep
     }
 }
