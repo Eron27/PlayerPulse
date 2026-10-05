@@ -124,14 +124,16 @@ struct Stat: View {
     let label: String
     let value: String
     var highlight = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
+            // Große Schrift: umbrechen statt verkleinern – keine unlesbaren Mini-Zahlen (Phase 11.2).
             Text(value)
                 .font(.headline.monospacedDigit())
                 .foregroundStyle(highlight ? .green : .primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.7)
             Text(label)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -142,6 +144,20 @@ struct Stat: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(value)
+    }
+}
+
+/// Mehrere Kennzahlen (`Stat`) nebeneinander – bei Bedienungshilfe-Schriftgrößen untereinander, damit nichts abgeschnitten
+/// oder unlesbar klein wird. Ersetzt Grid/GridRow für Kennzahlzeilen (Phase 11.2).
+struct StatRow<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        layout { content }
     }
 }
 

@@ -92,6 +92,15 @@ struct WatchStartTapDelayTests {
     }
 }
 
+/// Phase 11.2: RPE-Sperre ab dem bestätigten Beenden (ausführlich in PlayerPulseTests).
+struct WatchRatingLockTests {
+    @Test func lockCountsFromEndNotFromAppearance() {
+        #expect(RatingLock.remaining(endRequested: at(0), shown: at(0), now: at(0)) == RatingLock.duration)
+        #expect(RatingLock.remaining(endRequested: at(0), shown: at(2), now: at(2)) == 0)
+        #expect(RatingLock.remaining(endRequested: nil, shown: at(2), now: at(2)) == RatingLock.duration)
+    }
+}
+
 // MARK: - WorkoutManager ohne HealthKit-Session
 
 @MainActor
@@ -112,6 +121,7 @@ struct WatchWorkoutManagerControlsTests {
         #expect(!manager.finishGate.started)
         #expect(!manager.displayedPaused)
         #expect(manager.notice == nil)
+        #expect(manager.endRequestedAt == nil)
     }
 
     /// Kein Workout: Pause, Beenden und Abpfiff laufen ins Leere – kein Zustand, keine Timeline.
@@ -124,6 +134,7 @@ struct WatchWorkoutManagerControlsTests {
         #expect(isIdle(manager.phase))
         #expect(manager.controls == WorkoutControls())
         #expect(manager.timeline == nil)
+        #expect(manager.endRequestedAt == nil) // Beenden ohne Workout setzt keinen Zeitpunkt
     }
 
     /// Doppeltipp aus dem Startmenü: Der zweite Tipp (sofort) überspringt den Countdown nicht. Pause/Beenden wirken im

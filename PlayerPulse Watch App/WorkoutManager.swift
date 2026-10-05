@@ -51,6 +51,8 @@ final class WorkoutManager: NSObject {
     /// Angeforderte vs. bestätigte Pause und laufendes Beenden (E46) – ein Tipp wirkt sofort, ein zweiter macht nichts rückgängig.
     private(set) var controls = WorkoutControls()
     private(set) var finishGate = FinishGate()
+    /// Zeitpunkt des bestätigten Beendens – die RPE-Sperre zählt ab hier (`RatingLock`); nil = Ende durch das System.
+    private(set) var endRequestedAt: Date?
     /// Laufender Start-Countdown (E42).
     private(set) var countdown: StartCountdown?
     private var countdownTimer: Timer?
@@ -164,7 +166,7 @@ final class WorkoutManager: NSObject {
         UserDefaults.standard.set(type.rawValue, forKey: PlayerPulseMetadata.sessionType)
         heartRate = 0; energy = 0; distance = 0; load = 0; samples = []
         isPaused = false; currentSpeed = nil; topSpeed = nil; recentSpeeds = []; pauses = []; pausedAt = nil
-        controls = WorkoutControls(); finishGate = FinishGate()
+        controls = WorkoutControls(); finishGate = FinishGate(); endRequestedAt = nil
         sprints = test == nil ? LiveSprints.best(context: PhoneContext.stored).map(LiveSprints.init(best:)) : nil
         do {
             try await HealthAccess.requestIfNeeded(healthStore)
@@ -207,6 +209,7 @@ final class WorkoutManager: NSObject {
         phase = .ending
         if haptic { WKInterfaceDevice.current().play(.click) }
         let requested = Date.now
+        endRequestedAt = requested
         session.end()
         // Wächter: Meldet HealthKit kein „beendet“ (Fehler, verlorener Delegate), selbst speichern – nie hängen bleiben,
         // nie ein Workout ohne Speichern oder Verwerfen zurücklassen. FinishGate verhindert doppeltes Speichern.
@@ -290,7 +293,7 @@ final class WorkoutManager: NSObject {
             maxHRReference = resolveMaxHR()
             sprints = LiveSprints.best(context: PhoneContext.stored).map(LiveSprints.init(best:))
             attach(session)
-            controls = WorkoutControls(); finishGate = FinishGate()
+            controls = WorkoutControls(); finishGate = FinishGate(); endRequestedAt = nil
             setPaused(session.state == .paused, at: .now, haptic: false) // Pausenbeginn unbekannt → ab jetzt
             // Live-Belastung nach dem Neustart nicht bei 0 beginnen: bisherige HF-Werte aus Health nachladen.
             if let start = builder?.startDate, let stored = await heartRateSamples(from: start, to: .now), !stored.isEmpty {

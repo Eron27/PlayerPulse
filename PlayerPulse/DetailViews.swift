@@ -125,13 +125,132 @@ struct ReadinessDetailView: View {
             NavigationLink { LoadDetailView(context: context, available: available) } label: { row }
         case .sleep, .restingHR, .hrv:
             NavigationLink {
-                BaselineDetailView(sessions: context.sessions, health: history,
-                                   references: AthleteReferences(profile: profile, health: history, hidden: HiddenWorkouts.shared.hidden))
+                RecoveryFactorDetailView(kind: kind, factor: factor, history: history, sessions: context.sessions, profile: profile)
             } label: { row }
         case .feel:
             NavigationLink { FeedbackDetailView(context: context) } label: { row }
         case .wellness:
             row
+        }
+    }
+}
+
+/// Schlaf, Ruhepuls oder HRV im Detail (Phase 11.2): Wert, Status und Vergleich aus der bestehenden Bewertung, dazu die
+/// Tageswerte der letzten 30 Tage aus Apple Health – nichts neu berechnet, fehlende Tage bleiben Lücken.
+struct RecoveryFactorDetailView: View {
+    let kind: RecoveryFactor.Kind
+    let factor: RecoveryFactor?
+    let history: HealthHistory
+    let sessions: [ActivitySession]
+    let profile: PlayerProfile?
+
+    static let days = 30
+    /// Darunter ist eine Linie kein Verlauf.
+    static let minimumPoints = 3
+
+    var body: some View {
+        let start = Calendar.current.date(byAdding: .day, value: -Self.days, to: .now) ?? .distantPast
+        let recent = Self.series(kind, history: history).filter { $0.date >= start }
+        List {
+            Section {
+                if let factor, let value = factor.value {
+                    VStack(alignment: .leading, spacing: 10) {
+                        MetricHeader(value: Self.number(kind, value), unit: Self.unit(kind), title: kind.title,
+                                     subtitle: Self.period(kind, age: factor.age))
+                        RatingChip(rating: factor.rating, title: factor.summary)
+                        Text(factor.detail).font(.subheadline)
+                    }
+                    .padding(.vertical, 4)
+                } else {
+                    EmptyHint(icon: "hourglass", title: "Heute kein Wert", message: Self.missing(kind))
+                }
+            } footer: {
+                Text(ScoreExplanation.disclaimer)
+            }
+            Section {
+                if recent.count >= Self.minimumPoints {
+                    Chart {
+                        ForEach(recent, id: \.date) { day in
+                            LineMark(x: .value("Tag", day.date, unit: .day), y: .value(kind.title, day.value))
+                                .foregroundStyle(.green)
+                            PointMark(x: .value("Tag", day.date, unit: .day), y: .value(kind.title, day.value))
+                                .foregroundStyle(.green)
+                                .symbolSize(20)
+                        }
+                        if let usual = factor?.usual {
+                            RuleMark(y: .value("Vergleichswert", usual))
+                                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                                .foregroundStyle(Color.gray) // fest grau – sonst übernimmt Charts die Serienfarbe
+                        }
+                    }
+                    .chartYScale(domain: .automatic(includesZero: false))
+                    .chartContainer(.large, label: "\(kind.title) der letzten \(Self.days) Tage")
+                    LabeledContent("Tage mit Wert", value: "\(recent.count) von \(Self.days)")
+                } else {
+                    EmptyHint(icon: "chart.xyaxis.line", title: "Nicht genug Daten für einen Verlauf",
+                              message: "Erst ab \(Self.minimumPoints) Tagen mit Wert in den letzten \(Self.days) Tagen – fehlende Tage werden nicht geschätzt. Trage die Watch über Nacht.")
+                }
+            } header: {
+                Text("Letzte \(Self.days) Tage")
+            } footer: {
+                if factor?.usual != nil {
+                    Text("Gestrichelt: dein Vergleichswert (Ø), mit dem die Bereitschaft den heutigen Wert vergleicht.")
+                }
+            }
+            Section {
+                NavigationLink {
+                    BaselineDetailView(sessions: sessions, health: history,
+                                       references: AthleteReferences(profile: profile, health: history, hidden: HiddenWorkouts.shared.hidden))
+                } label: {
+                    Label("Normalwert & üblicher Bereich", systemImage: "waveform.path.ecg")
+                }
+            } footer: {
+                Text("Längere Zeiträume und dein üblicher Bereich (10.–90. Perzentil).")
+            }
+        }
+        .navigationTitle(kind.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { InfoButton(explanation: Explanations.readiness(nil)) }
+    }
+
+    static func series(_ kind: RecoveryFactor.Kind, history: HealthHistory) -> [DayValue] {
+        switch kind {
+        case .sleep: history.sleepHours
+        case .restingHR: history.restingHR
+        case .hrv: history.hrv
+        case .load, .wellness, .feel: []
+        }
+    }
+
+    static func number(_ kind: RecoveryFactor.Kind, _ value: Double) -> String {
+        kind == .sleep ? value.formatted(.number.precision(.fractionLength(1))) : "\(Int(value.rounded()))"
+    }
+
+    static func unit(_ kind: RecoveryFactor.Kind) -> String? {
+        switch kind {
+        case .sleep: "h"
+        case .restingHR: "bpm"
+        case .hrv: "ms"
+        case .load, .wellness, .feel: nil
+        }
+    }
+
+    /// Welcher Zeitraum der angezeigte Wert ist – wie in der Bewertung (HRV: Mittel der letzten 3 Tage).
+    static func period(_ kind: RecoveryFactor.Kind, age: Int) -> String {
+        switch kind {
+        case .sleep: age == 0 ? "letzte Nacht" : "Nacht auf gestern"
+        case .hrv: "Ø der letzten 3 Tage"
+        default: age == 0 ? "heute" : "gestern"
+        }
+    }
+
+    /// Warum die Bewertung heute keinen Wert hat – dieselben Bedingungen wie in `Readiness`.
+    static func missing(_ kind: RecoveryFactor.Kind) -> String {
+        switch kind {
+        case .sleep: "Kein Schlaf von letzter Nacht oder der Nacht davor in Apple Health – fehlende Nächte werden nicht geschätzt."
+        case .restingHR: "Kein Ruhepuls von heute oder gestern – oder noch kein Vergleichswert (7 Tage oder Profilwert)."
+        case .hrv: "Für HRV braucht die Bereitschaft mindestens 2 Werte der letzten 3 Tage und 7 Vergleichstage."
+        case .load, .wellness, .feel: "Heute kein Wert."
         }
     }
 }
@@ -232,23 +351,15 @@ struct LoadDetailView: View {
         List {
             if let analysis = load.shown {
                 Section {
-                    HStack(alignment: .firstTextBaseline) {
-                        BigNumber(value: Format.load(analysis.acute))
-                        VStack(alignment: .leading) {
-                            Text(analysis.metric.title).font(.headline)
-                            Text("letzte 7 Tage (rollierend)").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    HStack {
+                    MetricHeader(value: Format.load(analysis.acute), title: analysis.metric.title, subtitle: "letzte 7 Tage (rollierend)")
+                    ChipRow {
                         LoadStatusChip(status: analysis.status)
                         if analysis.isProvisional { StatusChip(title: "vorläufig", symbol: "hourglass") }
                     }
-                    Grid(alignment: .leading) {
-                        GridRow {
-                            Stat(label: "Ø Woche", value: analysis.chronic > 0 ? Format.load(analysis.chronic) : "–")
-                            Stat(label: "7 Tage davor", value: Format.load(analysis.previous))
-                            Stat(label: "Veränderung", value: analysis.change.map { Int(($0 * 100).rounded()).formatted(.number.sign(strategy: .always())) + " %" } ?? "–")
-                        }
+                    StatRow {
+                        Stat(label: "Ø Woche", value: analysis.chronic > 0 ? Format.load(analysis.chronic) : "–")
+                        Stat(label: "7 Tage davor", value: Format.load(analysis.previous))
+                        Stat(label: "Veränderung", value: analysis.change.map { Int(($0 * 100).rounded()).formatted(.number.sign(strategy: .always())) + " %" } ?? "–")
                     }
                     Text(analysis.explanation).font(.subheadline).foregroundStyle(.secondary)
                     Chart(Array(analysis.weeklyLoads.enumerated()), id: \.offset) { index, value in
@@ -293,12 +404,10 @@ struct LoadDetailView: View {
                 }
             }
             Section("Kalenderwoche (Mo–So) · alle Workouts") {
-                Grid(alignment: .leading) {
-                    GridRow {
-                        Stat(label: "Einheiten", value: "\(week.sessions)")
-                        Stat(label: "Zeit", value: Format.minutes(week.duration))
-                        Stat(label: "Distanz", value: Format.km(week.distance))
-                    }
+                StatRow {
+                    Stat(label: "Einheiten", value: "\(week.sessions)")
+                    Stat(label: "Zeit", value: Format.minutes(week.duration))
+                    Stat(label: "Distanz", value: Format.km(week.distance))
                 }
                 WeekChart(week: week)
             }
@@ -357,14 +466,14 @@ struct SprintDetailView: View {
         List {
             Section {
                 if let best {
-                    HStack(alignment: .firstTextBaseline) {
-                        BigNumber(value: Format.kmh(best.speed))
-                        Text("km/h · Bestgeschwindigkeit").font(.subheadline).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 10) {
+                        MetricHeader(value: Format.kmh(best.speed), unit: "km/h", title: "Bestgeschwindigkeit",
+                                     subtitle: "erreicht am \(best.date.formatted(date: .abbreviated, time: .omitted)) · alle Einheiten mit GPS")
+                        if best.isProvisional {
+                            StatusChip(title: "vorläufig · Basis \(best.sessions) \(best.sessions == 1 ? "Einheit" : "Einheiten") mit GPS", symbol: "hourglass")
+                        }
                     }
-                    Text("erreicht am \(best.date.formatted(date: .abbreviated, time: .omitted))"
-                         + (best.isProvisional ? " · vorläufig, Basis: \(best.sessions) \(best.sessions == 1 ? "Einheit" : "Einheiten") mit GPS" : ""))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
                 } else {
                     EmptyHint(icon: "location.slash", title: "Noch keine GPS-Geschwindigkeit", message: UserMessage.noGPS)
                 }
@@ -424,6 +533,10 @@ struct BaselineDetailView: View {
         }
         List {
             Section {
+                // Was ist für dich normal? Hauptwert: Trainingszeit pro Woche im gewählten Zeitraum.
+                MetricHeader(value: baseline.minutesPerWeek.map { "\(Int($0.rounded()))" } ?? "–", unit: "min/Woche",
+                             title: "Training pro Woche", subtitle: "\(range.title) · Basis \(baseline.coveredDays) Tage mit Daten")
+                    .padding(.vertical, 4)
                 RangePicker(range: $range, available: available)
             } footer: {
                 Text("Eigener Zeitraum: nur zwischen deinen ersten Daten und heute wählbar.")

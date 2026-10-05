@@ -394,3 +394,31 @@ struct WorkoutControlsExpiryTests {
         #expect(command == .pause)
     }
 }
+
+/// Phase 11.2: Die RPE-Sperre zählt ab dem bestätigten Beenden – nach längerem Speichern geht kein Tipp verloren.
+struct RatingLockTests {
+    @Test func fullLockWhenRatingAppearsRightAfterEnd() {
+        #expect(RatingLock.remaining(endRequested: at(0), shown: at(0), now: at(0)) == RatingLock.duration)
+    }
+
+    @Test func partialLockWhenSavingWasQuick() {
+        #expect(abs(RatingLock.remaining(endRequested: at(0), shown: at(0.4), now: at(0.4)) - 0.6) < 1e-6) // Date-Rundung um 8e8 s
+    }
+
+    /// „Wird gespeichert …“ dauerte länger als die Sperre: Die Bewertung ist sofort bereit.
+    @Test(arguments: [1, 2.5, 10] as [TimeInterval])
+    func noLockAfterLongerSaving(seconds: TimeInterval) {
+        #expect(RatingLock.remaining(endRequested: at(0), shown: at(seconds), now: at(seconds)) == 0)
+    }
+
+    /// Ende durch das System (kein Tipp): Sperre ab dem Erscheinen.
+    @Test func systemEndLocksFromAppearance() {
+        #expect(RatingLock.remaining(endRequested: nil, shown: at(5), now: at(5)) == RatingLock.duration)
+        #expect(RatingLock.remaining(endRequested: nil, shown: at(5), now: at(6)) == 0)
+    }
+
+    /// Uhr springt zurück: kurze, begrenzte Sperre statt einer endlosen.
+    @Test func clockJumpBackKeepsLockBounded() {
+        #expect(RatingLock.remaining(endRequested: at(10), shown: at(0), now: at(0)) == RatingLock.duration)
+    }
+}

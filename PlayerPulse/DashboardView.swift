@@ -124,12 +124,10 @@ private struct LastSessionCard: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            Grid(alignment: .leading, verticalSpacing: 12) {
-                GridRow {
-                    Stat(label: "Dauer", value: session.duration.map(Format.minutes) ?? "–")
-                    Stat(label: "Distanz", value: session.distance.map(Format.km) ?? "–")
-                    Stat(label: "Ø HF", value: Format.bpm(session.heartRate?.average))
-                }
+            StatRow {
+                Stat(label: "Dauer", value: session.duration.map(Format.minutes) ?? "–")
+                Stat(label: "Distanz", value: session.distance.map(Format.km) ?? "–")
+                Stat(label: "Ø HF", value: Format.bpm(session.heartRate?.average))
             }
             if let entry = session.load(.sessionRPE), let rating = session.rating {
                 Text("Session-RPE \(Format.load(entry.load)) (RPE \(rating.rpe))")
@@ -166,12 +164,10 @@ private struct WeekCard: View {
                 EmptyHint(icon: "calendar.badge.clock", title: "Diese Kalenderwoche noch keine Einheit",
                           message: "Workouts aus Apple Health und Spiele ohne Uhr erscheinen hier automatisch.")
             } else {
-                Grid(alignment: .leading) {
-                    GridRow {
-                        Stat(label: "Einheiten", value: "\(week.sessions)")
-                        Stat(label: "Zeit", value: Format.minutes(week.duration))
-                        Stat(label: "Distanz", value: Format.km(week.distance))
-                    }
+                StatRow {
+                    Stat(label: "Einheiten", value: "\(week.sessions)")
+                    Stat(label: "Zeit", value: Format.minutes(week.duration))
+                    Stat(label: "Distanz", value: Format.km(week.distance))
                 }
                 WeekChart(week: week)
             }
@@ -254,12 +250,10 @@ private struct BaselineCard: View {
                 if let comparison = WeekComparison.current(sessions: sessions) {
                     Text(comparison.text).font(.subheadline.weight(.semibold))
                 }
-                Grid(alignment: .leading, verticalSpacing: 12) {
-                    GridRow {
-                        Stat(label: "Schlaf", value: baseline.sleep.map { "\($0.mean.formatted(.number.precision(.fractionLength(1)))) h" } ?? "–")
-                        Stat(label: "Ruhepuls", value: baseline.restingHR.map { "\(Int($0.mean.rounded())) bpm" } ?? "–")
-                        Stat(label: "HRV", value: baseline.hrv.map { "\(Int($0.mean.rounded())) ms" } ?? "–")
-                    }
+                StatRow {
+                    Stat(label: "Schlaf", value: baseline.sleep.map { "\($0.mean.formatted(.number.precision(.fractionLength(1)))) h" } ?? "–")
+                    Stat(label: "Ruhepuls", value: baseline.restingHR.map { "\(Int($0.mean.rounded())) bpm" } ?? "–")
+                    Stat(label: "HRV", value: baseline.hrv.map { "\(Int($0.mean.rounded())) ms" } ?? "–")
                 }
             }
         }
@@ -441,13 +435,13 @@ struct SprintReportView: View {
     }
 
     private func table(_ main: SprintSummary) -> some View {
-        Grid(alignment: .leading, verticalSpacing: 12) {
-            GridRow {
+        VStack(alignment: .leading, spacing: 12) {
+            StatRow {
                 Stat(label: "Sprints", value: "\(main.count)")
                 Stat(label: "Sprintdistanz", value: "\(Int(main.distance.rounded())) m")
                 Stat(label: "Ø Sprinttempo", value: main.averageSpeed.map { "\(Format.kmh($0)) km/h" } ?? "–")
             }
-            GridRow {
+            StatRow {
                 Stat(label: "Längster Sprint", value: main.longest.map { "\(Int($0.distance.rounded())) m" } ?? "–")
                 Stat(label: "Schnellster Sprint", value: main.fastest.map { "\(Format.kmh($0.peakSpeed)) km/h" } ?? "–")
                 Stat(label: "Sprint ab", value: "\(Format.kmh(main.threshold)) km/h")

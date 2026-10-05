@@ -23,33 +23,32 @@ struct SessionDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        // Reihenfolge (Phase 11.2): A Zusammenfassung · eigene Angaben/Timeline · B Herzfrequenz · C Belastung ·
+        // D Geschwindigkeit · E Raum. Nur Darstellung – HF-, GPS- und Heatmap-Logik unverändert.
         List {
             Section {
-                LabeledContent("Art", value: session.kind.isFootball ? session.kind.sessionType.title : session.title)
+                VStack(alignment: .leading, spacing: 12) {
+                    // Wichtigste Kennzahl einer Einheit: ihre Dauer; Art und Zeitraum direkt darunter.
+                    MetricHeader(value: session.duration.map { "\(Int($0 / 60))" } ?? "–", unit: "min",
+                                 title: session.kind.isFootball ? session.kind.sessionType.title : session.title,
+                                 subtitle: timeRange)
+                    StatRow {
+                        Stat(label: "Distanz", value: session.distance.map(Format.km) ?? "–")
+                        Stat(label: "Ø HF", value: Format.bpm(session.heartRate?.average))
+                        Stat(label: loadSummary.label, value: loadSummary.value)
+                    }
+                }
+                .padding(.vertical, 4)
                 LabeledContent("Quelle", value: session.source.title)
-                LabeledContent("Datum", value: session.start.formatted(date: .complete, time: .omitted))
-                LabeledContent("Zeit", value: session.start.formatted(date: .omitted, time: .shortened)
-                               + (session.end.map { " – \($0.formatted(date: .omitted, time: .shortened))" } ?? ""))
-                LabeledContent("Dauer", value: session.duration.map(Format.minutes) ?? "–")
-                LabeledContent("Distanz", value: session.distance.map(Format.km) ?? "–")
                 LabeledContent("Kalorien", value: session.energy.map { "\(Int($0)) kcal" } ?? "–")
+            } header: {
+                Text("Zusammenfassung")
             }
             ownSection
             if let timeline = session.timeline, session.timelineAvailable {
                 // Vor Sprints und Heatmap: Sie erklärt die Trennung von Aufwärmen und Spielzeit.
                 Section("Timeline") {
                     ForEach(Array(timeline.displayEntries.enumerated()), id: \.offset) { Text($0.element).monospacedDigit() }
-                }
-            }
-            Section {
-                LabeledContent("RPE", value: session.rating.map { "\($0.rpe)/10" } ?? "–")
-                LabeledContent("Session-RPE", value: sessionRPE)
-                LabeledContent("HF-Belastung", value: Format.load(session.heartRate?.load))
-            } header: {
-                HStack {
-                    Text("Belastung")
-                    Spacer()
-                    InfoButton(explanation: Explanations.rpe)
                 }
             }
             Section {
@@ -64,12 +63,25 @@ struct SessionDetailView: View {
                     Text("Zonen nach Anteil an HFmax \(Int(maxHR.value.rounded())) bpm (\(maxHR.source.title)): Z1 ab 50 %, Z2 60 %, Z3 70 %, Z4 80 %, Z5 90 %. Lücken über 60 s zählen nicht.")
                 }
             }
+            Section {
+                LabeledContent("RPE", value: session.rating.map { "\($0.rpe)/10" } ?? "–")
+                LabeledContent("Session-RPE", value: sessionRPE)
+                LabeledContent("HF-Belastung", value: Format.load(session.heartRate?.load))
+            } header: {
+                HStack {
+                    Text("Belastung")
+                    Spacer()
+                    InfoButton(explanation: Explanations.rpe)
+                }
+            } footer: {
+                Text("Session-RPE und HF-Belastung sind verschiedene Messgrößen und werden nie verrechnet.")
+            }
             if session.workoutID != nil {
                 Section {
                     gps
                 } header: {
                     HStack {
-                        Text("GPS & Sprints")
+                        Text("Geschwindigkeit & Sprints")
                         Spacer()
                         InfoButton(explanation: Explanations.sprint)
                     }
@@ -147,9 +159,21 @@ struct SessionDetailView: View {
                     .interpolationMethod(.monotone)
             }
             .chartYScale(domain: .automatic(includesZero: false))
-            .frame(height: 140)
-            .accessibilityLabel("Herzfrequenzverlauf, \(Int(heartRates.map(\.bpm).min() ?? 0)) bis \(Int(heartRates.map(\.bpm).max() ?? 0)) bpm")
+            .chartContainer(.regular, label: "Herzfrequenzverlauf, \(Int(heartRates.map(\.bpm).min() ?? 0)) bis \(Int(heartRates.map(\.bpm).max() ?? 0)) bpm")
         }
+    }
+
+    /// „Montag, 5. Oktober 2026 um 18:42 – 19:45“ – Wochentag bleibt sichtbar wie bisher.
+    private var timeRange: String {
+        session.start.formatted(date: .complete, time: .shortened)
+            + (session.end.map { " – \($0.formatted(date: .omitted, time: .shortened))" } ?? "")
+    }
+
+    /// Belastung in der Zusammenfassung: Session-RPE, sonst HF-Belastung – jeweils mit ihrem Namen, nie gemischt (E28).
+    private var loadSummary: (label: String, value: String) {
+        if let entry = session.load(.sessionRPE) { return ("Session-RPE", Format.load(entry.load)) }
+        if let load = session.heartRate?.load { return ("HF-Belastung", Format.load(load)) }
+        return ("Belastung", "–")
     }
 
     private var sessionRPE: String {
@@ -174,7 +198,7 @@ struct SessionDetailView: View {
             } else if unreadable {
                 Text(UserMessage.healthLocked).foregroundStyle(.secondary)
             } else {
-                ProgressView("Lade Apple-Health-Daten …")
+                LoadingState(text: "Lade Apple-Health-Daten …")
             }
         } else {
             Text("Keine Zonen: HFmax fehlt – Geburtsdatum in Apple Health oder im Profil eintragen.").foregroundStyle(.secondary)
@@ -209,7 +233,7 @@ struct SessionDetailView: View {
         } else if unreadable {
             Text(UserMessage.healthLocked).foregroundStyle(.secondary)
         } else {
-            ProgressView("Lade GPS-Route …")
+            LoadingState(text: "Lade GPS-Route …")
         }
     }
 

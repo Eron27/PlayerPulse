@@ -184,11 +184,12 @@ private struct LiveView: View {
     private enum Page: Hashable { case controls, match, data(Int) }
     private let manager = WorkoutManager.shared
     @State private var page: Page?
+    @State private var confirmEnd = false
 
     var body: some View {
         let pages = manager.display.pages
         TabView(selection: Binding(get: { current(pageCount: pages.count) }, set: { page = $0 })) {
-            ControlsPage { page = start }.tag(Page.controls)
+            ControlsPage(showMetrics: { page = start }, requestEnd: { confirmEnd = true }).tag(Page.controls)
             if let timeline = manager.timeline {
                 MatchPage(timeline: timeline).tag(Page.match)
             }
@@ -197,6 +198,7 @@ private struct LiveView: View {
             }
         }
         .tabViewStyle(.page)
+        .endConfirmation(isPresented: $confirmEnd)
     }
 
     private var start: Page { manager.timeline == nil ? .data(0) : .match }
@@ -211,13 +213,15 @@ private struct LiveView: View {
 /// Submax-Lauf (E40): links Sperren/Beenden, sonst die Testseite mit Abschnitt, Restzeit und HF.
 private struct TestLiveView: View {
     @State private var page = 1
+    @State private var confirmEnd = false
 
     var body: some View {
         TabView(selection: $page) {
-            ControlsPage { page = 1 }.tag(0)
+            ControlsPage(showMetrics: { page = 1 }, requestEnd: { confirmEnd = true }).tag(0)
             SubmaxPage().tag(1)
         }
         .tabViewStyle(.page)
+        .endConfirmation(isPresented: $confirmEnd)
     }
 }
 
@@ -254,10 +258,11 @@ private struct SubmaxPage: View {
 }
 
 /// Sperren, Pause/Fortsetzen, Beenden – getrennt, groß, mit Beschriftung. Im Test ohne Pause (der Takt läuft weiter).
+/// Beenden fragt nur an; der Bestätigungsdialog hängt außerhalb der Seiten (`endConfirmation`).
 private struct ControlsPage: View {
     let showMetrics: () -> Void
+    let requestEnd: () -> Void
     private let manager = WorkoutManager.shared
-    @State private var confirmEnd = false
 
     var body: some View {
         VStack(spacing: 8) {
@@ -268,14 +273,38 @@ private struct ControlsPage: View {
                 }
                 if manager.test == nil {
                     // Sofort der angeforderte Zustand (E46) – kein zweiter Tipp nötig, bis HealthKit bestätigt.
-                control(manager.displayedPaused ? "Fortsetzen" : "Pause", manager.displayedPaused ? "arrow.clockwise" : "pause.fill", .yellow) {
+                    control(manager.displayedPaused ? "Fortsetzen" : "Pause", manager.displayedPaused ? "arrow.clockwise" : "pause.fill", .yellow) {
                         manager.togglePause()
                     }
                 }
             }
-            control("Beenden", "xmark", .red) { confirmEnd = true }
+            control("Beenden", "xmark", .red, action: requestEnd)
         }
-        .confirmationDialog(manager.test != nil ? "Test abbrechen?" : manager.timeline == nil ? "Training beenden?" : "Spiel beenden?", isPresented: $confirmEnd, titleVisibility: .visible) {
+    }
+
+    private func control(_ title: String, _ symbol: String, _ color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: symbol).font(.title2)
+                Text(title).font(.caption2)
+            }
+            .frame(maxWidth: .infinity, minHeight: 56)
+        }
+        .buttonStyle(.bordered)
+        .tint(color)
+    }
+}
+
+/// Bestätigung zum Beenden (Phase 11.2): am Live-Container statt an einer Seite der Wisch-`TabView`. Präsentationen aus
+/// einer Seite heraus sind während eines Seitenwechsels unzuverlässig (der Tipp öffnet nichts, man tippt erneut), und die
+/// Seite verschwindet beim Beenden, während der Dialog noch schließt.
+private struct EndConfirmation: ViewModifier {
+    @Binding var isPresented: Bool
+    private let manager = WorkoutManager.shared
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(manager.test != nil ? "Test abbrechen?" : manager.timeline == nil ? "Training beenden?" : "Spiel beenden?",
+                                   isPresented: $isPresented, titleVisibility: .visible) {
             if manager.test != nil {
                 // Vorzeitig beendet: gespeichert, am iPhone als unvollständig markiert (nicht im Vergleich).
                 // Nicht „Abbrechen …“ – das stünde direkt neben dem Abbrechen des Dialogs.
@@ -290,17 +319,11 @@ private struct ControlsPage: View {
             }
         }
     }
+}
 
-    private func control(_ title: String, _ symbol: String, _ color: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: symbol).font(.title2)
-                Text(title).font(.caption2)
-            }
-            .frame(maxWidth: .infinity, minHeight: 56)
-        }
-        .buttonStyle(.bordered)
-        .tint(color)
+private extension View {
+    func endConfirmation(isPresented: Binding<Bool>) -> some View {
+        modifier(EndConfirmation(isPresented: isPresented))
     }
 }
 
@@ -504,6 +527,7 @@ private struct RatingView: View {
     private let manager = WorkoutManager.shared
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
     /// Kurz gesperrt: Das Raster erscheint unter dem Finger, der gerade „Beenden“ bestätigt hat – kein Versehens-Wert.
+    /// Die Sperre zählt ab dem Beenden (`RatingLock`), nicht ab dem Erscheinen – nach dem Speichern meist schon vorbei.
     @State private var ready = false
 
     var body: some View {
@@ -532,7 +556,8 @@ private struct RatingView: View {
             }
         }
         .task {
-            try? await Task.sleep(for: .seconds(1))
+            let wait = RatingLock.remaining(endRequested: manager.endRequestedAt, shown: .now, now: .now)
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             ready = true
         }
     }
@@ -551,6 +576,18 @@ private struct SummaryView: View {
     let summary: WorkoutManager.Summary
 
     var body: some View {
+        // „Fertig“ oben erreichbar (Phase 11.2) – sonst erst nach Scrollen durch die ganze Zusammenfassung.
+        NavigationStack {
+            list
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Fertig") { WorkoutManager.shared.reset() }
+                    }
+                }
+        }
+    }
+
+    private var list: some View {
         List {
             if summary.isTest {
                 Section("Submax-Lauf") {

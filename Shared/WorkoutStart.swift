@@ -157,3 +157,18 @@ nonisolated struct FinishGate: Equatable, Sendable {
         return true
     }
 }
+
+/// Sperre der RPE-Abfrage nach dem Beenden (Phase 11.2): Das Raster erscheint unter dem Finger, der gerade „Beenden“
+/// bestätigt hat – ein Doppeltipp soll keine Bewertung setzen. Gemessen ab dem bestätigten Beenden, nicht ab dem
+/// Erscheinen: Hat das Speichern schon länger gedauert, ist die Abfrage sofort bereit und kein Tipp geht verloren.
+nonisolated enum RatingLock {
+    static let duration: TimeInterval = 1
+
+    /// Restliche Sperrzeit. Ohne bekannten Tipp (Ende durch das System) ab dem Erscheinen; springt die Uhr zurück,
+    /// gilt die volle (kurze) Sperre statt einer unbegrenzten.
+    static func remaining(endRequested: Date?, shown: Date, now: Date) -> TimeInterval {
+        let elapsed = now.timeIntervalSince(endRequested ?? shown)
+        guard elapsed >= 0 else { return duration }
+        return max(0, duration - elapsed)
+    }
+}
