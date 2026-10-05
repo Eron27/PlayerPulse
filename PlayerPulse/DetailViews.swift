@@ -34,6 +34,9 @@ struct SessionLinkRow: View {
 
 // MARK: Bereitschaft
 
+/// Bereitschaft (Phase 12.3, E52): Hero mit Status, Zahl, Zeitraum und Einordnung – darunter die sechs Faktoren als
+/// Kacheln in zwei Gruppen (über Nacht · Training & eigene Angaben), je mit Wert, Status, Vergleich und – wo es eine
+/// Tagesreihe gibt – 7-Tage-Mini-Verlauf. Danach die letzten 14 Tage und Wellness. Rechnung wie bisher.
 struct ReadinessDetailView: View {
     let context: SessionContext
     let available: ClosedRange<Date>
@@ -41,10 +44,11 @@ struct ReadinessDetailView: View {
     let wellness: [WellnessEntry]
     let profile: PlayerProfile?
     @State private var showWellness = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Feste Reihenfolge und Gruppen (Phase 11.1): Jeder Faktor steht immer an derselben Stelle – fehlende inklusive.
     private static let groups: [(title: String, kinds: [RecoveryFactor.Kind])] = [
-        ("Über Nacht gemessen · Apple Watch", [.sleep, .restingHR, .hrv]),
+        ("Über Nacht gemessen", [.sleep, .restingHR, .hrv]),
         ("Training & eigene Angaben", [.load, .wellness, .feel]),
     ]
 
@@ -58,82 +62,122 @@ struct ReadinessDetailView: View {
         }
         let todayKey = WellnessEntry.dayKey(.now, calendar: Calendar(identifier: .iso8601))
         let todayEntry = wellness.first { $0.day == todayKey }
-        List {
-            Section {
-                if let score = today.score, let status = today.status {
-                    // Ein Block statt drei Listenzeilen: Kennzahl, Status, Hinweis gehören zusammen.
-                    VStack(alignment: .leading, spacing: 10) {
-                        MetricHeader(value: "\(score)", unit: "/ 100", title: "Heute",
-                                     subtitle: "\(today.factors.count) von \(RecoveryFactor.Kind.allCases.count) Faktoren mit Daten")
-                        ReadinessStatusChip(status: status)
-                        Text(today.headline).font(.subheadline)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: Spacing.s, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Card(title: "Bereitschaft", icon: "heart.text.square.fill", style: .hero, tint: MetricKind.recovery.color, context: "heute") {
+                    if let score = today.score, let status = today.status {
+                        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+                            Image(systemName: status.symbol).foregroundStyle(status.level.color).accessibilityHidden(true)
+                            Text(status.title).font(.ppMetric)
+                        }
+                        .accessibilityElement(children: .combine)
+                        Text("\(score) / 100 · Trend 7 Tage: \(Readiness.trend(days.prefix(7).map(\.score))?.title ?? "–") · \(today.factors.count) von \(RecoveryFactor.Kind.allCases.count) Faktoren mit Daten")
+                            .font(.ppFootnote.monospacedDigit())
+                            .foregroundStyle(Palette.textSecondary)
+                        Text(today.headline).font(.ppSecondary)
+                    } else {
+                        EmptyHint(icon: "hourglass", title: "Noch zu wenig Daten für eine Einschätzung",
+                                  message: "Es fehlen: \(today.missing.map(\.title).joined(separator: ", ")). Schlaf, Ruhepuls und HRV misst die Apple Watch über Nacht; bewertete Einheiten ergänzen die Belastung.")
                     }
-                    .padding(.vertical, 4)
-                } else {
-                    EmptyHint(icon: "hourglass", title: "Noch zu wenig Daten für eine Einschätzung",
-                              message: "Es fehlen: \(today.missing.map(\.title).joined(separator: ", ")). Schlaf, Ruhepuls und HRV misst die Apple Watch über Nacht; bewertete Einheiten ergänzen die Belastung.")
+                    Text(ScoreExplanation.disclaimer).font(.ppFootnote).foregroundStyle(Palette.textSecondary)
                 }
-            } footer: {
-                Text(ScoreExplanation.disclaimer)
-            }
-            ForEach(Self.groups, id: \.title) { group in
-                Section {
-                    ForEach(group.kinds, id: \.self) { kind in
-                        factorRow(kind, factor: today.factors.first { $0.kind == kind })
-                    }
-                } header: {
-                    Text(group.title)
-                } footer: {
-                    if group.kinds.contains(.feel) {
-                        Text("Wert · Vergleich mit deinem Normalwert. Fehlende Faktoren zählen nie als schlecht – die übrigen werden anteilig gewichtet.")
-                    }
-                }
-            }
-            if days.contains(where: { $0.score != nil }) {
-                Section("Letzte 14 Tage") {
-                    Chart(days.filter { $0.score != nil }, id: \.date) { day in
-                        LineMark(x: .value("Tag", day.date, unit: .day), y: .value("Bereitschaft", day.score ?? 0))
-                            .foregroundStyle(MetricKind.recovery.color)
-                        PointMark(x: .value("Tag", day.date, unit: .day), y: .value("Bereitschaft", day.score ?? 0))
-                            .foregroundStyle(MetricKind.recovery.color)
-                    }
-                    .chartYScale(domain: 0...100)
-                    .chartContainer(.regular, label: "Bereitschaft der letzten 14 Tage")
-                    if let trend = Readiness.trend(days.map(\.score)) {
-                        LabeledContent("Trend", value: trend.title)
+                ForEach(Self.groups, id: \.title) { group in
+                    VStack(alignment: .leading, spacing: Spacing.s) {
+                        SectionHeader(title: group.title)
+                        LazyVGrid(columns: columns, spacing: Spacing.s) {
+                            ForEach(group.kinds, id: \.self) { kind in
+                                factorTile(kind, factor: today.factors.first { $0.kind == kind })
+                            }
+                        }
                     }
                 }
+                Text("Kachel: Wert · Status · Vergleich mit deinem Normalwert · Verlauf der letzten 7 Tage (Fläche = dein üblicher Bereich). Fehlende Faktoren zählen nie als schlecht – die übrigen werden anteilig gewichtet.")
+                    .font(.ppFootnote)
+                    .foregroundStyle(Palette.textSecondary)
+                if days.contains(where: { $0.score != nil }) {
+                    Card(title: "Letzte 14 Tage", icon: "chart.xyaxis.line", tint: MetricKind.recovery.color) {
+                        Chart(days.filter { $0.score != nil }, id: \.date) { day in
+                            LineMark(x: .value("Tag", day.date, unit: .day), y: .value("Bereitschaft", day.score ?? 0))
+                                .foregroundStyle(MetricKind.recovery.color)
+                            PointMark(x: .value("Tag", day.date, unit: .day), y: .value("Bereitschaft", day.score ?? 0))
+                                .foregroundStyle(MetricKind.recovery.color)
+                        }
+                        .chartYScale(domain: 0...100)
+                        .chartContainer(.regular, label: "Bereitschaft der letzten 14 Tage")
+                        if let trend = Readiness.trend(days.map(\.score)) {
+                            Text("Trend 14 Tage: \(trend.title)").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
+                        }
+                    }
+                }
+                Card(title: "Wellness", icon: "face.smiling", tint: MetricKind.wellness.color) {
+                    Button { showWellness = true } label: {
+                        Label(todayEntry == nil ? "Wellness heute eintragen" : "Wellness heute ändern", systemImage: "face.smiling")
+                            .frame(minHeight: TouchTarget.minimum)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Palette.brand)
+                    Text("Fünf kurze Fragen (Müdigkeit, Schlafqualität, Muskelkater, Stress, Stimmung) – freiwillig, fließen mit 15 % ein.")
+                        .font(.ppFootnote)
+                        .foregroundStyle(Palette.textSecondary)
+                }
             }
-            Section {
-                Button(todayEntry == nil ? "Wellness heute eintragen" : "Wellness heute ändern", systemImage: "face.smiling") { showWellness = true }
-            } footer: {
-                Text("Fünf kurze Fragen (Müdigkeit, Schlafqualität, Muskelkater, Stress, Stimmung) – freiwillig, fließen mit 15 % ein.")
-            }
+            .padding(Spacing.m)
         }
+        .background(Palette.background)
         .navigationTitle("Bereitschaft")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { InfoButton(explanation: Explanations.readiness(today)) }
         .sheet(isPresented: $showWellness) { WellnessSheet(day: todayKey, existing: todayEntry) }
     }
 
-    /// Faktor-Zeile; wo es schon ein Detail mit Verlauf gibt, führt sie dorthin (Wellness: Eintragen weiter unten).
+    /// Kachel → bestehendes Detail: Belastung, Faktor-Detail (Schlaf/Ruhepuls/HRV/Wellness), RPE.
     @ViewBuilder
-    private func factorRow(_ kind: RecoveryFactor.Kind, factor: RecoveryFactor?) -> some View {
-        let row = ReadinessFactorRow(kind: kind, factor: factor)
+    private func factorTile(_ kind: RecoveryFactor.Kind, factor: RecoveryFactor?) -> some View {
+        let series = RecoveryFactorDetailView.series(kind, history: history, wellness: wellness)
+        let tile = ReadinessFactorTile(kind: kind, factor: factor, lastDays: MiniTrend.lastDays(series),
+                                       band: RecoveryFactorDetailView.band(kind, sessions: context.sessions, history: history))
         switch kind {
         case .load:
-            NavigationLink { LoadDetailView(context: context, available: available) } label: { row }
-        case .sleep, .restingHR, .hrv:
-            NavigationLink {
-                RecoveryFactorDetailView(kind: kind, factor: factor, history: history, sessions: context.sessions, profile: profile)
-            } label: { row }
-        case .feel:
-            NavigationLink { FeedbackDetailView(context: context) } label: { row }
-        case .wellness:
-            NavigationLink {
+            tile.cardLink { LoadDetailView(context: context, available: available) }
+        case .sleep, .restingHR, .hrv, .wellness:
+            tile.cardLink {
                 RecoveryFactorDetailView(kind: kind, factor: factor, history: history, sessions: context.sessions, profile: profile,
                                          wellness: wellness)
-            } label: { row }
+            }
+        case .feel:
+            tile.cardLink { FeedbackDetailView(context: context) }
+        }
+    }
+}
+
+/// Ein Bereitschaftsfaktor als Kachel (Phase 12.3): Wert (wo es eine Einheit gibt), Status, Vergleich aus der bestehenden
+/// Bewertung und – nur bei echter Tagesreihe (Schlaf, Ruhepuls, HRV, Wellness) – 7-Tage-Mini-Verlauf. Belastung und
+/// Empfinden haben keine Tagesreihe: dort bewusst kein Diagramm. Fehlt der Faktor heute, steht er trotzdem da.
+struct ReadinessFactorTile: View {
+    let kind: RecoveryFactor.Kind
+    let factor: RecoveryFactor?
+    /// Tageswerte der letzten 7 Tage (leer = keine Tagesreihe).
+    let lastDays: [DayValue]
+    var band: ClosedRange<Double>?
+
+    var body: some View {
+        Card(title: kind.title, icon: kind.symbol, showsChevron: true, style: .tile, tint: factor == nil ? nil : kind.metric.color) {
+            if let factor {
+                if let value = factor.value, let unit = RecoveryFactorDetailView.unit(kind) {
+                    Text("\(RecoveryFactorDetailView.number(kind, value)) \(unit)").font(.ppMetric)
+                }
+                RatingChip(rating: factor.rating, title: factor.summary)
+                Text(factor.detail).font(.ppFootnote).foregroundStyle(Palette.textSecondary)
+            } else {
+                StatusChip(title: "fehlt heute", symbol: "minus.circle")
+                Text("Zählt nicht als schlecht.").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
+            }
+            if lastDays.count >= 2 {
+                MiniTrend(values: lastDays, band: band, metric: kind.metric, label: kind.title) { value in
+                    RecoveryFactorDetailView.number(kind, value) + (RecoveryFactorDetailView.unit(kind).map { " \($0)" } ?? "")
+                }
+            }
         }
     }
 }
@@ -164,7 +208,15 @@ struct RecoveryFactorDetailView: View {
                         MetricHeader(value: Self.number(kind, value), unit: Self.unit(kind), title: kind.title,
                                      subtitle: Self.period(kind, age: factor.age))
                         RatingChip(rating: factor.rating, title: factor.summary)
-                        Text(factor.detail).font(.subheadline)
+                        Text(factor.detail).font(.ppSecondary)
+                        // Üblicher Bereich und Vergleichswert – dieselben Werte wie im Diagramm, nichts neu berechnet.
+                        let band = Self.band(kind, sessions: sessions, history: history)
+                        if band != nil || factor.usual != nil {
+                            StatRow {
+                                Stat(label: "Üblicher Bereich (90 T)", value: band.map { "\(Self.number(kind, $0.lowerBound))–\(Self.number(kind, $0.upperBound))" + (Self.unit(kind).map { " \($0)" } ?? "") } ?? "–")
+                                Stat(label: "Vergleichswert (Ø)", value: factor.usual.map { Self.number(kind, $0) + (Self.unit(kind).map { " \($0)" } ?? "") } ?? "–")
+                            }
+                        }
                     }
                     .padding(.vertical, 4)
                 } else {
@@ -313,39 +365,11 @@ struct RecoveryFactorDetailView: View {
     }
 }
 
-/// Ein Bereitschaftsfaktor: Symbol, Name, Status – darunter Wert und Vergleich mit dem eigenen Normalwert (Text aus der
-/// bestehenden Bewertung, nichts neu berechnet). Fehlt er heute, steht er trotzdem an seinem Platz.
-struct ReadinessFactorRow: View {
-    let kind: RecoveryFactor.Kind
-    let factor: RecoveryFactor?
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: Self.symbol(kind))
-                .foregroundStyle(factor == nil ? Palette.textSecondary : kind.metric.color)
-                .frame(width: 24)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(kind.title).font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 8)
-                    if let factor {
-                        RatingChip(rating: factor.rating, title: factor.summary)
-                    } else {
-                        StatusChip(title: "fehlt heute", symbol: "minus.circle")
-                    }
-                }
-                Text(factor?.detail ?? "Heute kein Wert – zählt nicht als schlecht.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
-    }
-
-    static func symbol(_ kind: RecoveryFactor.Kind) -> String {
-        switch kind {
+/// Welche Messgrößenfarbe ein Bereitschaftsfaktor trägt (nur Darstellung).
+extension RecoveryFactor.Kind {
+    /// Eigenes Symbol je Faktor – Schlaf, Ruhepuls und HRV auf einen Blick getrennt.
+    var symbol: String {
+        switch self {
         case .load: "chart.bar.fill"
         case .sleep: "bed.double.fill"
         case .restingHR: "heart.fill"
@@ -354,10 +378,7 @@ struct ReadinessFactorRow: View {
         case .feel: "hand.raised.fill"
         }
     }
-}
 
-/// Welche Messgrößenfarbe ein Bereitschaftsfaktor trägt (nur Darstellung).
-extension RecoveryFactor.Kind {
     var metric: MetricKind {
         switch self {
         case .load: .load
@@ -537,28 +558,36 @@ struct WeekChart: View {
 
 // MARK: Sprints
 
+/// Sprints (E33, Phase 12.3): Bestgeschwindigkeit mit Datum, Zeitraum und Datenqualität · letzte Einheit · Verlauf mit
+/// GPS-Qualität je Einheit · Einheiten. Sprint- und GPS-Logik unverändert – gezählt wird nur die vorhandene Einordnung.
 struct SprintDetailView: View {
     let context: SessionContext
     let available: ClosedRange<Date>
     @State private var range = HistoryRange.window(.all)
 
+    private typealias Measured = (session: ActivitySession, speed: Double, accuracy: Double?)
+
     var body: some View {
         let best = SprintStore.shared.best(sessions: context.sessions)
-        let measured = context.sessions.filter { $0.kind.isFootball && range.contains($0.start) }.compactMap { session -> (session: ActivitySession, speed: Double, accuracy: Double?)? in
-            guard let id = session.workoutID, let entry = SprintStore.shared.current(id), let speed = entry.maxSpeed else { return nil }
-            return (session, speed, entry.medianAccuracy)
-        }
+        let all = Self.measured(context.sessions)
+        let measured = all.filter { range.contains($0.session.start) }
+        let good = measured.filter(Self.isGood).count
         List {
             Section {
                 if let best {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: Spacing.s) {
                         MetricHeader(value: Format.kmh(best.speed), unit: "km/h", title: "Bestgeschwindigkeit",
-                                     subtitle: "erreicht am \(best.date.formatted(date: .abbreviated, time: .omitted)) · alle Einheiten mit GPS")
-                        if best.isProvisional {
-                            StatusChip(title: "vorläufig · Basis \(best.sessions) \(best.sessions == 1 ? "Einheit" : "Einheiten") mit GPS", symbol: "hourglass")
+                                     subtitle: "erreicht am \(best.date.formatted(date: .abbreviated, time: .omitted)) · über alle Einheiten mit GPS")
+                        ChipRow {
+                            if best.isProvisional {
+                                StatusChip(status: .moderate, title: "vorläufig · Basis \(best.sessions) \(best.sessions == 1 ? "Einheit" : "Einheiten")", symbol: "hourglass")
+                            }
+                            let goodAll = all.filter(Self.isGood).count
+                            StatusChip(status: goodAll == all.count ? .good : .moderate,
+                                       title: "GPS: \(goodAll) gut · \(all.count - goodAll) eingeschränkt", symbol: "location.fill")
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, Spacing.xxs)
                 } else {
                     EmptyHint(icon: "location.slash", title: "Noch keine GPS-Geschwindigkeit", message: UserMessage.noGPS)
                 }
@@ -568,22 +597,35 @@ struct SprintDetailView: View {
             if let report = SprintStore.shared.latest {
                 Section("Letzte Einheit mit GPS") { SprintReportView(report: report) }
             }
+            // Ohne jede GPS-Messung kein zweiter Leerzustand – oben steht schon, warum es keine Werte gibt.
+            if !all.isEmpty {
             Section {
                 RangePicker(range: $range, available: available)
                 if measured.isEmpty {
-                    Text("Keine Fußball-Einheit mit GPS-Geschwindigkeit in diesem Zeitraum.").foregroundStyle(.secondary)
+                    EmptyHint(icon: "chart.xyaxis.line", title: "Keine Werte in diesem Zeitraum",
+                              message: "Keine Fußball-Einheit mit GPS-Geschwindigkeit – längeren Zeitraum wählen.")
                 } else {
                     Chart(measured, id: \.session.id) { item in
                         PointMark(x: .value("Datum", item.session.start), y: .value("km/h", item.speed * 3.6))
-                            .foregroundStyle((item.accuracy ?? .infinity) <= RouteQuality.limitedAccuracy ? MetricKind.speed.color : Palette.chartHistory)
-                            .symbol((item.accuracy ?? .infinity) <= RouteQuality.limitedAccuracy ? .circle : .triangle)
+                            .foregroundStyle(Self.isGood(item) ? MetricKind.speed.color : Palette.chartHistory)
+                            .symbol(Self.isGood(item) ? .circle : .triangle)
                     }
                     .chartContainer(.large, label: "Höchstgeschwindigkeit je Einheit, \(range.title)")
+                    StatRow {
+                        Stat(label: "Gute GPS-Qualität", value: "\(good)")
+                        Stat(label: "Eingeschränkt", value: "\(measured.count - good)")
+                    }
                 }
             } header: {
-                Text("Höchstgeschwindigkeit je Einheit")
+                // ⓘ zur GPS-Qualität dort, wo sie wirkt – nicht als zweites gleiches Symbol oben (Phase 12.3).
+                HStack {
+                    Text("Verlauf · Höchstgeschwindigkeit je Einheit")
+                    Spacer()
+                    InfoButton(explanation: Explanations.gpsQuality)
+                }
             } footer: {
-                Text("Kreis: gute GPS-Qualität (Genauigkeit bis 15 m) · Dreieck: eingeschränkt – mit Vorsicht lesen.")
+                Text("Kreis: gute GPS-Qualität (Genauigkeit bis 15 m) · Dreieck: eingeschränkt – mit Vorsicht lesen. Zeitraum: \(range.title).")
+            }
             }
             if !measured.isEmpty {
                 Section("Einheiten") {
@@ -595,10 +637,20 @@ struct SprintDetailView: View {
         }
         .navigationTitle("Sprints")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            InfoButton(explanation: Explanations.sprint)
-            InfoButton(explanation: Explanations.gpsQuality)
+        .toolbar { InfoButton(explanation: Explanations.sprint) }
+    }
+
+    /// Fußball-Einheiten mit gespeicherter Höchstgeschwindigkeit – wie bisher aus dem Sprint-Cache.
+    private static func measured(_ sessions: [ActivitySession]) -> [Measured] {
+        sessions.filter { $0.kind.isFootball }.compactMap { session in
+            guard let id = session.workoutID, let entry = SprintStore.shared.current(id), let speed = entry.maxSpeed else { return nil }
+            return (session, speed, entry.medianAccuracy)
         }
+    }
+
+    /// Dieselbe Grenze wie überall (≤ 15 m Median-Genauigkeit).
+    private static func isGood(_ item: Measured) -> Bool {
+        (item.accuracy ?? .infinity) <= RouteQuality.limitedAccuracy
     }
 }
 

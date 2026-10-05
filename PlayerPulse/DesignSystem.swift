@@ -163,15 +163,18 @@ struct MetricHeader: View {
     private var number: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             BigNumber(value: value)
-            if let unit { Text(unit).font(.title3).foregroundStyle(Palette.textSecondary) }
+            // largeTitle wächst ab den Bedienungshilfe-Größen nicht weiter, title3 schon – ohne Grenze wäre „/ 100“ größer
+            // als „50“. Die Einheit bleibt deshalb bei der größten normalen Stufe (gut lesbar, immer kleiner als die Zahl).
+            if let unit { Text(unit).font(.title3).foregroundStyle(Palette.textSecondary).dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
         }
     }
 
     @ViewBuilder private var labels: some View {
         if title != nil || subtitle != nil {
             VStack(alignment: .leading, spacing: 2) {
-                if let title { Text(title).font(.ppTitle) }
-                if let subtitle { Text(subtitle).font(.ppFootnote).foregroundStyle(Palette.textSecondary) }
+                // Umbrechen statt kürzen – bei sehr großer Schrift wurde sonst „Athletic Performanc…“ abgeschnitten.
+                if let title { Text(title).font(.ppTitle).fixedSize(horizontal: false, vertical: true) }
+                if let subtitle { Text(subtitle).font(.ppFootnote).foregroundStyle(Palette.textSecondary).fixedSize(horizontal: false, vertical: true) }
             }
         }
     }
@@ -338,6 +341,65 @@ struct NormalBand: ChartContent {
             .foregroundStyle(Palette.textSecondary.opacity(0.14))
             .accessibilityLabel(label)
             .accessibilityValue("\(range.lowerBound.formatted(.number.precision(.fractionLength(0...1)))) bis \(range.upperBound.formatted(.number.precision(.fractionLength(0...1))))")
+    }
+}
+
+/// Mini-Verlauf für Kacheln (Phase 12.3): die letzten Tage als kompakte Linie ohne Achsen, optional mit Normalband –
+/// beantwortet „Wie war das in den letzten Tagen?“, kein zweites großes Diagramm. Feste kleine Höhe (unabhängig von der
+/// Schriftgröße); VoiceOver liest eine Zusammenfassung statt einzelner Punkte. Nur vorhandene Tageswerte, nichts gefüllt.
+struct MiniTrend: View {
+    let values: [DayValue]
+    var band: ClosedRange<Double>?
+    let metric: MetricKind
+    /// z. B. „Schlaf“ – für VoiceOver.
+    let label: String
+    var format: (Double) -> String = { $0.formatted(.number.precision(.fractionLength(0...1))) }
+
+    static let height: CGFloat = 36
+    static let days = 7
+
+    /// Die letzten `days` Kalendertage bis jetzt (heute eingeschlossen), älteste zuerst.
+    static func lastDays(_ values: [DayValue], days: Int = days, now: Date = .now, calendar: Calendar = .current) -> [DayValue] {
+        let start = calendar.date(byAdding: .day, value: -(days - 1), to: calendar.startOfDay(for: now)) ?? now
+        return values.filter { $0.date >= start && $0.date <= now }.sorted { $0.date < $1.date }
+    }
+
+    var body: some View {
+        Chart {
+            if let band { NormalBand(range: band) }
+            ForEach(values, id: \.date) { day in
+                LineMark(x: .value("Tag", day.date, unit: .day), y: .value(label, day.value))
+                    .foregroundStyle(metric.color)
+                    .interpolationMethod(.monotone)
+            }
+            if let last = values.last {
+                PointMark(x: .value("Tag", last.date, unit: .day), y: .value(label, last.value))
+                    .foregroundStyle(metric.color)
+                    .symbolSize(30)
+            }
+        }
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
+        .chartYScale(domain: domain)
+        .frame(height: Self.height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label), Verlauf der letzten \(Self.days) Tage")
+        .accessibilityValue(summary)
+    }
+
+    private var domain: ClosedRange<Double> {
+        let numbers = values.map(\.value) + [band?.lowerBound, band?.upperBound].compactMap { $0 }
+        guard let low = numbers.min(), let high = numbers.max() else { return 0...1 }
+        let pad = max((high - low) * 0.2, 0.5)
+        return (low - pad)...(high + pad)
+    }
+
+    private var summary: String {
+        guard let last = values.last, let low = values.map(\.value).min(), let high = values.map(\.value).max() else {
+            return "keine Werte"
+        }
+        return "\(values.count) Tage mit Wert, zuletzt \(format(last.value)), zwischen \(format(low)) und \(format(high))"
+            + (band.map { ", üblicher Bereich \(format($0.lowerBound)) bis \(format($0.upperBound))" } ?? "")
     }
 }
 

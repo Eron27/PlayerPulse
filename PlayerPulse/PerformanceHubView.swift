@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Tab „Leistung“ (Phase 12.2, E51): fester Einstieg in die langfristige Entwicklung – Performance Index, Leistungstests,
-/// Sprints, Normalwerte. Die Ansichten dahinter bleiben vorerst unverändert (ihr Redesign folgt in 12.3); damit hängt
-/// keine Route mehr davon ab, welche Abschnitte auf „Heute“ sichtbar sind.
+/// Tab „Leistung“ (Phase 12.2/12.3, E51/E52): Hero mit dem Athletic Performance Index, darunter was ihn treibt (Ausdauer,
+/// Trainingszeit, Schnelligkeit – je eine Karte), dann Sprints, Leistungstests und Normalwerte. Nur vorhandene Werte;
+/// jede Karte führt in ihr bestehendes Detail.
 struct PerformanceHubView: View {
     let store: TrainingStore
     let health: HealthHistoryStore
@@ -14,19 +14,42 @@ struct PerformanceHubView: View {
                 let data = AppData(store: store, health: health)
                 ScrollView {
                     VStack(alignment: .leading, spacing: Spacing.m) {
-                        PerformanceIndexCard(report: report, age: data.references.age, sessions: data.sessions)
-                        StatRow {
-                            SprintTile(best: data.sprintBest, context: data.context, available: data.available)
-                            LatestTestTile(sessions: data.sessions)
+                        if let report {
+                            Card(title: "Performance Index", icon: "figure.run", showsChevron: true, style: .hero,
+                                 tint: MetricKind.performance.color, context: "langfristig") {
+                                PerformanceHero(report: report)
+                            }
+                            .cardLink { PerformanceDetailView(report: report, age: data.references.age, sessions: data.sessions) }
+                            VStack(alignment: .leading, spacing: Spacing.s) {
+                                SectionHeader(title: "Was treibt deinen Index?")
+                                ForEach(PerformanceFactorKind.allCases, id: \.self) { kind in
+                                    // Anteil steht im Inhalt – nicht doppelt im Kopf.
+                                    Card(title: kind.title, icon: kind.symbol, showsChevron: true, tint: kind.metric.color) {
+                                        PerformanceFactorSummary(kind: kind, report: report)
+                                    }
+                                    .cardLink { PerformanceDetailView(report: report, age: data.references.age, sessions: data.sessions) }
+                                }
+                            }
+                        } else {
+                            Card(title: "Performance Index", icon: "figure.run", style: .hero, tint: MetricKind.performance.color) {
+                                LoadingState(text: "Berechne Performance Index …")
+                            }
                         }
-                        .fixedSize(horizontal: false, vertical: true)
-                        Card(title: "Normalwerte", icon: "waveform.path.ecg", showsChevron: true, tint: MetricKind.recovery.color,
-                             context: "Schlaf · Ruhepuls · HRV · Training") {
-                            Text("Was für dich üblich ist – mit eigenem Zeitraum und üblichem Bereich (10.–90. Perzentil).")
-                                .font(.ppSecondary)
-                                .foregroundStyle(Palette.textSecondary)
+                        VStack(alignment: .leading, spacing: Spacing.s) {
+                            SectionHeader(title: "Bereiche")
+                            StatRow {
+                                SprintTile(best: data.sprintBest, context: data.context, available: data.available)
+                                LatestTestTile(sessions: data.sessions)
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                            Card(title: "Normalwerte", icon: "waveform.path.ecg", showsChevron: true, tint: MetricKind.recovery.color,
+                                 context: "Schlaf · Ruhepuls · HRV · Training") {
+                                Text("Was für dich üblich ist – mit eigenem Zeitraum und üblichem Bereich (10.–90. Perzentil).")
+                                    .font(.ppSecondary)
+                                    .foregroundStyle(Palette.textSecondary)
+                            }
+                            .cardLink { BaselineDetailView(sessions: data.sessions, health: data.history, references: data.references) }
                         }
-                        .cardLink { BaselineDetailView(sessions: data.sessions, health: data.history, references: data.references) }
                     }
                     .padding(Spacing.m)
                     .task(id: data.performanceInputs) { report = await PerformanceIntelligence.compute(data.performanceInputs) }

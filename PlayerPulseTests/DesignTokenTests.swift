@@ -65,6 +65,17 @@ struct DesignTokenSemanticsTests {
         #expect(!StatusLevel.allCases.contains { $0.pair == Palette.brandPair })
     }
 
+    /// Messgrößen untereinander verschieden und keine ist eine Statusfarbe – außer Belastung = Marke (bewusst, E50).
+    /// Phase 12.3: Performance hat eine eigene Farbe, nicht Status „gut“ und nicht Bereitschaft (Erholung).
+    @Test func metricColorsAreDistinctAndNotStatus() {
+        let metrics = MetricKind.allCases.map(\.pair)
+        #expect(Set(metrics.map(\.dark)).count == MetricKind.allCases.count)
+        for metric in MetricKind.allCases {
+            #expect(!StatusLevel.allCases.contains { $0.pair == metric.pair }, "\(metric)")
+        }
+        #expect(MetricKind.performance.pair != MetricKind.recovery.pair)
+    }
+
     /// Jede Statusstufe hat ein eigenes Symbol – Status nie nur über die Farbe.
     @Test func statusSymbolsAreDistinct() {
         #expect(Set(StatusLevel.allCases.map(\.symbol)).count == StatusLevel.allCases.count)

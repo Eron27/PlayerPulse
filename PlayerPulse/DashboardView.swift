@@ -335,7 +335,7 @@ struct PerformanceIndexCard: View {
 
     var body: some View {
         if let report {
-            Card(title: "Performance Index", icon: "figure.run", showsChevron: true, context: "langfristig") {
+            Card(title: "Performance Index", icon: "figure.run", showsChevron: true, tint: MetricKind.performance.color, context: "langfristig") {
                 if report.current.score != nil {
                     MetricHeader(value: report.current.displayScore.map(String.init) ?? "–", unit: "/ 100",
                                  title: "Athletic Performance Index", subtitle: report.current.score.map(PerformanceIntelligence.band))
@@ -358,7 +358,7 @@ struct PerformanceIndexCard: View {
             }
             .cardLink { PerformanceDetailView(report: report, age: age, sessions: sessions) }
         } else {
-            Card(title: "Performance Index", icon: "figure.run") { LoadingState(text: "Berechne Performance Index …") }
+            Card(title: "Performance Index", icon: "figure.run", tint: MetricKind.performance.color) { LoadingState(text: "Berechne Performance Index …") }
         }
     }
 }
@@ -487,7 +487,7 @@ private struct TrendsSection: View {
     }
 
     private func factorTile(_ kind: RecoveryFactor.Kind, value: String?, factors: [RecoveryFactor]) -> some View {
-        Card(title: kind.title, icon: ReadinessFactorRow.symbol(kind), showsChevron: true, style: .tile, tint: kind.metric.color) {
+        Card(title: kind.title, icon: kind.symbol, showsChevron: true, style: .tile, tint: kind.metric.color) {
             Text(value ?? "–").font(.ppMetric)
             Text("Ø 90 Tage").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
         }

@@ -1,7 +1,34 @@
 import Charts
 import SwiftUI
 
-/// Leistungstests (E40): je Test der letzte Wert, Bestwert und Trend – nur innerhalb einer Reihe verglichen.
+/// Kopf der Leistungstests (Phase 12.3): wie viele Testreihen Daten haben, der jüngste gültige Test und seine
+/// Veränderung in seiner Reihe. Rein und testbar – nur Darstellung vorhandener Reihen (E40), nichts neu bewertet.
+nonisolated struct TestHubSummary {
+    /// Je Testart die aktuelle Reihe (neueste Methode/Protokoll) – nur Arten mit mindestens einem gültigen Ergebnis.
+    let current: [PerformanceTestType: TestSeries]
+
+    init(_ tests: [PerformanceTest]) {
+        var current: [PerformanceTestType: TestSeries] = [:]
+        for type in PerformanceTestType.allCases {
+            if let series = TestSeries.make(tests.filter { $0.type == type }).first, series.latest?.result != nil {
+                current[type] = series
+            }
+        }
+        self.current = current
+    }
+
+    /// Testarten mit Daten in fester Reihenfolge.
+    var withData: [PerformanceTestType] { PerformanceTestType.allCases.filter { current[$0] != nil } }
+    var withoutData: [PerformanceTestType] { PerformanceTestType.allCases.filter { current[$0] == nil } }
+
+    /// Jüngster gültiger Test über alle Reihen.
+    var latest: (series: TestSeries, test: PerformanceTest)? {
+        current.values.compactMap { series in series.latest.map { (series, $0) } }.max { $0.test.date < $1.test.date }
+    }
+}
+
+/// Leistungstests (E40, Phase 12.3): oben Übersicht und „Test erfassen“, darunter die Reihen mit Daten, dann die übrigen
+/// Tests als Einstieg – nur innerhalb einer Reihe verglichen.
 struct PerformanceTestsView: View {
     /// Für den GPS-Vergleich beim Sprint.
     let sessions: [ActivitySession]
@@ -9,51 +36,93 @@ struct PerformanceTestsView: View {
 
     var body: some View {
         let store = PerformanceTestStore.shared
+        let summary = TestHubSummary(Array(store.tests.values))
         List {
             Section {
-                Text("Standardisierte Tests machen deine Entwicklung messbar – genauer als Werte aus Training und Spiel. Verglichen wird nur mit dir selbst und nur bei gleichem Test, gleicher Protokollversion und gleicher Messmethode.")
-                    .font(.subheadline)
-            } footer: {
-                Text(ScoreExplanation.disclaimer)
-            }
-            ForEach(PerformanceTestType.allCases) { type in
-                let all = store.tests(type)
-                NavigationLink {
-                    TestTypeView(type: type, sessions: sessions)
-                } label: {
-                    TestSummaryRow(type: type, series: TestSeries.make(all), count: all.count)
+                VStack(alignment: .leading, spacing: Spacing.s) {
+                    if let latest = summary.latest, let result = latest.test.result {
+                        MetricHeader(value: latest.test.type.format(result), title: "Letzter Test · \(latest.test.type.title)",
+                                     subtitle: "\(latest.test.date.formatted(date: .abbreviated, time: .omitted)) · \(latest.test.date.formatted(.relative(presentation: .named)))")
+                        ChipRow {
+                            if let change = latest.series.previous { ChangeChip(type: latest.test.type, change: change) }
+                            StatusChip(title: "\(summary.withData.count) von \(PerformanceTestType.allCases.count) Testreihen mit Daten", symbol: "list.bullet")
+                        }
+                    } else {
+                        EmptyHint(icon: "stopwatch", title: "Noch kein Leistungstest",
+                                  message: "30-m-Sprint, Submax-Lauf oder Yo-Yo-Test – standardisiert gemessen, nur mit dir selbst verglichen.")
+                    }
+                    // Erfassen sichtbar oben statt unter langen Inhalten.
+                    newTestMenu
                 }
+                .padding(.vertical, Spacing.xxs)
+            } footer: {
+                Text("Verglichen wird nur mit dir selbst und nur bei gleichem Test, gleicher Protokollversion und gleicher Messmethode. Den Submax-Lauf startest du auf der Apple Watch: Leistungstest › Submax-Lauf – das Ergebnis erscheint hier automatisch.")
             }
-            Section {
-                ForEach(PerformanceTestType.allCases) { type in
-                    Button(type == .submaxRun ? "Submax-Lauf manuell eintragen" : "\(type.title) eintragen", systemImage: type.symbol) {
-                        newTest = type
+            if !summary.withData.isEmpty {
+                Section("Deine Testreihen") {
+                    ForEach(summary.withData) { type in
+                        let all = store.tests(type)
+                        NavigationLink {
+                            TestTypeView(type: type, sessions: sessions)
+                        } label: {
+                            TestSummaryRow(type: type, series: TestSeries.make(all))
+                        }
                     }
                 }
-            } header: {
-                Text("Neuen Test erfassen")
-            } footer: {
-                Text("Den Submax-Lauf startest du auf der Apple Watch: Leistungstest › Submax-Lauf. Die Watch gibt den Takt vor, das Ergebnis erscheint hier automatisch.")
+            }
+            if !summary.withoutData.isEmpty {
+                Section {
+                    ForEach(summary.withoutData) { type in
+                        NavigationLink {
+                            TestTypeView(type: type, sessions: sessions)
+                        } label: {
+                            // Ein Symbol, ein Titel, ein Satz – kein zweites Leer-Symbol.
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label(type.title, systemImage: type.symbol).font(.ppTitle)
+                                Text(store.tests(type).isEmpty ? "Noch kein Test – Protokoll und Erklärung ansehen" : "Noch kein vollständiger Test")
+                                    .font(.ppFootnote)
+                                    .foregroundStyle(Palette.textSecondary)
+                            }
+                        }
+                    }
+                } header: {
+                    Text(summary.withData.isEmpty ? "Tests" : "Weitere Tests")
+                } footer: {
+                    Text(ScoreExplanation.disclaimer)
+                }
             }
         }
         .navigationTitle("Leistungstests")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { newTestMenu.labelStyle(.iconOnly) }
         .sheet(item: $newTest) { type in
             NavigationStack { TestForm(test: PerformanceTest(type: type)) }
         }
     }
+
+    /// Alle bisherigen Erfassungswege in einem Menü.
+    private var newTestMenu: some View {
+        Menu {
+            ForEach(PerformanceTestType.allCases) { type in
+                Button(type == .submaxRun ? "Submax-Lauf manuell eintragen" : "\(type.title) eintragen", systemImage: type.symbol) {
+                    newTest = type
+                }
+            }
+        } label: {
+            Label("Test erfassen", systemImage: "plus.circle.fill").frame(minHeight: TouchTarget.minimum)
+        }
+    }
 }
 
-/// Übersicht eines Tests (Phase 11.3): letzter Wert der jüngsten Reihe als Hauptwert, wann getestet, Veränderung,
-/// Vergleichbarkeit (Methode + Protokoll), Bestwert, Anzahl und die Bedingungen des letzten Tests.
+/// Eine Testreihe in der Übersicht (Phase 11.3/12.3): letzter Wert als Hauptwert, wann getestet, Veränderung, Reihe
+/// (Methode + Protokoll), Bestwert, Anzahl und die Bedingungen des letzten Tests. Nur Arten mit Daten.
 private struct TestSummaryRow: View {
     let type: PerformanceTestType
     let series: [TestSeries]
-    let count: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(type.title, systemImage: type.symbol).font(.headline)
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            Label(type.title, systemImage: type.symbol).font(.ppTitle)
             if let current = series.first, let latest = current.latest, let result = latest.result {
                 MetricHeader(value: type.format(result), title: "Letzter Test",
                              subtitle: "\(latest.date.formatted(date: .abbreviated, time: .omitted)) · \(latest.date.formatted(.relative(presentation: .named)))")
@@ -66,19 +135,16 @@ private struct TestSummaryRow: View {
                     Stat(label: "Gültige Tests", value: "\(current.tests.count)")
                 }
                 if let conditions = TestConditions.summary(latest) {
-                    Label(conditions, systemImage: "cloud.sun").font(.caption).foregroundStyle(.secondary)
+                    Label(conditions, systemImage: "cloud.sun").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
                 }
                 if series.count > 1 {
                     Text("+ \(series.count - 1) weitere Reihe\(series.count == 2 ? "" : "n") (andere Methode oder Protokollversion)")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.textSecondary)
                 }
-            } else {
-                EmptyHint(icon: type.symbol, title: count == 0 ? "Noch kein Test" : "Noch kein vollständiger Test",
-                          message: "Erfassen unten unter „Neuen Test erfassen“.")
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Spacing.xxs)
     }
 }
 
@@ -143,6 +209,12 @@ struct TestTypeView: View {
     var body: some View {
         let all = PerformanceTestStore.shared.tests(type)
         List {
+            if all.isEmpty {
+                Section {
+                    EmptyHint(icon: type.symbol, title: "Noch kein \(type.title)",
+                              message: "Protokoll und Erklärung stehen unten. Eingetragen wird oben über „+“.")
+                }
+            }
             ForEach(TestSeries.make(all)) { series in
                 Section {
                     SeriesStats(series: series)
@@ -288,8 +360,11 @@ struct TestDetailView: View {
             let series = TestSeries.make(store.tests(type)).first { $0.id == test.seriesKey }
             let earlier = series?.tests.filter { $0.date < test.date } ?? []
             List {
+                // 1. Aktueller Wert
                 Section {
-                    LabeledContent(type.resultTitle, value: test.result.map(type.format) ?? "–")
+                    MetricHeader(value: test.result.map(type.format) ?? "–", title: type.resultTitle,
+                                 subtitle: test.date.formatted(date: .abbreviated, time: .shortened))
+                        .padding(.vertical, Spacing.xxs)
                     switch type {
                     case .sprint30:
                         ForEach(Array(test.attempts.enumerated()), id: \.offset) { index, time in
@@ -308,25 +383,14 @@ struct TestDetailView: View {
                     case .yoyoIR1, .yoyoIR2:
                         if let level = test.level, !level.isEmpty { LabeledContent("Stufe", value: level) }
                     }
-                    LabeledContent("Datum", value: test.date.formatted(date: .abbreviated, time: .shortened))
-                    LabeledContent("Protokoll", value: "v\(test.protocolVersion)")
-                    LabeledContent("Messung", value: test.method.title + (test.method.isAutomatic ? " · automatisch" : " · manuell eingetragen"))
                 } footer: {
                     if let reason = test.incompleteReason { Text("Nicht im Vergleich: \(reason)").foregroundStyle(StatusLevel.moderate.color) }
                 }
-                Section("Qualität") {
-                    QualityLabel(quality: test.quality)
-                    ForEach(test.quality.reasons, id: \.self) { Text($0).font(.caption) }
+                // 2. Verlauf der Reihe
+                if let series, series.tests.count >= 2 {
+                    Section("Verlauf – \(series.title)") { SeriesChart(series: series) }
                 }
-                if test.surface != nil || test.wind != nil || test.temperature != nil || test.rested != nil || !(test.note ?? "").isEmpty {
-                    Section("Bedingungen") {
-                        if let surface = test.surface { LabeledContent("Untergrund", value: surface.title) }
-                        if let wind = test.wind { LabeledContent("Wind", value: wind.title) }
-                        if let temperature = test.temperature { LabeledContent("Temperatur", value: "\(temperature) °C") }
-                        if let rested = test.rested { LabeledContent("Ausgeruht", value: rested ? "ja" : "nein") }
-                        if let note = test.note, !note.isEmpty { Text(note).font(.subheadline) }
-                    }
-                }
+                // 3. Vergleich – nur gleiche Reihe
                 Section {
                     if let previous = earlier.last, test.isComparable, let series {
                         let partial = TestSeries(type: type, protocolVersion: series.protocolVersion, method: series.method,
@@ -349,15 +413,34 @@ struct TestDetailView: View {
                     }
                     if series == nil || earlier.isEmpty {
                         Text("Noch kein früherer Test in dieser Reihe (\(test.method.title), Protokoll v\(test.protocolVersion)).")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.ppFootnote)
+                            .foregroundStyle(Palette.textSecondary)
                     }
                 } header: {
                     Text("Vergleich – nur gleiche Reihe")
                 } footer: {
                     Text(type.comparabilityHint)
                 }
+                // 4. Bedingungen
+                if test.surface != nil || test.wind != nil || test.temperature != nil || test.rested != nil || !(test.note ?? "").isEmpty {
+                    Section("Bedingungen") {
+                        if let surface = test.surface { LabeledContent("Untergrund", value: surface.title) }
+                        if let wind = test.wind { LabeledContent("Wind", value: wind.title) }
+                        if let temperature = test.temperature { LabeledContent("Temperatur", value: "\(temperature) °C") }
+                        if let rested = test.rested { LabeledContent("Ausgeruht", value: rested ? "ja" : "nein") }
+                        if let note = test.note, !note.isEmpty { Text(note).font(.ppSecondary) }
+                    }
+                }
+                // 5. Messmethode und Qualität
+                Section("Messmethode") {
+                    LabeledContent("Protokoll", value: "v\(test.protocolVersion)")
+                    LabeledContent("Messung", value: test.method.title + (test.method.isAutomatic ? " · automatisch" : " · manuell eingetragen"))
+                    QualityLabel(quality: test.quality)
+                    ForEach(test.quality.reasons, id: \.self) { Text($0).font(.ppFootnote) }
+                }
                 if type == .sprint30 { GPSComparison(test: test, sessions: sessions) }
+                // 6. Erklärung / Methodik – dieselbe wie in der Testreihe.
+                ExplanationSection(explanation: type.explanation)
                 Section {
                     Button("Test löschen", role: .destructive) { confirmDelete = true }
                 }

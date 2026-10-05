@@ -99,6 +99,9 @@ nonisolated enum StatusLevel: Sendable, CaseIterable {
 /// Messgrößen – Farben für Diagramme und Symbole einer Größe. KEINE Statusfarben: Eine korallene HF-Linie heißt nicht „schlecht“.
 nonisolated enum MetricKind: Sendable, CaseIterable {
     case load, heartRate, speed, recovery, wellness
+    /// Athletic Performance Index (Phase 12.3): eigene Rolle – Rosé, unverwechselbar mit Bereitschaft (Indigo), Status
+    /// „gut“ (Smaragd), Belastung (Lime) und Herzfrequenz (Koralle).
+    case performance
 
     var pair: ColorPair {
         switch self {
@@ -107,6 +110,7 @@ nonisolated enum MetricKind: Sendable, CaseIterable {
         case .speed: ColorPair(dark: 0x3DD6E8, light: 0x006F7A)
         case .recovery: ColorPair(dark: 0x8F8CFF, light: 0x4B48C4)
         case .wellness: ColorPair(dark: 0xC38BFA, light: 0x7D3BC4)
+        case .performance: ColorPair(dark: 0xF472B6, light: 0xB0306E)
         }
     }
 

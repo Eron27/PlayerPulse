@@ -433,13 +433,15 @@ struct ZoneBreakdown: View {
 
 struct ShareBar: View {
     let share: Double
+    /// Messgrößenfarbe (Phase 12.3, z. B. Performance-Faktoren); ohne Angabe die Heatmap-Farbe wie bisher.
+    var tint: Color?
 
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.secondary.opacity(0.2))
                 if share > 0 {
-                    Capsule().fill(HeatmapCanvas.color(0.75)).frame(width: max(4, proxy.size.width * min(share, 1)))
+                    Capsule().fill(tint ?? HeatmapCanvas.color(0.75)).frame(width: max(4, proxy.size.width * min(share, 1)))
                 }
             }
         }
