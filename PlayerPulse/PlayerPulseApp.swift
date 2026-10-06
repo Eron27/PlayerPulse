@@ -83,7 +83,7 @@ enum WatchSync {
     static var maxHR: Reference<Double>? {
         didSet { if maxHR != oldValue { send() } }
     }
-    /// m/s, persönliche Bestgeschwindigkeit (`SprintStore.best`) – die Watch leitet daraus dieselbe Sprintschwelle ab.
+    /// m/s, persönliche Sprintbasis (`SprintStore.Best.sprintBase`, E62) – die Watch leitet daraus dieselbe Sprintschwelle ab.
     static var sprintBest: Double? {
         didSet { if sprintBest != oldValue { send() } }
     }

@@ -132,7 +132,7 @@ struct HistoryView: View {
         let months = HistoryFilter.months(entries)
         let rangeActive: Bool = if case .window(.all) = range { false } else { true }
         let visible = all.filter { !hidden.contains($0.id) }
-        let context = SessionContext(sessions: visible, best: SprintStore.shared.best(sessions: visible)?.speed,
+        let context = SessionContext(sessions: visible, best: SprintStore.shared.best(sessions: visible),
                                      maxHR: AthleteReferences(profile: ProfileStore.shared.profile, health: health.history, hidden: hidden).maxHR)
         NavigationStack {
             DataContainer(store: store, health: health) {

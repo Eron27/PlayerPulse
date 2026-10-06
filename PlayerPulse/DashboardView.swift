@@ -31,7 +31,7 @@ struct AppData {
         self.profile = profile
         self.sprintBest = sprintBest
         self.references = references
-        self.context = SessionContext(sessions: sessions, best: sprintBest?.speed, maxHR: references.maxHR)
+        self.context = SessionContext(sessions: sessions, best: sprintBest, maxHR: references.maxHR)
         self.available = RangePicker.available(sessions: sessions, health: health.history)
         self.performanceInputs = PerformanceInputs.make(sessions: sessions, vo2max: health.history.vo2max,
                                                         restingHR: health.history.restingHR, sprints: SprintStore.shared,
@@ -88,7 +88,7 @@ struct DashboardView: View {
                     }
                     // Dieselbe HFmax auf der Watch (Zonen live, HF-Belastung) – E35.
                     .task(id: data.references.maxHR) { WatchSync.maxHR = data.references.maxHR }
-                    .task(id: data.sprintBest?.speed) { WatchSync.sprintBest = data.sprintBest?.speed }
+                    .task(id: data.sprintBest?.sprintBase) { WatchSync.sprintBest = data.sprintBest?.sprintBase }
                     // Submax-Läufe der Watch übernehmen (E40) – neu angekommene Test-Workouts oder beim Start erneut prüfen.
                     .task(id: store.trainings.filter { $0.session.test != nil }.map(\.id)) {
                         await PerformanceTestStore.shared.importWatchTests(store.trainings)
@@ -431,7 +431,7 @@ private struct RecentSection: View {
                 }
             }
             .cardLink {
-                SessionDetailView(session: session, best: data.sprintBest?.speed, maxHR: data.references.maxHR, others: data.sessions)
+                SessionDetailView(session: session, best: data.sprintBest, maxHR: data.references.maxHR, others: data.sessions)
             }
         } else {
             Card(title: "Letzte Einheit", icon: "soccerball") {
@@ -543,7 +543,7 @@ struct SprintReportView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        Text("Sprint = mind. 1 s ab \(Format.kmh(main.threshold)) km/h (80 % deiner Bestgeschwindigkeit, mind. 18 km/h) · Watch-GPS, Ausreißer gefiltert · nur deine eigenen Werte")
+        Text("Sprint = mind. 1 s ab \(Format.kmh(main.threshold)) km/h bis zum gemessenen Abbremsen (80 % deines gehaltenen Höchsttempos, mind. 18 km/h) · Watch-GPS, Ausreißer gefiltert · nur deine eigenen Werte")
             .font(.caption2)
             .foregroundStyle(.secondary)
     }

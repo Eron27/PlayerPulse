@@ -18,11 +18,15 @@ final class SprintStore {
         /// m, Median der Positionsgenauigkeit der Route – GPS-Qualität für die Performance-Auswertung (E39). Neu in
         /// Phase 8 (nur angehängt): Ältere Einträge mit Geschwindigkeit, aber ohne diesen Wert werden einmal nachgerechnet.
         var medianAccuracy: Double? = nil
+        /// m/s, Sprintbasis (`SpeedAnalysis.sprintBase`, E62) – neu ab Version 5, nur angehängt; nil = kein gehaltenes Tempo.
+        var sprintBase: Double? = nil
     }
 
     struct Best: Equatable {
-        /// m/s
+        /// m/s – angezeigte Bestgeschwindigkeit (höchster bestätigter Punkt).
         let speed: Double
+        /// m/s – höchstes gehaltenes Tempo über alle Einheiten; daraus die Sprintschwelle (E62). nil = noch keins.
+        var sprintBase: Double? = nil
         let sessionID: UUID
         let date: Date
         /// Fußball-Einheiten mit GPS-Geschwindigkeit – unter `minimumSessions` ist die Basis vorläufig.
@@ -62,8 +66,9 @@ final class SprintStore {
             guard let id = session.workoutID, let speed = current(id)?.maxSpeed else { return nil }
             return (speed, session)
         }
+        let base = measured.compactMap { $0.session.workoutID.flatMap { current($0)?.sprintBase } }.max()
         return measured.max { $0.speed < $1.speed }.map {
-            Best(speed: $0.speed, sessionID: $0.session.id, date: $0.session.start, sessions: measured.count)
+            Best(speed: $0.speed, sprintBase: base, sessionID: $0.session.id, date: $0.session.start, sessions: measured.count)
         }
     }
 
@@ -81,10 +86,12 @@ final class SprintStore {
                 guard let id = session.workoutID else { continue }
                 do {
                     let samples = try await read(id)
-                    let maxSpeed = SpeedAnalysis(samples: samples).maxSpeed
+                    let analysis = SpeedAnalysis(samples: samples)
+                    let maxSpeed = analysis.maxSpeed
                     if maxSpeed == nil, now.timeIntervalSince(session.start) < Self.noRouteGracePeriod { continue }
                     entries[id] = Entry(workoutID: id, version: SpeedCleaning.version, maxSpeed: maxSpeed, date: session.start,
-                                        medianAccuracy: DeviceCheck.RouteStats(samples: samples).medianAccuracy)
+                                        medianAccuracy: DeviceCheck.RouteStats(samples: samples).medianAccuracy,
+                                        sprintBase: analysis.sprintBase)
                     changed = true
                     if newest == nil, maxSpeed != nil { newest = (id, samples) }
                 } catch {
@@ -103,7 +110,7 @@ final class SprintStore {
             latest = nil
             return
         }
-        guard latest?.session != last || latest?.best != best.speed else { return }
+        guard latest?.session != last || latest?.best != best.speed || latest?.sprintBase != best.sprintBase else { return }
         let samples: [SpeedSample]
         if let newest, newest.id == id {
             samples = newest.samples
@@ -115,7 +122,7 @@ final class SprintStore {
             }
         }
         guard !Task.isCancelled else { return }
-        latest = SprintReport(session: last, samples: samples, best: best.speed)
+        latest = SprintReport(session: last, samples: samples, best: best.speed, sprintBase: best.sprintBase)
     }
 
     /// Cache-Eintrag der aktuellen Algorithmus-Version; ältere gelten als fehlend.

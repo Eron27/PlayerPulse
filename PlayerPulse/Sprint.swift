@@ -1,19 +1,23 @@
 import Foundation
 
-/// Sprintauswertung einer Einheit gegen die persönliche Bestgeschwindigkeit. Aufwärmen und Spiel bleiben getrennt (E31):
+/// Sprintauswertung einer Einheit gegen die persönliche Sprintbasis (E62). Aufwärmen und Spiel bleiben getrennt (E31):
 /// Mit Timeline und Anpfiff zählt als Spiel nur 1. + 2. Halbzeit (ohne Aufwärmen, Halbzeitpause, nach dem Abpfiff);
 /// ohne Abpfiff läuft die letzte Hälfte bis zum Workout-Ende. Ohne Timeline: ganze Aufzeichnung, nicht getrennt.
 nonisolated struct SprintReport: Equatable {
     let session: ActivitySession
+    /// m/s, angezeigte Bestgeschwindigkeit (für den Anteil).
     let best: Double
+    /// m/s, persönliche Sprintbasis – daraus die Schwelle; nil = noch keine, dann gilt die Untergrenze.
+    let sprintBase: Double?
     let main: SprintSummary
     let warmup: SprintSummary?
     let isSeparated: Bool
 
-    init(session: ActivitySession, samples: [SpeedSample], best: Double) {
+    init(session: ActivitySession, samples: [SpeedSample], best: Double, sprintBase: Double?) {
         self.session = session
         self.best = best
-        let threshold = SprintThresholds.sprint(best: best)
+        self.sprintBase = sprintBase
+        let threshold = SprintThresholds.sprint(best: sprintBase ?? 0)
         guard let play = PlayIntervals(session: session) else {
             main = SprintSummary(analysis: SpeedAnalysis(samples: samples), threshold: threshold)
             warmup = nil

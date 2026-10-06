@@ -50,7 +50,7 @@ struct SpeedInvariantTests {
         #expect(abs(sprint.averageSpeed - 6.2) < 1e-9)
         #expect(invariantHolds(floor, best: 7.2))
         // Bestwert der Einheit = ihr Höchstwert → Schwelle 5,76 m/s, ein Punkt allein ist kein Sprint; Anteil 100 %.
-        let report = SprintReport(session: session(duration: 600), samples: fieldTest, best: 7.2)
+        let report = SprintReport(session: session(duration: 600), samples: fieldTest, best: 7.2, sprintBase: 7.2)
         #expect(report.main.maxSpeed == 7.2)
         #expect(report.main.count == 0)
         #expect(report.shareOfBest == 1)
@@ -91,13 +91,13 @@ struct SpeedInvariantTests {
             #expect(analysis.maxSpeed == diagnostics.topSpeed, note)
             if let top = analysis.maxSpeed {
                 #expect(top <= SpeedCleaning.maxSpeed, note)
-                // Der Höchstwert ist ein bereinigter Punkt mit Nachbar – und kein solcher Punkt liegt darüber.
-                let withNeighbour = clean.indices.filter { hasNeighbour($0, clean) }.map { clean[$0].speed }
-                #expect(withNeighbour.max() == top, note)
+                // Der Höchstwert ist ein bestätigter bereinigter Punkt (E62) – und kein solcher Punkt liegt darüber.
+                let confirmed = clean.indices.filter { isConfirmed($0, clean) }.map { clean[$0].speed }
+                #expect(confirmed.max() == top, note)
                 #expect(top <= (diagnostics.highestCandidate ?? -1), note)
                 #expect((diagnostics.highestCandidate ?? .infinity) <= (diagnostics.rawMax ?? -1), note)
             } else {
-                #expect(!clean.indices.contains { hasNeighbour($0, clean) }, note)
+                #expect(!clean.indices.contains { isConfirmed($0, clean) }, note)
             }
             let other = Double.random(in: 0...10, using: &rng)
             let best = max(analysis.maxSpeed ?? 0, other)
@@ -115,7 +115,7 @@ struct SpeedInvariantTests {
                           .init(date: t0.addingTimeInterval(halftime), kind: .firstHalfEnd, source: .watch),
                           .init(date: t0.addingTimeInterval(secondHalf), kind: .secondHalfStart, source: .watch),
                           .init(date: t0.addingTimeInterval(end), kind: .matchEnd, source: .watch)]
-            let report = SprintReport(session: session(duration: span, kind: .match, timeline: events), samples: route, best: best)
+            let report = SprintReport(session: session(duration: span, kind: .match, timeline: events), samples: route, best: best, sprintBase: best)
             #expect(invariantHolds(report.main, best: best), note)
             #expect((report.main.maxSpeed ?? 0) <= (analysis.maxSpeed ?? 0), note)
             #expect((report.warmup?.maxSpeed ?? 0) <= (analysis.maxSpeed ?? 0), note)
@@ -126,6 +126,16 @@ struct SpeedInvariantTests {
             #expect((diagnostics.rejected[.isolated] ?? 0) == clean.indices.filter { !hasNeighbour($0, clean) }.count, note)
         }
     }
+}
+
+/// Bestätigt (E62): Im selben lückenlosen Stück folgt danach ein langsamerer Punkt.
+private func isConfirmed(_ index: Int, _ samples: [SpeedSample]) -> Bool {
+    var next = index + 1
+    while next < samples.count, SpeedCleaning.consecutive(samples[next - 1], samples[next]) {
+        if samples[next].speed < samples[index].speed { return true }
+        next += 1
+    }
+    return false
 }
 
 private func hasNeighbour(_ index: Int, _ samples: [SpeedSample]) -> Bool {
@@ -180,13 +190,13 @@ struct SpeedSpikeRuleTests {
     @Test func oneNeighbour() {
         #expect(SpeedCleaning.clean(series([4, 4, 10.5])).map(\.speed) == [4, 4])
         #expect(SpeedCleaning.clean(series([10.5, 4, 4])).map(\.speed) == [4, 4])
-        #expect(SpeedAnalysis(samples: series([4, 4, 10.5])).maxSpeed == 4)
+        #expect(SpeedAnalysis(samples: series([4, 3, 10.5])).maxSpeed == 4)
         // Erster Punkt nach einer Lücke (3,5 s): nur der rechte Nachbar zählt.
-        let afterGap = [sample(0, 4), sample(1, 4), sample(4.5, 10.5), sample(5.5, 4), sample(6.5, 4)]
-        #expect(SpeedCleaning.clean(afterGap).map(\.speed) == [4, 4, 4, 4])
+        let afterGap = [sample(0, 4), sample(1, 4), sample(4.5, 10.5), sample(5.5, 4), sample(6.5, 3)]
+        #expect(SpeedCleaning.clean(afterGap).map(\.speed) == [4, 4, 4, 3])
         #expect(SpeedAnalysis(samples: afterGap).maxSpeed == 4)
         // Letzter Punkt vor einer Lücke.
-        let beforeGap = [sample(0, 4), sample(1, 4), sample(2, 10.5), sample(5, 4), sample(6, 4)]
+        let beforeGap = [sample(0, 4), sample(1, 4), sample(2, 10.5), sample(5, 4), sample(6, 3)]
         #expect(SpeedAnalysis(samples: beforeGap).maxSpeed == 4)
         #expect(SpeedCleaning.diagnose(beforeGap).rejected[.spike] == 1)
     }
@@ -194,11 +204,14 @@ struct SpeedSpikeRuleTests {
     /// Grenze und echte Zeit auch mit einem Nachbarn: Höchstpunkt genau 3 m/s² bleibt, 5 m/s über 2 s (2,5 m/s²) auch.
     @Test func oneNeighbourAtLimitOrSlow() {
         #expect(SpeedCleaning.clean(series([4, 4, 7])).count == 3)
-        #expect(SpeedAnalysis(samples: series([4, 4, 7])).maxSpeed == 7)
-        #expect(SpeedAnalysis(samples: series([4, 4, 7.1])).maxSpeed == 4)
+        #expect(SpeedCleaning.clean(series([4, 4, 7.1])).count == 2)
+        // Version 5 (E62): am Ende ohne gemessenes Abbremsen nie Höchstwert – auch wenn der Punkt bleibt.
+        #expect(SpeedAnalysis(samples: series([4, 4, 7])).maxSpeed == nil)
+        #expect(SpeedAnalysis(samples: series([7, 4, 4])).maxSpeed == 7)
         let slow = [sample(0, 4), sample(2, 9)]
         #expect(SpeedCleaning.clean(slow) == slow)
-        #expect(SpeedAnalysis(samples: slow).maxSpeed == 9)
+        #expect(SpeedAnalysis(samples: slow).maxSpeed == nil)
+        #expect(SpeedAnalysis(samples: [sample(0, 9), sample(2, 4)]).maxSpeed == 9)
     }
 
     /// Version 3: Höchstpunkt über allen Nachbarn schon ab 3 m/s² eine Spitze (Feldtest-Ausreißer 6,0 → 10,5 → 6,2);
@@ -217,19 +230,19 @@ struct SpeedSpikeRuleTests {
 
     /// Isoliert (kein Nachbar innerhalb 2,5 s): nie Höchstwert, nie Teil eines Sprints – bleibt aber in `clean` (nur Diagnose).
     @Test func isolatedPointNeverCounts() {
-        let samples = [sample(0, 3), sample(1, 3), sample(4, 9), sample(7, 3), sample(8, 3)]
+        let samples = [sample(0, 3), sample(1, 3), sample(4, 9), sample(7, 3), sample(8, 2)]
         let analysis = SpeedAnalysis(samples: samples)
         #expect(analysis.maxSpeed == 3)
         #expect(analysis.efforts(above: 0).allSatisfy { $0.peakSpeed < 9 })
         #expect(SpeedCleaning.clean(samples).count == 5)
         #expect(SpeedAnalysis(samples: [sample(0, 9)]).maxSpeed == nil)
         // Genau 2,5 s Abstand ist noch ein Nachbar.
-        #expect(SpeedAnalysis(samples: [sample(0, 3), sample(2.5, 9)]).maxSpeed == 9)
+        #expect(SpeedAnalysis(samples: [sample(0, 9), sample(2.5, 3)]).maxSpeed == 9)
     }
 
     /// Der Nachbar muss im selben Abschnitt liegen: kein Höchstwert über die Halbzeit hinweg.
     @Test func neighbourMustBeInSameSegment() {
-        let samples = [sample(0, 8), sample(1, 9), sample(5, 3), sample(6, 3)]
+        let samples = [sample(0, 9), sample(1, 8), sample(5, 3), sample(6, 2)]
         let intervals = [DateInterval(start: t0, end: t0.addingTimeInterval(1)), DateInterval(start: t0.addingTimeInterval(1), end: t0.addingTimeInterval(10))]
         #expect(SpeedAnalysis(samples: samples).maxSpeed == 9)
         #expect(SpeedAnalysis(samples: samples, intervals: intervals).maxSpeed == 3)
@@ -251,7 +264,7 @@ struct SpeedFilterTests {
     /// Genau 11 m/s bleibt, darüber fällt weg – als Obergrenze, nicht als Spitze.
     @Test func cap() {
         #expect(SpeedAnalysis(samples: series([8, 8, 11, 8])).maxSpeed == 11)
-        let over = series([4, 4, 11.5, 4, 4])
+        let over = series([4, 4, 11.5, 4, 3])
         #expect(SpeedAnalysis(samples: over).maxSpeed == 4)
         let diagnostics = SpeedCleaning.diagnose(over)
         #expect(diagnostics.rejected == [.aboveCap: 1])
@@ -277,7 +290,7 @@ struct SpeedFilterTests {
     /// Fahrzeugregel weiterhin: > 10 s ab 7 m/s samt Anfahren/Bremsen ab 5 m/s fällt weg – auch Werte über 11 m/s zählen
     /// dort als Fahrzeug (nicht als Obergrenze), sonst blieben Stücke als „Sprint“.
     @Test func vehicleRuleUnchanged() {
-        let ride = series([3, 3, 5] + Array(repeating: 8, count: 12) + [5, 3, 3])
+        let ride = series([3, 3, 5] + Array(repeating: 8, count: 12) + [5, 3, 2])
         let diagnostics = SpeedCleaning.diagnose(ride)
         #expect(diagnostics.rejected == [.vehicle: 14])
         #expect(diagnostics.highestRejected == SpeedDiagnostics.Rejection(speed: 8, reason: .vehicle))
@@ -285,8 +298,8 @@ struct SpeedFilterTests {
         #expect(diagnostics.topSpeed == 3)
         #expect(SpeedCleaning.diagnose(series([3, 3] + Array(repeating: 12, count: 12) + [3, 3])).rejected == [.vehicle: 12])
         // 10 s bleiben (Sprint), 11 s nicht.
-        #expect(SpeedAnalysis(samples: series(Array(repeating: 8, count: 11))).maxSpeed == 8)
-        #expect(SpeedAnalysis(samples: series(Array(repeating: 8, count: 12))).maxSpeed == nil)
+        #expect(SpeedAnalysis(samples: series(Array(repeating: 8, count: 11) + [6.5])).maxSpeed == 8)
+        #expect(SpeedAnalysis(samples: series(Array(repeating: 8, count: 12) + [6.5])).maxSpeed == nil)
     }
 }
 
@@ -329,7 +342,7 @@ struct SpeedDiagnosticsTests {
 
     /// Kandidat = nach Genauigkeit und Duplikaten, vor Fahrzeug/Obergrenze/Spitze; Duplikat zählt nicht als Kandidat.
     @Test func highestCandidateStage() {
-        let diagnostics = SpeedCleaning.diagnose(series([3, 3, 3]) + [sample(1, 9.9), sample(3, 9.5, horizontalAccuracy: 40)])
+        let diagnostics = SpeedCleaning.diagnose(series([3, 3, 2]) + [sample(1, 9.9), sample(3, 9.5, horizontalAccuracy: 40)])
         #expect(diagnostics.highestCandidate == 3)
         #expect(diagnostics.rawMax == 9.9)
         #expect(diagnostics.topSpeed == 3)

@@ -4,8 +4,8 @@ import SwiftUI
 /// Alles, was eine Einheiten-Zeile braucht, um ins Detail zu führen (E43) – einmal im Dashboard gebaut.
 struct SessionContext {
     let sessions: [ActivitySession]
-    /// Persönliche Bestgeschwindigkeit (m/s).
-    let best: Double?
+    /// Persönliche Bestgeschwindigkeit und Sprintbasis.
+    let best: SprintStore.Best?
     let maxHR: Reference<Double>?
 }
 
@@ -722,7 +722,7 @@ struct SprintDetailView: View {
             InfoButton(explanation: Explanations.sprint, context: SprintStore.shared.best(sessions: context.sessions).map { best in
                 let all = Self.measured(context.sessions)
                 let limited = all.count - all.filter(Self.isGood).count
-                return MetricContext(value: "Bestgeschwindigkeit \(Format.kmh(best.speed)) km/h",
+                return MetricContext(value: "Bestgeschwindigkeit \(Format.kmh(best.speed)) km/h · Sprint ab \(Format.kmh(SprintThresholds.sprint(best: best.sprintBase ?? 0))) km/h",
                                      caution: best.isProvisional ? "vorläufig · Basis \(best.sessions) \(best.sessions == 1 ? "Einheit" : "Einheiten")"
                                         : limited > 0 ? "\(limited) von \(all.count) Einheiten mit eingeschränktem GPS" : nil)
             })

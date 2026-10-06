@@ -162,7 +162,7 @@ final class SprintStoreTests {
         await store.update(sessions: [old, newer], now: now)
         #expect(Set(stub.calls) == [old.workoutID!, newer.workoutID!])
         #expect(store.entries[old.workoutID!] == .init(workoutID: old.workoutID!, version: SpeedCleaning.version, maxSpeed: 8.5, date: old.start,
-                                                        medianAccuracy: 5)) // GPS-Genauigkeit der Route (E39)
+                                                        medianAccuracy: 5, sprintBase: 8.5)) // GPS-Genauigkeit (E39), Sprintbasis (E62)
         #expect(store.entries[newer.workoutID!]?.maxSpeed == 8)
         #expect(store.entries[newer.workoutID!]?.version == SpeedCleaning.version)
         #expect(byID(stored() ?? []) == byID(Array(store.entries.values)))
@@ -223,12 +223,12 @@ final class SprintStoreTests {
         await store.update(sessions: [a, b, c, noGPS], now: now)
 
         let best = try #require(store.best(sessions: [a, b, c, noGPS]))
-        #expect(best == SprintStore.Best(speed: 9, sessionID: b.id, date: b.start, sessions: 3))
+        #expect(best == SprintStore.Best(speed: 9, sprintBase: 9, sessionID: b.id, date: b.start, sessions: 3))
         #expect(!best.isProvisional)
 
         // b ausgeblendet → fehlt in `sessions` → zählt nicht.
         let withoutB = try #require(store.best(sessions: [a, c, noGPS]))
-        #expect(withoutB == SprintStore.Best(speed: 8.5, sessionID: c.id, date: c.start, sessions: 2))
+        #expect(withoutB == SprintStore.Best(speed: 8.5, sprintBase: 8.5, sessionID: c.id, date: c.start, sessions: 2))
         #expect(withoutB.isProvisional)
 
         // Gleiche Aufzeichnung, aber keine Fußball-Einheit mehr → zählt nicht.

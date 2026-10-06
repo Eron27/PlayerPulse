@@ -91,7 +91,7 @@ nonisolated enum Explanations {
     static let sprint = ScoreExplanation(
         title: "Sprintanalyse",
         meaning: "Sprints, Sprintdistanz und Höchstgeschwindigkeit deiner Einheit aus der GPS-Route der Watch – gemessen an deiner eigenen Bestgeschwindigkeit, nicht an Profiwerten.",
-        calculation: "Ein Sprint ist mindestens 1 s schneller als \(Int(SprintThresholds.sprintFraction * 100)) % deiner Bestgeschwindigkeit (mindestens \(Format.kmh(SprintThresholds.minimumSprint)) km/h). Vorher werden GPS-Ausreißer entfernt: ungenaue Punkte, Sprünge, Fahrten. Bei Spielen mit Timeline zählt nur die Spielzeit, das Aufwärmen steht getrennt.",
+        calculation: "Ein Sprint ist mindestens 1 s schneller als \(Int(SprintThresholds.sprintFraction * 100)) % deines höchsten gehaltenen Tempos (über zwei GPS-Messungen, mindestens \(Format.kmh(SprintThresholds.minimumSprint)) km/h) und endet mit gemessenem Abbremsen. Höchstwerte zählen nur, wenn GPS danach langsamer misst – ein Tempo, das bis in eine GPS-Lücke steigt, ist unbestätigt. Vorher werden GPS-Ausreißer entfernt: ungenaue Punkte, Sprünge, Fahrten. Bei Spielen mit Timeline zählt nur die Spielzeit, das Aufwärmen steht getrennt.",
         used: [], missing: [],
         influences: ["GPS-Empfang (Bebauung, Tribünen, Uhr unter dem Ärmel)", "Wie viele Sprintsituationen die Einheit bietet (Spiel vs. Kleinfeld)", "Deine persönliche Bestgeschwindigkeit als Schwelle"],
         dataSources: ["GPS-Route der Apple Watch (etwa 1 Punkt pro Sekunde) aus Apple Health"],

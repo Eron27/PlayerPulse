@@ -37,14 +37,15 @@ struct LiveSpeedTests {
     }
 
     /// Der neueste Punkt zählt erst mit Nachfolger (sonst stünde eine Einzelspitze kurz als Höchstwert da);
-    /// `current` fehlt nach einer GPS-Lücke.
+    /// `current` fehlt nach einer GPS-Lücke. Version 5 (E62): Höchstwert erst mit gemessenem Abbremsen danach.
     @Test func newestPointWaitsForSuccessor() {
         #expect(SpeedAnalysis.live([]).top == nil && SpeedAnalysis.live([]).current == nil)
-        #expect(SpeedAnalysis.live(series([3, 3, 9.9])).top == 3)
-        #expect(SpeedAnalysis.live(series([3, 3, 9.9])).current == 3)
-        #expect(SpeedAnalysis.live(series([3, 3, 9.9, 9.9])).top == 9.9)
-        #expect(SpeedAnalysis.live(series([4, 4, 10.5, 4])).top == 4) // Spitze erkannt, sobald der Nachfolger da ist
-        let gap = series([3, 3]) + series([3], from: 5)
+        #expect(SpeedAnalysis.live(series([3, 2, 9.9])).top == 3)
+        #expect(SpeedAnalysis.live(series([3, 2, 9.9])).current == 2)
+        #expect(SpeedAnalysis.live(series([3, 3, 9.9, 9.9, 8])).top == nil) // noch kein Abbremsen gesichert
+        #expect(SpeedAnalysis.live(series([3, 3, 9.9, 9.9, 8, 7])).top == 9.9)
+        #expect(SpeedAnalysis.live(series([4, 3, 10.5, 4])).top == 4) // Spitze erkannt, sobald der Nachfolger da ist
+        let gap = series([3, 2]) + series([3], from: 5)
         #expect(SpeedAnalysis.live(gap).current == nil)
         #expect(SpeedAnalysis.live(gap).top == 3)
     }
@@ -70,14 +71,13 @@ struct LiveSpeedTests {
         }
     }
 
-    /// Prove-It: Vergessener Stopp mit dem Auto (30 km/h). Das iPhone verwirft die Fahrt (> 10 s ab 25,2 km/h), live zählt
-    /// die Watch ihre ersten Sekunden, bevor die Fahrzeugregel greifen kann – und merkt sie sich als Höchstwert.
+    /// Vergessener Stopp mit dem Auto (30 km/h). Das iPhone verwirft die Fahrt (> 10 s ab 25,2 km/h). Früher (bekannter
+    /// Fehler) übernahm die Watch live ihre ersten Sekunden als Höchstwert; seit E62 zählt ein Wert erst mit gemessenem
+    /// Abbremsen – bis dahin hat die Fahrzeugregel die Fahrt schon verworfen.
     @Test func carRideIsNotLiveTopSpeed() {
         let ride = series([3, 3, 4, 5] + Array(repeating: 30 / 3.6, count: 60) + [5, 4, 3, 3])
         #expect(SpeedAnalysis(samples: ride).maxSpeed == 4)
-        withKnownIssue("Live-Höchstwert übernimmt den Beginn einer Fahrt (Fahrzeugregel braucht > 10 s Vorlauf)") {
-            #expect(liveTop(ride) == SpeedAnalysis(samples: ride).maxSpeed)
-        }
+        #expect(liveTop(ride) == SpeedAnalysis(samples: ride).maxSpeed)
     }
 }
 

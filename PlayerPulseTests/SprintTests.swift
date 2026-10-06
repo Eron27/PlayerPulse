@@ -78,7 +78,7 @@ struct SprintAnalysisTests {
 
     /// Unregelmäßige Abstände: Distanz trapezförmig mit der echten Zeit zwischen den Punkten.
     @Test func distanceUsesRealTimeBetweenPoints() throws {
-        let samples = [sample(0, 6), sample(1, 8), sample(3, 8), sample(3.5, 6)]
+        let samples = [sample(0, 6), sample(1, 8), sample(3, 8), sample(3.5, 6), sample(4.5, 5)]
         let effort = try #require(SpeedAnalysis(samples: samples).efforts(above: 6).first)
         #expect(effort.duration == 3.5)
         #expect(effort.distance == 26.5) // 7 × 1 s + 8 × 2 s + 7 × 0,5 s
@@ -87,7 +87,7 @@ struct SprintAnalysisTests {
     /// Bestleistung 31,5 km/h, letzte Einheit 29,8 km/h → 95 % (Anzeige gerundet).
     @Test func shareOfBest() throws {
         let top = 29.8 / 3.6, best = 31.5 / 3.6
-        let report = SprintReport(session: session(duration: 600), samples: series([3, 6, top, top, 6, 3]), best: best)
+        let report = SprintReport(session: session(duration: 600), samples: series([3, 6, top, top, 6, 3]), best: best, sprintBase: best)
         #expect(near(report.main.maxSpeed, top))
         let share = try #require(report.shareOfBest)
         #expect(near(share, 29.8 / 31.5))
@@ -121,7 +121,7 @@ struct SprintWithoutGPSTests {
 
     @Test func noSamples() {
         expectNothing([])
-        let report = SprintReport(session: session(duration: 5400, timeline: fullMatch()), samples: [], best: 8)
+        let report = SprintReport(session: session(duration: 5400, timeline: fullMatch()), samples: [], best: 8, sprintBase: 8)
         #expect(report.main.maxSpeed == nil)
         #expect(report.main.count == 0)
         #expect(report.warmup?.maxSpeed == nil)
@@ -151,8 +151,8 @@ struct SprintWithoutGPSTests {
 
     /// Keine Bestleistung (0) → kein Anteil, keine Division durch null; Schwelle = Untergrenze.
     @Test func zeroBestGivesNoShare() {
-        let report = SprintReport(session: session(duration: 600), samples: series([0, 0, 0]), best: 0)
-        #expect(report.main.maxSpeed == 0)
+        let report = SprintReport(session: session(duration: 600), samples: series([1, 0.5, 0]), best: 0, sprintBase: 0)
+        #expect(report.main.maxSpeed == 1)
         #expect(report.shareOfBest == nil)
         #expect(report.main.threshold == SprintThresholds.minimumSprint)
     }
@@ -166,12 +166,12 @@ struct SpeedCleaningTests {
         #expect(speeds(SpeedCleaning.clean(series([4, 4, 10.5, 4, 4]))) == [4, 4, 4, 4])
         // 7 → 15 → 7: schon über der Obergrenze.
         #expect(speeds(SpeedCleaning.clean(series([7, 7, 15, 7, 7]))) == [7, 7, 7, 7])
-        #expect(SpeedAnalysis(samples: series([4, 4, 10.5, 4, 4])).maxSpeed == 4)
+        #expect(SpeedAnalysis(samples: series([4, 4, 10.5, 4, 3])).maxSpeed == 4)
     }
 
     /// Eine Spitze macht den Lauf nicht länger oder weiter: Distanz ohne die Spitze.
     @Test func spikeDoesNotInflateDistance() throws {
-        let effort = try #require(SpeedAnalysis(samples: series([4, 4, 10.5, 4, 4])).efforts(above: 4).first)
+        let effort = try #require(SpeedAnalysis(samples: series([4, 4, 10.5, 4, 4, 3])).efforts(above: 4).first)
         #expect(effort.distance == 16) // 4 m/s × 4 s, nicht 4 + 7,25 + 7,25 + 4
         #expect(effort.peakSpeed == 4)
     }
@@ -184,7 +184,8 @@ struct SpeedCleaningTests {
         #expect(SpeedAnalysis(samples: samples).maxSpeed == 9.5)
         let endingOnJump = series([3, 3, 9.5, 9.5, 9.5, 3])
         #expect(SpeedCleaning.clean(endingOnJump) == Array(endingOnJump.dropLast()))
-        #expect(SpeedAnalysis(samples: endingOnJump).maxSpeed == 9.5)
+        // Version 5 (E62): Ohne den gesprungenen Schlusspunkt ist kein Abbremsen gemessen – 9,5 bleibt unbestätigt.
+        #expect(SpeedAnalysis(samples: endingOnJump).maxSpeed == nil)
     }
 
     /// Beschleunigung über die echte Zeit: 4 → 9 → 4 im 2-s-Abstand sind 2,5 m/s² – keine Spitze; im 1-s-Abstand (5 m/s²) schon.
@@ -206,8 +207,8 @@ struct SpeedCleaningTests {
     /// Über 11 m/s (39,6 km/h) ist GPS-Fehler – auch anhaltend; genau 11 bleibt.
     @Test func speedAboveLimitIsDropped() {
         #expect(SpeedAnalysis(samples: series([11.5, 11.5, 11.5, 11.5])).maxSpeed == nil)
-        #expect(SpeedAnalysis(samples: series([11, 11, 11])).maxSpeed == 11)
-        #expect(SpeedAnalysis(samples: series([8, 8, 11.2, 11.2, 8, 8])).maxSpeed == 8)
+        #expect(SpeedAnalysis(samples: series([11, 11, 11, 8])).maxSpeed == 11)
+        #expect(SpeedAnalysis(samples: series([8, 8, 11.2, 11.2, 8, 8, 6])).maxSpeed == 8)
     }
 
     /// Genauigkeit: horizontal 0…20 m, Geschwindigkeit ≤ 2 m/s wenn bekannt (nil/negativ = unbekannt → bleibt).
@@ -234,7 +235,7 @@ struct SpeedCleaningTests {
 
     /// Lücke > 2,5 s trennt: kein Sprint und keine Höchstgeschwindigkeit über die Lücke hinweg.
     @Test func gapsSplit() {
-        let split = series([8, 8, 8]) + series([8, 8, 8], from: 4.75) // Lücke 2,75 s
+        let split = series([8, 8, 8, 6]) + series([8, 8, 8, 6], from: 5.75) // Lücke 2,75 s
         let efforts = SpeedAnalysis(samples: split).efforts(above: 7)
         #expect(efforts.map(\.duration) == [2, 2])
         #expect(efforts.map(\.distance) == [16, 16])
@@ -247,25 +248,26 @@ struct SpeedCleaningTests {
 
     /// Genau 2,5 s Abstand hängt noch zusammen.
     @Test func gapAtLimitConnects() {
-        let samples = series([8, 8]) + series([8, 8], from: 3.5)
+        let samples = series([8, 8]) + series([8, 8, 6], from: 3.5)
         #expect(SpeedAnalysis(samples: samples).efforts(above: 7).map(\.duration) == [4.5])
-        #expect(SpeedAnalysis(samples: [sample(0, 9), sample(2.5, 9)]).maxSpeed == 9)
+        #expect(SpeedAnalysis(samples: [sample(0, 9), sample(2.5, 8)]).maxSpeed == 9)
     }
 
     /// Ein einzelner Punkt über der Schwelle ist nie ein Sprint. Springt er steiler als 3 m/s² heraus (v3), ist er eine Spitze;
     /// sanft erreicht (Version 2: kein Fenster-Minimum mehr) ist er die Höchstgeschwindigkeit.
     @Test func singlePointAboveThresholdNeverCounts() {
-        let analysis = SpeedAnalysis(samples: series([3, 3, 8, 3, 3]))
+        let analysis = SpeedAnalysis(samples: series([3, 3, 8, 3, 2]))
         #expect(analysis.efforts(above: 7).isEmpty)
         #expect(analysis.maxSpeed == 3)
         let gentle = SpeedAnalysis(samples: series([3, 5.5, 8, 5.5, 3]))
         #expect(gentle.efforts(above: 7).isEmpty)
         #expect(gentle.maxSpeed == 8)
-        // Auch am Rand der Aufzeichnung.
+        // Auch am Rand der Aufzeichnung. Version 5 (E62): Steigt das Tempo bis zum Ende, ist kein Abbremsen gemessen –
+        // auch ein sanft erreichter Wert bleibt unbestätigt (kein Höchstwert).
         let edge = SpeedAnalysis(samples: series([3, 3, 8]))
         #expect(edge.efforts(above: 7).isEmpty)
-        #expect(edge.maxSpeed == 3)
-        #expect(SpeedAnalysis(samples: series([3, 5.5, 8])).maxSpeed == 8)
+        #expect(edge.maxSpeed == nil)
+        #expect(SpeedAnalysis(samples: series([3, 5.5, 8])).maxSpeed == nil)
     }
 }
 
@@ -297,13 +299,13 @@ struct SprintVehicleTests {
 
     /// Grenze: 10 s am Stück ≥ 7 m/s bleiben, länger als 10 s fällt ganz weg (nicht nur der Rest).
     @Test func vehicleDurationLimit() {
-        #expect(SpeedAnalysis(samples: series(Array(repeating: 8, count: 11))).maxSpeed == 8)   // 0 … 10 s
-        #expect(SpeedAnalysis(samples: series(Array(repeating: 8, count: 12))).maxSpeed == nil) // 0 … 11 s
+        #expect(SpeedAnalysis(samples: series(Array(repeating: 8, count: 11) + [6.5])).maxSpeed == 8)   // 0 … 10 s
+        #expect(SpeedAnalysis(samples: series(Array(repeating: 8, count: 12) + [6.5])).maxSpeed == nil) // 0 … 11 s
         // Ganz weg, auch Anfahren/Bremsen ab 18 km/h; was darunter liegt, bleibt.
         #expect(SpeedAnalysis(samples: series([5, 5] + Array(repeating: 8, count: 12) + [5, 5])).maxSpeed == nil)
-        #expect(SpeedAnalysis(samples: series([4, 4, 5] + Array(repeating: 8, count: 12) + [5, 4, 4])).maxSpeed == 4)
+        #expect(SpeedAnalysis(samples: series([4, 4, 5] + Array(repeating: 8, count: 12) + [5, 4, 3])).maxSpeed == 4)
         // Eine GPS-Lücke > 2,5 s trennt auch hier: 2 × 6 s bleiben.
-        #expect(SpeedAnalysis(samples: series(Array(repeating: 8, count: 7)) + series(Array(repeating: 8, count: 7), from: 9)).maxSpeed == 8)
+        #expect(SpeedAnalysis(samples: series(Array(repeating: 8, count: 7)) + series(Array(repeating: 8, count: 7) + [6.5], from: 9)).maxSpeed == 8)
     }
 
     /// Autofahrt schneller als 11 m/s: Die Fahrzeugregel sieht auch die Punkte über 11 m/s und nimmt Anfahren/Bremsen
@@ -323,22 +325,22 @@ struct SprintVehicleTests {
 struct SprintSeparationTests {
     /// Ein Punkt unter der Schwelle trennt zwei Sprints; Reihenfolge chronologisch. Spitze = höchster Punkt des Laufs (v2).
     @Test func dipBelowThresholdSplits() {
-        let efforts = SpeedAnalysis(samples: series([8, 8.5, 6.9, 8, 8])).efforts(above: 7)
+        let efforts = SpeedAnalysis(samples: series([8, 8.5, 6.9, 8, 8, 6])).efforts(above: 7)
         #expect(efforts.map(\.start) == [t0, t0.addingTimeInterval(3)])
         #expect(efforts.map(\.peakSpeed) == [8.5, 8])
     }
 
     /// Genau auf der Schwelle zählt (≥), knapp darunter nicht.
     @Test func thresholdIsInclusive() {
-        #expect(SpeedAnalysis(samples: series([7, 7])).efforts(above: 7).count == 1)
+        #expect(SpeedAnalysis(samples: series([7, 7, 6])).efforts(above: 7).count == 1)
         #expect(SpeedAnalysis(samples: series([7, 6.99])).efforts(above: 7).isEmpty)
     }
 
     /// Mindestens 1 s und 2 Punkte: 0,5 s reicht nicht, 1 s schon.
     @Test func minimumDuration() {
-        #expect(SpeedAnalysis(samples: series([8, 8], step: 0.5)).efforts(above: 7).isEmpty)
-        #expect(SpeedAnalysis(samples: series([8, 8, 8], step: 0.5)).efforts(above: 7).map(\.duration) == [1])
-        #expect(SpeedAnalysis(samples: series([8, 8])).efforts(above: 7).map(\.duration) == [1])
+        #expect(SpeedAnalysis(samples: series([8, 8, 6], step: 0.5)).efforts(above: 7).isEmpty)
+        #expect(SpeedAnalysis(samples: series([8, 8, 8, 6], step: 0.5)).efforts(above: 7).map(\.duration) == [1])
+        #expect(SpeedAnalysis(samples: series([8, 8, 6])).efforts(above: 7).map(\.duration) == [1])
     }
 
     /// Schwellen relativ zur eigenen Bestleistung: 80 % (Sprint) bzw. 60 % (intensiv), mit Untergrenze 18 bzw. 14,4 km/h.
@@ -355,7 +357,7 @@ struct SprintSeparationTests {
 
     /// Im Bericht gilt die persönliche Schwelle: 80 % von 8,75 = 7 m/s.
     @Test func reportUsesPersonalThreshold() {
-        let report = SprintReport(session: session(duration: 600), samples: series([3, 6.9, 6.9, 3, 7, 7.2, 3]), best: 8.75)
+        let report = SprintReport(session: session(duration: 600), samples: series([3, 6.9, 6.9, 3, 7, 7.2, 3]), best: 8.75, sprintBase: 8.75)
         #expect(report.main.threshold == 7)
         #expect(report.main.count == 1)
         #expect(report.main.sprints.first?.start == t0.addingTimeInterval(4))
@@ -363,7 +365,7 @@ struct SprintSeparationTests {
 
     /// Niedrige Bestleistung: Traben unter 18 km/h ist nie ein Sprint.
     @Test func lowBestKeepsFloor() {
-        let report = SprintReport(session: session(duration: 600), samples: series([4.8, 4.9, 4.9, 4.8]), best: 5)
+        let report = SprintReport(session: session(duration: 600), samples: series([4.8, 4.9, 4.9, 4.8]), best: 5, sprintBase: 5)
         #expect(report.main.threshold == 5)
         #expect(report.main.count == 0)
     }
@@ -406,7 +408,7 @@ private func sprintMinutes(_ summary: SprintSummary?) -> [Double] {
 struct SprintMatchSeparationTests {
     /// Nur 1. + 2. Halbzeit: Aufwärmen, Halbzeitpause und nach dem Abpfiff zählen nicht – das Aufwärmen steht getrennt.
     @Test func onlyPlayingTimeCounts() {
-        let report = SprintReport(session: session(duration: minute(130), timeline: fullMatch()), samples: matchSamples, best: 8.75)
+        let report = SprintReport(session: session(duration: minute(130), timeline: fullMatch()), samples: matchSamples, best: 8.75, sprintBase: 8.75)
         #expect(report.isSeparated)
         #expect(sprintMinutes(report.main) == [30, 100])
         #expect(report.main.maxSpeed == 8) // nicht 9 (Aufwärmen), 8,8 (Pause), 8,6 (nach Abpfiff)
@@ -419,7 +421,7 @@ struct SprintMatchSeparationTests {
     /// Ohne Abpfiff läuft die 2. Halbzeit bis zum Workout-Ende – aber nicht darüber hinaus.
     @Test func withoutFinalWhistleSecondHalfRunsToWorkoutEnd() {
         let samples = matchSamples + burst(at: 135, [8.7, 8.7, 8.7])
-        let report = SprintReport(session: session(duration: minute(130), timeline: fullMatch(end: false)), samples: samples, best: 8.75)
+        let report = SprintReport(session: session(duration: minute(130), timeline: fullMatch(end: false)), samples: samples, best: 8.75, sprintBase: 8.75)
         #expect(report.isSeparated)
         #expect(sprintMinutes(report.main) == [30, 100, 127])
         #expect(report.main.maxSpeed == 8.6)
@@ -428,14 +430,14 @@ struct SprintMatchSeparationTests {
     /// Abbruch in der Halbzeit (Abpfiff ohne 2. Halbzeit) → nur die 1. Halbzeit.
     @Test func abandonedAtHalftime() {
         let events = [event(.warmupStart, 0), event(.matchStart, 20), event(.firstHalfEnd, 65), event(.matchEnd, 72)]
-        let report = SprintReport(session: session(duration: minute(130), timeline: events), samples: matchSamples, best: 8.75)
+        let report = SprintReport(session: session(duration: minute(130), timeline: events), samples: matchSamples, best: 8.75, sprintBase: 8.75)
         #expect(sprintMinutes(report.main) == [30])
     }
 
     /// Workout in der Halbzeitpause beendet (weder 2. Halbzeit noch Abpfiff): die Pause läuft bis zum Ende, zählt nicht.
     @Test func endedDuringHalftimeWithoutWhistle() {
         let events = [event(.warmupStart, 0), event(.matchStart, 20), event(.firstHalfEnd, 65)]
-        let report = SprintReport(session: session(duration: minute(130), timeline: events), samples: matchSamples, best: 8.75)
+        let report = SprintReport(session: session(duration: minute(130), timeline: events), samples: matchSamples, best: 8.75, sprintBase: 8.75)
         #expect(sprintMinutes(report.main) == [30])
         #expect(report.main.maxSpeed == 8)
     }
@@ -443,32 +445,34 @@ struct SprintMatchSeparationTests {
     /// Kein Sprint über den Anpfiff: Der Lauf wird geteilt (1 s Aufwärmen, 2 s Spiel), kein 4-s-Sprint.
     @Test func noSprintAcrossKickoff() {
         let samples = series([3, 8, 8, 8, 8, 8, 3], from: minute(20) - 2.5) // 19:58,5 … 20:02,5
-        let report = SprintReport(session: session(duration: minute(130), timeline: fullMatch()), samples: samples, best: 8.75)
+        let report = SprintReport(session: session(duration: minute(130), timeline: fullMatch()), samples: samples, best: 8.75, sprintBase: 8.75)
         #expect(report.main.sprints.map(\.duration) == [2])
-        #expect(report.warmup?.sprints.map(\.duration) == [1])
+        // Version 5 (E62): Der Aufwärm-Teil endet am Anpfiff noch über der Schwelle – kein Abbremsen im Abschnitt, zählt nicht.
+        #expect(report.warmup?.sprints.isEmpty == true)
     }
 
     /// Abschnitte halboffen [Beginn, Ende): Ein Punkt genau auf dem Anpfiff gehört zum Spiel, nicht mehr zum Aufwärmen.
     @Test func boundariesAreHalfOpen() {
-        let samples = series([8, 8, 8, 8], from: minute(20) - 2) // 19:58, 19:59, 20:00, 20:01
-        let report = SprintReport(session: session(duration: minute(130), timeline: fullMatch()), samples: samples, best: 8.75)
+        let samples = series([8, 8, 8, 8, 3], from: minute(20) - 2) // 19:58, 19:59, 20:00, 20:01, 20:02
+        let report = SprintReport(session: session(duration: minute(130), timeline: fullMatch()), samples: samples, best: 8.75, sprintBase: 8.75)
         #expect(report.main.sprints.map(\.start) == [t0.addingTimeInterval(minute(20))])
         #expect(report.main.sprints.map(\.duration) == [1])
-        #expect(report.warmup?.sprints.map(\.duration) == [1])
+        #expect(report.warmup?.sprints.isEmpty == true) // E62: am Anpfiff abgeschnitten, kein Abbremsen gemessen
     }
 
     /// Kein Sprint über die Halbzeit – auch bei einer Pause kürzer als die Lückengrenze (sonst 4 s am Stück).
     @Test func noSprintAcrossShortHalftime() {
         let events = [event(.matchStart, 0), event(.firstHalfEnd, 45), event(.secondHalfStart, 45, plus: 1), event(.matchEnd, 90)]
         let samples = series([3, 8, 8, 8, 8, 8, 3], from: minute(45) - 2.5) // 44:58,5, 44:59,5 | 45:00,5 Pause | 45:01,5, 45:02,5
-        let report = SprintReport(session: session(duration: minute(95), timeline: events), samples: samples, best: 8.75)
-        #expect(report.main.sprints.map(\.duration) == [1, 1])
-        #expect(report.main.distance == 16)
+        let report = SprintReport(session: session(duration: minute(95), timeline: events), samples: samples, best: 8.75, sprintBase: 8.75)
+        // Version 5 (E62): Der Teil der 1. Halbzeit endet an der Grenze ohne Abbremsen und zählt nicht.
+        #expect(report.main.sprints.map(\.duration) == [1])
+        #expect(report.main.distance == 8)
     }
 
     /// Ohne Timeline: ganze Aufzeichnung, nicht getrennt, kein Aufwärmen.
     @Test func withoutTimelineWholeRecording() {
-        let report = SprintReport(session: session(duration: minute(130)), samples: matchSamples, best: 8.75)
+        let report = SprintReport(session: session(duration: minute(130)), samples: matchSamples, best: 8.75, sprintBase: 8.75)
         #expect(!report.isSeparated)
         #expect(report.warmup == nil)
         #expect(sprintMinutes(report.main) == [10, 30, 70, 100, 127])
@@ -477,7 +481,7 @@ struct SprintMatchSeparationTests {
 
     /// Timeline ohne Anpfiff (nur Aufwärmen, Abbruch): kein Spiel erfunden → wie ohne Timeline.
     @Test func timelineWithoutKickoffIsNotSeparated() {
-        let report = SprintReport(session: session(duration: minute(130), timeline: [event(.warmupStart, 0)]), samples: matchSamples, best: 8.75)
+        let report = SprintReport(session: session(duration: minute(130), timeline: [event(.warmupStart, 0)]), samples: matchSamples, best: 8.75, sprintBase: 8.75)
         #expect(!report.isSeparated)
         #expect(report.warmup == nil)
         #expect(report.main.count == 5)
@@ -487,7 +491,7 @@ struct SprintMatchSeparationTests {
     @Test func timelineFrom57WithoutWarmup() {
         let events = [event(.matchStart, 0), event(.firstHalfEnd, 45), event(.secondHalfStart, 60), event(.matchEnd, 105)]
         let samples = burst(at: 30, [7.5, 8, 8, 7.5]) + burst(at: 50, [8.5, 8.8, 8.8, 8.5]) + burst(at: 70, [7.2, 7.6, 7.6, 7.2])
-        let report = SprintReport(session: session(duration: minute(110), timeline: events), samples: samples, best: 8.75)
+        let report = SprintReport(session: session(duration: minute(110), timeline: events), samples: samples, best: 8.75, sprintBase: 8.75)
         #expect(report.isSeparated)
         #expect(report.warmup == nil)
         #expect(sprintMinutes(report.main) == [30, 70])
@@ -496,7 +500,7 @@ struct SprintMatchSeparationTests {
     /// 5.7-Timeline, aber die Aufzeichnung begann vor dem Anpfiff: alles davor gilt als Aufwärmen, nicht als Spiel.
     @Test func timelineWithoutWarmupEventUsesWorkoutStart() {
         let events = [event(.matchStart, 20), event(.firstHalfEnd, 65), event(.secondHalfStart, 80), event(.matchEnd, 125)]
-        let report = SprintReport(session: session(duration: minute(130), timeline: events), samples: matchSamples, best: 8.75)
+        let report = SprintReport(session: session(duration: minute(130), timeline: events), samples: matchSamples, best: 8.75, sprintBase: 8.75)
         #expect(sprintMinutes(report.main) == [30, 100])
         #expect(sprintMinutes(report.warmup) == [10])
     }
@@ -504,7 +508,7 @@ struct SprintMatchSeparationTests {
     /// Rohdaten in falscher Reihenfolge/doppelt: es gilt `cleanedEvents` (wie überall, E30).
     @Test func usesCleanedTimeline() {
         let events = [event(.matchStart, 50), event(.firstHalfEnd, 15), event(.secondHalfStart, 90)] + fullMatch()
-        let report = SprintReport(session: session(duration: minute(130), timeline: events), samples: matchSamples, best: 8.75)
+        let report = SprintReport(session: session(duration: minute(130), timeline: events), samples: matchSamples, best: 8.75, sprintBase: 8.75)
         #expect(sprintMinutes(report.main) == [30, 100])
     }
 }

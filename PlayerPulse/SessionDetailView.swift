@@ -6,8 +6,8 @@ import SwiftUI
 /// HF-Zonen und GPS werden beim Öffnen aus Apple Health gelesen – nichts wird geschätzt oder gespeichert.
 struct SessionDetailView: View {
     let session: ActivitySession
-    /// Persönliche Bestgeschwindigkeit (m/s); ohne sie keine Sprintwerte.
-    let best: Double?
+    /// Persönliche Bestgeschwindigkeit und Sprintbasis (E62); ohne sie keine Sprintwerte.
+    let best: SprintStore.Best?
     /// Zentrale HFmax (`AthleteReferences`, E35); nil = keine Zonen.
     let maxHR: Reference<Double>?
     /// Andere Einheiten – GPS-Fußballeinheiten daraus sind für den Heatmap-Vergleich wählbar.
@@ -300,7 +300,7 @@ struct SessionDetailView: View {
     /// Sprintauswertung wie bisher (E36) – dieselbe für „Geschwindigkeit & Sprints“ und die Sprints in der Heatmap (E61).
     private var sprintReport: SprintReport? {
         guard let route, !route.isEmpty, session.kind.isFootball, let best else { return nil }
-        return SprintReport(session: session, samples: route, best: best)
+        return SprintReport(session: session, samples: route, best: best.speed, sprintBase: best.sprintBase)
     }
 
     @ViewBuilder

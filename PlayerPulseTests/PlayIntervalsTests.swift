@@ -76,7 +76,7 @@ struct PlayIntervalsTests {
             #expect((play == nil) == (old == nil), "\(name)")
             #expect(play?.halves == old?.halves, "\(name)")
             #expect(play?.warmup == old?.warmup, "\(name)")
-            #expect(SprintReport(session: session, samples: [], best: 8).isSeparated == (play != nil), "\(name)")
+            #expect(SprintReport(session: session, samples: [], best: 8, sprintBase: 8).isSeparated == (play != nil), "\(name)")
         }
     }
 

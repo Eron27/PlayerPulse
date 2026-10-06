@@ -20,7 +20,8 @@ nonisolated enum SpeedCleaning {
     /// 2: Höchstwert = höchster Punkt mit Nachbar (statt Fenster-Minimum), Spitzenregel gegen jeden vorhandenen Nachbarn.
     /// 3: Höchstpunkte strenger (3 m/s²) – ein Ausreißer 6,0 → 10,5 → 6,2 wird nicht mehr Bestgeschwindigkeit.
     /// 4: Pausen des Workouts zählen nicht (GPS läuft in der Pause weiter, `WorkoutPauses`).
-    static let version = 4
+    /// 5 (E62): Höchstwert und Sprint nur mit gemessenem Abbremsen danach; Sprintbasis = gehaltenes Tempo (2 Punkte).
+    static let version = 5
 
     /// Warum ein Punkt nicht zählt – für die Diagnose im Gerätetest.
     enum Reason: String, CaseIterable {
@@ -249,7 +250,8 @@ nonisolated struct SpeedAnalysis {
         segments.compactMap(Self.topSpeed).max()
     }
 
-    /// Zusammenhängend mindestens `threshold` (m/s), mindestens zwei Punkte und 1 s, Lücken höchstens `maxGap`;
+    /// Zusammenhängend mindestens `threshold` (m/s), mindestens zwei Punkte und 1 s, Lücken höchstens `maxGap`, und danach
+    /// gemessenes Abbremsen unter die Schwelle (E62) – ein Lauf in eine GPS-Lücke oder bis zum Abschnittsende zählt nicht;
     /// mit `maxDuration` fallen längere Läufe weg (ein „Sprint“ über 10 s ist kein Fußball, eher das Rad).
     func efforts(above threshold: Double, maxDuration: TimeInterval? = nil) -> [SprintEffort] {
         segments.flatMap { Self.efforts($0, above: threshold) }.filter { effort in maxDuration.map { effort.duration <= $0 } ?? true }
@@ -265,12 +267,34 @@ nonisolated struct SpeedAnalysis {
         return (current, topSpeed(settled))
     }
 
-    /// Höchster Punkt mit mindestens einem aufeinanderfolgenden Nachbarn.
+    /// Höchster BESTÄTIGTER Punkt (E62): Im selben lückenlosen Stück folgt danach ein langsamerer Punkt – GPS hat das
+    /// Abbremsen gemessen. Steigt das Tempo bis in eine GPS-Lücke oder bis zum Ende (Echtdaten 06.10.: 10 → 29 → 36 km/h,
+    /// dann 25 s ohne GPS), ist der Wert unbestätigt und zählt nie als Höchstwert. Isolierte Punkte damit ohnehin nicht.
     static func topSpeed(_ samples: [SpeedSample]) -> Double? {
-        samples.indices.filter { index in
-            (index > 0 && SpeedCleaning.consecutive(samples[index - 1], samples[index]))
-                || (index + 1 < samples.count && SpeedCleaning.consecutive(samples[index], samples[index + 1]))
-        }.map { samples[$0].speed }.max()
+        confirmed(samples, held: false)
+    }
+
+    /// Sprintbasis der Einheit (E62): höchstes Tempo, das über zwei aufeinanderfolgende Punkte gehalten wurde (das
+    /// langsamere des Paars), ebenso bestätigt. Ein Sprint braucht mindestens zwei Punkte über der Schwelle – eine Schwelle
+    /// aus einem Einzelpunkt (1 Hz, dreieckiges Profil) wäre für echte Sprints oft unerreichbar.
+    var sprintBase: Double? {
+        segments.compactMap { Self.confirmed($0, held: true) }.max()
+    }
+
+    /// Höchster Punkt (bzw. gehaltener Paarwert), nach dem im selben Stück noch ein langsamerer Punkt gemessen wurde.
+    private static func confirmed(_ samples: [SpeedSample], held: Bool) -> Double? {
+        var top: Double?
+        // Langsamster Punkt nach i bzw. nach i + 1 im selben lückenlosen Stück.
+        var after = Double.infinity, afterNext = Double.infinity
+        for index in samples.indices.reversed() {
+            let linked = index + 1 < samples.count && SpeedCleaning.consecutive(samples[index], samples[index + 1])
+            if !linked { after = .infinity; afterNext = .infinity }
+            let value = held ? (linked ? min(samples[index].speed, samples[index + 1].speed) : nil) : samples[index].speed
+            if let value, (held ? afterNext : after) < value { top = max(top ?? value, value) }
+            afterNext = after
+            after = min(after, samples[index].speed)
+        }
+        return top
     }
 
     private static func efforts(_ samples: [SpeedSample], above threshold: Double) -> [SprintEffort] {
@@ -285,19 +309,20 @@ nonisolated struct SpeedAnalysis {
             run = []
         }
         for sample in samples {
+            // Lauf in eine GPS-Lücke: kein Abbremsen gemessen – unbestätigt, zählt nicht (E62).
+            if let last = run.last, !SpeedCleaning.consecutive(last, sample) { run = [] }
             guard sample.speed >= threshold else {
                 close()
                 continue
             }
-            if let last = run.last, !SpeedCleaning.consecutive(last, sample) { close() }
             run.append(sample)
         }
-        close()
+        // Lauf bis zum Ende des Abschnitts: ebenso unbestätigt.
         return result
     }
 }
 
-/// Persönliche Schwellen – relativ zur eigenen Bestgeschwindigkeit, keine Profiwerte. Die Untergrenzen verhindern nur,
+/// Persönliche Schwellen – relativ zur eigenen Sprintbasis (E62: gehaltenes Tempo, nicht der Einzelpunkt), keine Profiwerte. Die Untergrenzen verhindern nur,
 /// dass bei einer (noch) niedrigen Bestleistung Traben als Sprint zählt.
 nonisolated enum SprintThresholds {
     static let sprintFraction = 0.8
@@ -308,6 +333,7 @@ nonisolated enum SprintThresholds {
     /// m/s (14,4 km/h)
     static let minimumIntensive = 4.0
 
+    /// `best`: persönliche Sprintbasis (`SpeedAnalysis.sprintBase` über alle Einheiten).
     static func sprint(best: Double) -> Double { max(best * sprintFraction, minimumSprint) }
     static func intensive(best: Double) -> Double { max(best * intensiveFraction, minimumIntensive) }
 }
@@ -373,6 +399,7 @@ nonisolated struct LiveSprints: Equatable {
     let threshold: Double
     private(set) var sprints: [SprintEffort] = []
 
+    /// `best`: persönliche Sprintbasis vom iPhone (Schlüssel bleibt „sprintBest“, E62).
     init(best: Double) {
         threshold = SprintThresholds.sprint(best: best)
     }
