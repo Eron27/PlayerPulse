@@ -27,13 +27,14 @@ struct WatchStartCountdownTests {
         #expect(try #require(starts.first) >= 3)
     }
 
-    /// Tipp bei 3, 2 oder 1 startet sofort – genau einmal, der Timer danach nie mehr.
-    @Test(arguments: [0.1, 1.5, 2.5] as [TimeInterval])
+    /// Tipp bei 3, 2 oder 1 startet sofort – genau einmal, der Timer danach nie mehr. Wie auf der Uhr mit Zeitpunkt
+    /// (`startNow(at:)`, ab 0,5 s – Phase 12.7: vorher prüfte der Test die zeitlose Variante, die die Uhr nicht nutzt).
+    @Test(arguments: [0.5, 1.5, 2.5] as [TimeInterval])
     func tapStartsOnceNoDoubleStart(seconds: TimeInterval) {
         var countdown = StartCountdown(begin: t0)
-        do { let result = runTimer(&countdown, to: seconds).isEmpty; #expect(result) }
-        do { let result = countdown.startNow(); #expect(result) }
-        do { let result = countdown.startNow(); #expect(!result) }
+        do { let result = runTimer(&countdown, to: seconds - 0.1).isEmpty; #expect(result) }
+        do { let result = countdown.startNow(at: at(seconds)); #expect(result) }
+        do { let result = countdown.startNow(at: at(seconds + 0.1)); #expect(!result) }
         do { let result = runTimer(&countdown, from: seconds, to: 10).isEmpty; #expect(result) }
         do { let result = countdown.cancel(); #expect(!result) }
     }
@@ -83,6 +84,7 @@ struct WatchWorkoutLifecycleTests {
     @Test func prepareThenCancelLeavesNothing() throws {
         let manager = WorkoutManager()
         manager.prepare(.training)
+        defer { manager.cancelCountdown() } // auch wenn ein Check früh scheitert: kein Timer-Start mit HealthKit
         guard case .countdown(.training) = manager.phase else {
             Issue.record("Phase \(manager.phase)")
             return

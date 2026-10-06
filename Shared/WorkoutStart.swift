@@ -93,6 +93,9 @@ nonisolated struct WorkoutControls: Equatable, Sendable {
     /// Angefordert, noch nicht bestätigt.
     private(set) var pendingPause: Bool?
     private(set) var pendingSince: Date?
+    /// Letzter angenommener Pause-Tipp (Phase 12.7, E56): Bestätigt HealthKit schneller als ein Doppeltipp dauert, darf der
+    /// zweite Tipp die Pause nicht sofort wieder aufheben – dieselbe kurze Frist wie beim Sofortstart.
+    private(set) var lastToggle: Date?
     /// Beenden ist angefordert – ab jetzt keine Pause/Fortsetzen und kein zweites Beenden.
     private(set) var isEnding = false
 
@@ -121,9 +124,14 @@ nonisolated struct WorkoutControls: Equatable, Sendable {
     /// Tipp auf Pause/Fortsetzen. nil = ignoriert (gleicher Wechsel noch unterwegs, oder Beenden läuft).
     mutating func togglePause(at now: Date) -> Command? {
         guard !isEnding, !isPending(at: now) else { return nil }
+        if let lastToggle {
+            let elapsed = now.timeIntervalSince(lastToggle)
+            if elapsed >= 0 && elapsed < StartCountdown.minimumTapDelay { return nil }
+        }
         let target = !isPaused
         pendingPause = target
         pendingSince = now
+        lastToggle = now
         return target ? .pause : .resume
     }
 
@@ -155,6 +163,25 @@ nonisolated struct FinishGate: Equatable, Sendable {
         guard !started else { return false }
         started = true
         return true
+    }
+
+    /// Wächter nach dem Beenden (E46): selbst speichern nur, wenn noch „Wird gespeichert …“ läuft, es dieselbe Session ist
+    /// (ein neues Workout darf ein alter Wächter nie abschließen) und noch niemand mit dem Speichern begonnen hat.
+    func watchdogMayFinish(isEnding: Bool, sameSession: Bool) -> Bool {
+        isEnding && sameSession && !started
+    }
+}
+
+/// Rückkehr zum Startmenü (Phase 12.7, E56): „Fertig“ bzw. „OK“ liegt dort, wo im Startmenü eine Einheit startet. Der
+/// zweite Tipp eines Doppeltipps soll keinen Countdown auslösen – dieselbe kurze Frist wie beim Sofortstart, gemessen ab
+/// der Rückkehr. Ohne bekannte Rückkehr (App-Start) oder bei zurückgesprungener Uhr kein Warten.
+nonisolated enum MenuLock {
+    static let duration = StartCountdown.minimumTapDelay
+
+    static func allowsStart(returnedAt: Date?, now: Date) -> Bool {
+        guard let returnedAt else { return true }
+        let elapsed = now.timeIntervalSince(returnedAt)
+        return elapsed < 0 || elapsed >= duration
     }
 }
 

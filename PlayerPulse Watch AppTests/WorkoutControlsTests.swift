@@ -205,7 +205,7 @@ struct WatchWorkoutManagerControlsTests {
 
 // MARK: - Anzeige nach Ablauf der Bestätigungsfrist
 
-/// Nachbau der Zeile in `WorkoutManager.togglePause()`: Nach `confirmationTimeout + 0.1` s soll `controls = controls`
+/// Nachbau der Zeile in `WorkoutManager.togglePause()`: Nach `confirmationTimeout + 0.1` s soll `controls.expire(at:)`
 /// die Anzeige neu zeichnen, damit sie ohne HealthKit-Bestätigung zum bestätigten Zustand zurückkehrt.
 @Observable
 private final class ControlsHolder {

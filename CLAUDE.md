@@ -4,7 +4,7 @@ Native Fußball-App: Apple Watch (Aufzeichnung) + iPhone (Auswertung), Swift/Swi
 Kommunikation, UI-Texte und Kommentare auf Deutsch.
 
 ## Quelle der Wahrheit
-`ARCHITECTURE.md` – Datenschichten, Einheitliches Modell (`ActivitySession`), Entscheidungen E1–E55, Erweiterungsregeln,
+`ARCHITECTURE.md` – Datenschichten, Einheitliches Modell (`ActivitySession`), Entscheidungen E1–E56, Erweiterungsregeln,
 Gerätetest-Checkliste. Vor Änderungen lesen; neue Architekturentscheidungen als nächste E-Nummer eintragen.
 
 ## Aufbau
@@ -18,7 +18,8 @@ Gerätetest-Checkliste. Vor Änderungen lesen; neue Architekturentscheidungen al
 - Keine medizinischen Aussagen; keine Profivergleiche.
 - Demo-Daten für Sichttests nur als temporärer `// TEMP`-Patch, nie committen (`git grep "// TEMP"` muss leer sein).
 - Im Simulator keine Health-Berechtigungen selbst erteilen.
-- Farben, Abstände, Schrift nur über die Token (`Shared/DesignTokens.swift`, E50) – Marke ≠ Status ≠ Messgröße.
+- Farben, Abstände, Schrift nur über die Token (`Shared/DesignTokens.swift`, E50) – Marke ≠ Status ≠ Messgröße; gilt auch für die Watch (E56).
+- Watch: ein Tipp → genau eine Aktion; Zustandsregeln als reine Typen in `Shared/WorkoutStart.swift` mit Tests (E46, E56).
 
 ## Bauen und testen (macOS, Xcode 27)
 ```

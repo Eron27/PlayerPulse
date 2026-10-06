@@ -1,5 +1,6 @@
 import HealthKit
 import Observation
+import SwiftUI
 import WatchConnectivity
 import WatchKit
 
@@ -47,12 +48,16 @@ final class WorkoutManager: NSObject {
         var averageSpeed: Double? { WorkoutManager.averageSpeed(distance: distance, duration: duration) }
     }
 
-    private(set) var phase = Phase.idle
+    /// Nur der Manager wechselt die Phase; `internal(set)` allein, damit Tests Bewertung und Zusammenfassung ohne
+    /// HealthKit-Session erreichen.
+    internal(set) var phase = Phase.idle
     /// Angeforderte vs. bestätigte Pause und laufendes Beenden (E46) – ein Tipp wirkt sofort, ein zweiter macht nichts rückgängig.
     private(set) var controls = WorkoutControls()
     private(set) var finishGate = FinishGate()
     /// Zeitpunkt des bestätigten Beendens – die RPE-Sperre zählt ab hier (`RatingLock`); nil = Ende durch das System.
     private(set) var endRequestedAt: Date?
+    /// Zeitpunkt der Rückkehr ins Startmenü (Fertig, OK) – kurze Doppeltipp-Frist (`MenuLock`, E56).
+    private(set) var returnedAt: Date?
     /// Laufender Start-Countdown (E42).
     private(set) var countdown: StartCountdown?
     private var countdownTimer: Timer?
@@ -101,8 +106,8 @@ final class WorkoutManager: NSObject {
     private static let timelineKey = "matchTimelineInProgress"
 
     /// Countdown 3 → 2 → 1 → START, danach `start` (E42). Ein Tipp (`startNow`) startet sofort, `cancelCountdown` bricht ab.
-    func prepare(_ type: SessionType) {
-        guard case .idle = phase else { return }
+    func prepare(_ type: SessionType, at now: Date = .now) {
+        guard case .idle = phase, MenuLock.allowsStart(returnedAt: returnedAt, now: now) else { return }
         phase = .countdown(type)
         countdown = StartCountdown(begin: .now)
         countdownStage = nil
@@ -124,6 +129,7 @@ final class WorkoutManager: NSObject {
         guard case .countdown = phase, countdown?.cancel() == true else { return }
         stopCountdown()
         phase = .idle
+        noteReturn()
     }
 
     private func tickCountdown() {
@@ -181,6 +187,10 @@ final class WorkoutManager: NSObject {
             try await builder?.beginCollection(at: start)
             // Schon jetzt am Workout speichern: übersteht einen App-Absturz (recover liest sie zurück).
             try await builder?.addMetadata(SessionMetadata(type: type, test: test).healthKitMetadata)
+            // Phase 12.7: Endet oder scheitert die Session, während hier noch gewartet wurde, hat `finish` schon abgeschlossen
+            // (verworfen bzw. gespeichert) – dann nicht als „läuft“ weitermachen: das wäre eine Live-Ansicht ohne Session,
+            // in der sich nichts mehr beenden lässt.
+            guard self.session === session, !finishGate.started else { return }
             // Test: kein GPS – der Takt kommt von der Uhr, Sprintzeiten nie aus GPS (E40).
             if let builder, test == nil { route.start(for: builder, at: start) }
             // Spiel: Workout-Start = Aufwärmbeginn; den Anpfiff setzt erst der Button (E31).
@@ -217,7 +227,7 @@ final class WorkoutManager: NSObject {
         // mit seinem alten Zeitpunkt abschließen.
         Task {
             try? await Task.sleep(for: .seconds(Self.endWatchdog))
-            if case .ending = phase, self.session === session, !finishGate.started { await finish(at: requested) }
+            if finishGate.watchdogMayFinish(isEnding: phase.isEnding, sameSession: self.session === session) { await finish(at: requested) }
         }
     }
 
@@ -233,6 +243,7 @@ final class WorkoutManager: NSObject {
     func togglePause() {
         guard let session, case .running = phase, let command = controls.togglePause(at: .now) else { return }
         WKInterfaceDevice.current().play(command == .pause ? .stop : .start)
+        AccessibilityNotification.Announcement(command == .pause ? "Pausiert" : "Fortgesetzt").post()
         if command == .pause {
             session.pause()
             append(.pause)
@@ -256,6 +267,7 @@ final class WorkoutManager: NSObject {
         guard let last = timeline?.events.last?.date, Date.now.timeIntervalSince(last) >= Self.doubleTapInterval else { return }
         append(kind)
         WKInterfaceDevice.current().play(.success)
+        AccessibilityNotification.Announcement("Zeitpunkt erfasst").post()
     }
 
     /// Abpfiff (bestätigt, daher ohne Doppeltipp-Sperre) → wie gewohnt beenden → speichern → RPE → Zusammenfassung.
@@ -273,13 +285,22 @@ final class WorkoutManager: NSObject {
         setTimeline(timeline)
     }
 
-    func reset() {
+    /// „Fertig“: zurück ins Startmenü – genau einmal, nur aus der Zusammenfassung (ein zweiter Tipp tut nichts).
+    func reset(at now: Date = .now) {
+        guard case .summary = phase else { return }
         phase = .idle
+        noteReturn(at: now)
+    }
+
+    /// Startmenü wird wieder sichtbar (auch nach „OK“ eines Hinweises) – ab hier zählt die Doppeltipp-Frist.
+    func noteReturn(at now: Date = .now) {
+        returnedAt = now
     }
 
     /// Bewertung (oder Überspringen mit nil) → über den Ausgang ans iPhone → Zusammenfassung.
     func rate(_ rpe: Int?) {
         guard case .rating(var summary) = phase else { return }
+        WKInterfaceDevice.current().play(.click) // Tipp angekommen – die Zusammenfassung folgt sofort
         if let rpe, let workoutID = summary.workoutID,
            let feedback = TrainingFeedback(workoutID: workoutID, rpe: rpe, date: summary.startDate, type: summary.type) {
             Outboxes.feedback.send(feedback)
@@ -292,6 +313,7 @@ final class WorkoutManager: NSObject {
     func recover() async {
         do {
             guard let session = try await healthStore.recoverActiveWorkoutSession() else { return }
+            stopCountdown() // ein gleichzeitig laufender Countdown darf kein zweites Workout starten
             maxHRReference = resolveMaxHR()
             sprints = LiveSprints.best(context: PhoneContext.stored).map(LiveSprints.init(best:))
             attach(session)
@@ -447,7 +469,9 @@ final class WorkoutManager: NSObject {
         stopTestTimer()
         motion.stopSensors()
         // Fehlstart (E42): zu kurz für eine echte Einheit → verwerfen, ohne Workout, RPE, Belastung oder Timeline.
-        if WorkoutLifecycle.outcome(activeDuration: builder.elapsedTime(at: date)) == .discard {
+        // Gemessen am bestätigten Tipp (Phase 12.7), nicht an HealthKits verspäteter Meldung: Wer bei 9,8 s beendet, hat
+        // einen Fehlstart – auch wenn „beendet“ erst bei 10,1 s ankommt. Ohne eigenen Tipp (System) zählt dessen Zeitpunkt.
+        if WorkoutLifecycle.outcome(activeDuration: builder.elapsedTime(at: min(endRequestedAt ?? date, date))) == .discard {
             try? await builder.endCollection(at: date)
             builder.discardWorkout()
             motion.discard()
@@ -537,7 +561,10 @@ extension WorkoutManager: HKWorkoutSessionDelegate {
 
     nonisolated func workoutSession(_ session: HKWorkoutSession, didFailWithError error: Error) {
         let message = error.localizedDescription
+        let id = ObjectIdentifier(session)
         Task { @MainActor in
+            // Nur die aktuelle Session – der verspätete Fehler einer alten darf im neuen Training keinen Alert zeigen.
+            guard self.session.map(ObjectIdentifier.init) == id else { return }
             errorMessage = message
             // Kein Abräumen hier: Beim Beenden schließt der Wächter in `end()` sauber ab (speichern oder Fehlstart).
         }
@@ -554,7 +581,18 @@ extension WorkoutManager: HKLiveWorkoutBuilderDelegate {
         }
         let energy = workoutBuilder.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
         let distance = workoutBuilder.statistics(for: HKQuantityType(.distanceWalkingRunning))?.sumQuantity()?.doubleValue(for: .meter())
-        Task { @MainActor in record(sample, energy: energy, distance: distance) }
+        let id = ObjectIdentifier(workoutBuilder)
+        Task { @MainActor in
+            // Nur der aktuelle Builder – verspätete Summen einer alten Einheit gehören nicht ins neue Workout.
+            guard builder.map(ObjectIdentifier.init) == id else { return }
+            record(sample, energy: energy, distance: distance)
+        }
+    }
+}
+
+extension WorkoutManager.Phase {
+    var isEnding: Bool {
+        if case .ending = self { true } else { false }
     }
 }
 
