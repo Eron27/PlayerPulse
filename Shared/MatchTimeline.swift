@@ -193,7 +193,9 @@ nonisolated extension MatchTimeline {
         let cleaned = cleanedEvents
         guard !cleaned.isEmpty else { return [] }
         guard kickoff != nil else { return ["Anpfiff nicht erfasst"] }
-        var entries = warmupDuration.map { Int(($0 / 60).rounded()) }.flatMap { $0 > 0 ? ["Aufwärmen \($0) min"] : nil } ?? []
+        // Korrigiert (E59): dezent vermerken, damit die Timeline nachvollziehbar bleibt.
+        var entries = warmupAssignedToFirstHalf ? ["\(Self.warmupAssignedNote) (korrigiert)"] : []
+        entries += warmupDuration.map { Int(($0 / 60).rounded()) }.flatMap { $0 > 0 ? ["Aufwärmen \($0) min"] : nil } ?? []
         entries += cleaned.compactMap { event in
             guard let minute = minute(of: event) else { return nil }
             return switch event.kind {
@@ -211,5 +213,79 @@ nonisolated extension MatchTimeline {
 
     private func date(of kind: Event.Kind) -> Date? {
         cleanedEvents.first { $0.kind == kind }?.date
+    }
+}
+
+// MARK: - Start und Korrektur (Hotfix nach 12.9, E59)
+
+nonisolated extension MatchTimeline {
+    /// Timeline beim Start einer Einheit auf der Watch: Spiel beginnt mit dem Aufwärmen (E31), **Testspiel ohne
+    /// Aufwärmen** – der Workout-Start ist der Anpfiff, die 1. Halbzeit läuft sofort. Andere Arten: keine Timeline.
+    static func started(type: SessionType, at start: Date) -> MatchTimeline? {
+        let first: Event.Kind? = switch type {
+        case .match: .warmupStart
+        case .friendly: .matchStart
+        case .training, .individual: nil
+        }
+        return first.map { MatchTimeline(activitySessionID: UUID(), events: [Event(date: start, kind: $0, source: .watch)]) }
+    }
+
+    /// Kennzeichen der Korrektur „Aufwärmen gehört zur 1. Halbzeit“ – steht als Notiz am ergänzten Anpfiff.
+    static let warmupAssignedNote = "Aufwärmen der 1. Halbzeit zugeordnet"
+
+    /// Ein aufgezeichnetes Aufwärmen, das noch nicht zugeordnet ist (alte Testspiele vor E59, versehentliches Aufwärmen).
+    var canAssignWarmupToFirstHalf: Bool {
+        guard let warmupStart, !warmupAssignedToFirstHalf else { return false }
+        return kickoff.map { $0 > warmupStart } ?? true
+    }
+
+    /// Die Korrektur ist gesetzt.
+    var warmupAssignedToFirstHalf: Bool {
+        events.contains { $0.kind == .matchStart && $0.source == .phone && $0.note == Self.warmupAssignedNote }
+    }
+
+    /// Korrektur: Die Zeit des Aufwärmens zählt zur 1. Halbzeit. Nur ein zusätzlicher Anpfiff zum Aufwärmbeginn wird
+    /// angehängt – kein Ereignis gelöscht oder verschoben, der ursprüngliche Anpfiff bleibt in den Rohdaten (die bereinigte
+    /// Sicht überspringt ihn, weil die 1. Halbzeit dann schon läuft). Mehrfach angewendet: keine Änderung.
+    func assigningWarmupToFirstHalf(at now: Date = .now) -> MatchTimeline {
+        guard canAssignWarmupToFirstHalf, let warmupStart else { return self }
+        var corrected = self
+        corrected.events.append(Event(date: warmupStart, kind: .matchStart, source: .phone, note: Self.warmupAssignedNote))
+        corrected.updatedAt = max(now, updatedAt)
+        return corrected
+    }
+
+    /// Korrektur zurücknehmen: nur der ergänzte Anpfiff fällt weg – der Originalzustand ist wieder da.
+    func undoingWarmupAssignment(at now: Date = .now) -> MatchTimeline {
+        guard warmupAssignedToFirstHalf else { return self }
+        var original = self
+        original.events.removeAll { $0.kind == .matchStart && $0.source == .phone && $0.note == Self.warmupAssignedNote }
+        original.updatedAt = max(now, updatedAt)
+        return original
+    }
+
+    /// Ein Abschnitt der Einheit zur Anzeige im Editor.
+    struct Segment: Equatable {
+        let title: String
+        let start: Date
+        let end: Date
+    }
+
+    /// Abschnitte aus der bereinigten Sicht: Aufwärmen, 1. Halbzeit, Halbzeitpause, 2. Halbzeit – je nur, wenn vorhanden.
+    /// `end` = Ende der Einheit (gilt ohne Abpfiff).
+    func segments(end: Date) -> [Segment] {
+        let finish = matchEnd ?? end
+        var result: [Segment] = []
+        if let warmupStart, warmupStart < (kickoff ?? finish) {
+            result.append(Segment(title: "Aufwärmen", start: warmupStart, end: kickoff ?? finish))
+        }
+        if let kickoff {
+            result.append(Segment(title: "1. Halbzeit", start: kickoff, end: firstHalfEnd ?? finish))
+            if let firstHalfEnd {
+                result.append(Segment(title: "Halbzeitpause", start: firstHalfEnd, end: secondHalfStart ?? finish))
+                if let secondHalfStart { result.append(Segment(title: "2. Halbzeit", start: secondHalfStart, end: finish)) }
+            }
+        }
+        return result.filter { $0.end > $0.start }
     }
 }

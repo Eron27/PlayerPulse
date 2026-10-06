@@ -225,3 +225,18 @@ struct LiveAccessibilityTests {
         #expect(LiveAccessibility.heartRate(141.6) == "Herzfrequenz 141 bpm")
     }
 }
+
+/// E59: Testspiel startet auf der Watch ohne Aufwärmen – die Spielseite zeigt sofort die 1. Halbzeit mit „Halbzeit“-Button.
+struct FriendlyStartWatchTests {
+    @Test func friendlyBeginsInFirstHalf() throws {
+        let timeline = try #require(MatchTimeline.started(type: .friendly, at: t0))
+        #expect(timeline.warmupStart == nil && timeline.kickoff == t0)
+        #expect(timeline.phase(at: at(1)) == .firstHalf)
+    }
+
+    @Test func matchStillWarmsUp() throws {
+        let timeline = try #require(MatchTimeline.started(type: .match, at: t0))
+        #expect(timeline.phase(at: at(1)) == .warmup)
+        #expect(MatchTimeline.started(type: .training, at: t0) == nil)
+    }
+}

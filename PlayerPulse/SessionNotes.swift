@@ -146,6 +146,8 @@ struct SessionEditForm: View {
     @State private var rpe: Int?
     @State private var pitchID: UUID?
     @State private var editingMatch: MatchRecord?
+    /// Abschnitts-Korrektur (E59) – erst mit „Speichern“ übernommen.
+    @State private var timeline: MatchTimeline?
     @Environment(\.dismiss) private var dismiss
 
     init(session: ActivitySession) {
@@ -153,6 +155,7 @@ struct SessionEditForm: View {
         _note = State(initialValue: SessionNoteStore.shared.notes[session.id] ?? SessionNote(sessionID: session.id))
         _rpe = State(initialValue: session.rating?.rpe)
         _pitchID = State(initialValue: PitchStore.shared.assignments[session.id]?.pitchID)
+        _timeline = State(initialValue: session.timeline)
     }
 
     var body: some View {
@@ -170,6 +173,9 @@ struct SessionEditForm: View {
                     } footer: {
                         Text("Wie anstrengend war die ganze Einheit? 1 sehr leicht … 10 maximal. Session-RPE = RPE × Minuten.")
                     }
+                }
+                if let timeline {
+                    segmentsSection(timeline)
                 }
                 if session.kind.isMatch {
                     Section {
@@ -249,7 +255,37 @@ struct SessionEditForm: View {
         if pitchID != PitchStore.shared.assignments[session.id]?.pitchID {
             PitchStore.shared.assign(session.id, to: pitchID)
         }
+        // Nur die Zuordnung der Abschnitte – Workout, GPS, HF und Zeitstempel bleiben unberührt (E59).
+        if let timeline, timeline != session.timeline {
+            MatchTimelineStore.shared.save(timeline)
+        }
         dismiss()
+    }
+
+    /// Abschnitte der Einheit (E59): vollständig sichtbar; ein versehentlich aufgezeichnetes Aufwärmen (z. B. alte
+    /// Testspiele) lässt sich der 1. Halbzeit zuordnen – und wieder zurücknehmen.
+    private func segmentsSection(_ current: MatchTimeline) -> some View {
+        Section {
+            ForEach(current.segments(end: session.end ?? .now), id: \.title) { segment in
+                LabeledContent(segment.title, value: segment.start.formatted(date: .omitted, time: .shortened)
+                                + "–" + segment.end.formatted(date: .omitted, time: .shortened))
+            }
+            if current.canAssignWarmupToFirstHalf {
+                Button("Aufwärmen der 1. Halbzeit zuordnen", systemImage: "arrow.merge") {
+                    timeline = current.assigningWarmupToFirstHalf()
+                }
+            } else if current.warmupAssignedToFirstHalf {
+                Label("Aufwärmen der 1. Halbzeit zugeordnet", systemImage: "checkmark.circle")
+                    .foregroundStyle(Palette.textSecondary)
+                Button("Zuordnung zurücknehmen", systemImage: "arrow.uturn.backward") {
+                    timeline = current.undoingWarmupAssignment()
+                }
+            }
+        } header: {
+            Text("Abschnitte")
+        } footer: {
+            Text("Ändert nur, welcher Spielphase eine Zeit zugeordnet ist. Aufzeichnung, GPS, Herzfrequenz und Zeitstempel bleiben unverändert. Übernommen mit „Speichern“.")
+        }
     }
 
     /// Wie in der Historie: iPhone-Bewertung, beim Spiel ohne Uhr direkt im Spiel-Datensatz.

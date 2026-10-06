@@ -199,8 +199,9 @@ final class WorkoutManager: NSObject {
             guard self.session === session, !finishGate.started else { return }
             // Test: kein GPS – der Takt kommt von der Uhr, Sprintzeiten nie aus GPS (E40).
             if let builder, test == nil { route.start(for: builder, at: start) }
-            // Spiel: Workout-Start = Aufwärmbeginn; den Anpfiff setzt erst der Button (E31).
-            setTimeline(type.isMatch && test == nil ? MatchTimeline(activitySessionID: UUID(), events: [.init(date: start, kind: .warmupStart, source: .watch)]) : nil)
+            // Spiel: Workout-Start = Aufwärmbeginn, den Anpfiff setzt erst der Button (E31). Testspiel: kein Aufwärmen – der
+            // Workout-Start ist der Anpfiff (E59).
+            setTimeline(test == nil ? MatchTimeline.started(type: type, at: start) : nil)
             if test != nil { startTestTimer(from: 0) }
             motion.begin(mode: test == nil ? MotionRecorder.mode : .off, workoutStart: start)
             phase = .running
@@ -342,7 +343,7 @@ final class WorkoutManager: NSObject {
             // Bis zum Absturz erfasste Spielzeitpunkte weiterführen.
             let saved = UserDefaults.standard.data(forKey: Self.timelineKey).flatMap { try? JSONDecoder().decode(MatchTimeline.self, from: $0) }
             // Absturz vor dem ersten Speichern: Aufwärmbeginn = Workout-Start, wie beim normalen Start (Anpfiff unbekannt).
-            let started = builder?.startDate.map { MatchTimeline(activitySessionID: UUID(), events: [.init(date: $0, kind: .warmupStart, source: .watch)]) }
+            let started = builder?.startDate.flatMap { MatchTimeline.started(type: sessionType, at: $0) }
             setTimeline(sessionType.isMatch && test == nil ? saved ?? started : nil)
             // Route weiterführen: seriesBuilder liefert vermutlich die bestehende Route (auf dem Gerät prüfen).
             if let builder, test == nil { route.start(for: builder, at: .now) }
