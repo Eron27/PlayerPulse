@@ -11,17 +11,24 @@ nonisolated struct RouteAnalysis: Sendable {
     let quality: RouteQuality
     /// Laufspur auf der Karte, getrennt an Lücken.
     let segments: [[GeoPoint]]
+    /// Bereits erkannte Sprints des Zeitraums mit ihren GPS-Punkten (E61) – leer ohne Sprints.
+    var sprints: [SprintTrack] = []
+    /// Heatmap für die Karte (zusammengefasste Flächen) – einmal hier berechnet, nicht bei jedem Zeichnen.
+    var heatRuns: [HeatRun] = []
 
     @concurrent static func compute(points: [RoutePoint], intervals: [DateInterval], pauses: [DateInterval], pitch: Pitch?,
-                                    rotated: [DateInterval]) async -> RouteAnalysis {
+                                    rotated: [DateInterval], efforts: [SprintEffort] = []) async -> RouteAnalysis {
         let track = PositionTrack(points: points, intervals: intervals, pauses: pauses)
         let samples = pitch.map { PitchSamples(track: track, pitch: $0, rotated: rotated) }
+        let heatmap = pitch.flatMap { pitch in samples.map { Heatmap(samples: $0, pitch: pitch) } }
         return RouteAnalysis(track: track,
-                             heatmap: pitch.flatMap { pitch in samples.map { Heatmap(samples: $0, pitch: pitch) } },
+                             heatmap: heatmap,
                              zones: samples.map(ZoneStats.init),
                              trail: pitch.map { Heatmap.trail(track: track, pitch: $0, rotated: rotated) } ?? [],
                              quality: RouteQuality(track: track),
-                             segments: segments(track))
+                             segments: segments(track),
+                             sprints: SprintTrack.make(efforts: efforts, points: points, pitch: pitch, rotated: rotated),
+                             heatRuns: heatmap.map(HeatRun.make) ?? [])
     }
 
     static func segments(_ track: PositionTrack) -> [[GeoPoint]] {
@@ -67,17 +74,24 @@ struct RouteHeatmapSection: View {
     let recording: DateInterval
     /// Andere GPS-Fußballeinheiten für den Vergleich.
     let others: [ActivitySession]
+    /// Bereits berechnete Sprintauswertung des Session-Details (E61) – nil ohne Bestgeschwindigkeit bzw. kein Fußball.
+    var sprints: SprintReport? = nil
 
-    private enum Mode: Hashable { case heatmap, map }
+    private enum Content: Hashable { case heatmap, sprints }
     private enum Period: Hashable { case play, firstHalf, secondHalf, warmup }
 
     private struct Key: Hashable {
         let pitch: Pitch?
         let intervals: [DateInterval]
         let rotated: [DateInterval]
+        let sprintStarts: [Date]
     }
 
-    @State private var mode: Mode?
+    /// Darstellung je Gerät gemerkt (reine Ansichts-Vorliebe, kein Datenmodell).
+    @AppStorage("pitchStyle") private var style = PitchStyle.classic
+    @State private var content = Content.heatmap
+    /// Ausgewählter Sprint (Nummer); nil = alle.
+    @State private var selected: Int?
     @State private var period = Period.play
     /// nil = Standard: im Spiel normalisiert, sobald das geht (bestätigte Angriffsrichtung, beide Halbzeiten).
     @State private var normalized: Bool?
@@ -93,17 +107,20 @@ struct RouteHeatmapSection: View {
         let attack = store.assignments[session.id]?.attack
         let play = PlayIntervals(session: session)
         let halfToRotate = play?.rotated(attack: attack)
-        let normalizedOn = halfToRotate != nil && (normalized ?? true) && period != .warmup
+        let shownStyle = pitch == nil ? PitchStyle.map : style
+        // Auf der echten Karte nie drehen – dort gilt die tatsächliche Lage.
+        let normalizedOn = halfToRotate != nil && (normalized ?? true) && period != .warmup && shownStyle != .map
         let rotated = normalizedOn ? halfToRotate ?? [] : []
-        let shown = pitch == nil ? Mode.map : mode ?? .heatmap
+        let efforts = efforts(play)
         // Schwerpunkt nur, wo er etwas aussagt: ohne Drehung über beide Halbzeiten heben sich die Seitenwechsel auf.
         let showsCenter = play == nil || normalizedOn || period != .play
         Section {
             anchor(pitch: pitch)
-                .task(id: Key(pitch: pitch, intervals: intervals(play), rotated: rotated)) {
+                .task(id: Key(pitch: pitch, intervals: intervals(play), rotated: rotated, sprintStarts: efforts.map(\.start))) {
                     analysis = await RouteAnalysis.compute(points: points, intervals: intervals(play), pauses: pauses, pitch: pitch,
-                                                           rotated: rotated)
+                                                           rotated: rotated, efforts: efforts)
                 }
+                .onChange(of: period) { selected = nil }
                 .sheet(isPresented: $picking) {
                     // Zum Kalibrieren immer die ganze Aufzeichnung, nicht nur den gewählten Zeitraum.
                     PitchPickerView(sessionID: session.id,
@@ -120,10 +137,18 @@ struct RouteHeatmapSection: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                if shown == .heatmap, let pitch, let heatmap = analysis.heatmap {
+                if sprints != nil {
+                    Picker("Inhalt", selection: $content) {
+                        Text("Heatmap").tag(Content.heatmap)
+                        Text("Sprints").tag(Content.sprints)
+                    }
+                    .pickerStyle(.segmented)
+                    if content == .sprints { sprintChips(analysis.sprints) }
+                }
+                if shownStyle != .map, let pitch, let heatmap = analysis.heatmap {
                     heatmapView(heatmap, pitch: pitch, analysis: analysis, attack: attack, play: play, normalized: normalizedOn,
-                                showsCenter: showsCenter)
-                    Toggle("Laufspur anzeigen", isOn: $showTrail)
+                                showsCenter: showsCenter && content == .heatmap)
+                    if content == .heatmap { Toggle("Laufspur anzeigen", isOn: $showTrail) }
                     if halfToRotate != nil {
                         Toggle("Angriff immer nach oben (Seitenwechsel gedreht)", isOn: Binding(get: { normalized ?? true }, set: { normalized = $0 }))
                     }
@@ -143,10 +168,21 @@ struct RouteHeatmapSection: View {
                         }
                     }
                 } else {
-                    RouteMap(segments: analysis.segments, pitch: pitch)
-                        .frame(height: 320)
+                    // Karte (E61): Satellitenbild → Spielfeldlinien → Heatmap → Sprints, alles über die bestehende Kalibrierung.
+                    RouteMap(segments: pitch == nil || showTrail || content == .heatmap && analysis.heatRuns.isEmpty ? analysis.segments : [],
+                             pitch: pitch,
+                             heat: content == .heatmap ? analysis.heatmap.map { (heatmap: $0, runs: analysis.heatRuns) } : nil,
+                             sprints: content == .sprints ? analysis.sprints : [],
+                             selected: selected, fastest: SprintTrack.fastest(analysis.sprints))
+                        .frame(height: 360)
                         .listRowInsets(EdgeInsets())
-                    if pitch != nil { compareButton }
+                    if pitch != nil {
+                        if content == .heatmap { Toggle("Laufspur anzeigen", isOn: $showTrail) }
+                        Label("Echte Lage – nicht gedreht. Die Kalibrierung des Spielfelds stammt aus dem Satellitenbild.", systemImage: "map")
+                            .font(.ppFootnote)
+                            .foregroundStyle(Palette.textSecondary)
+                        compareButton
+                    }
                 }
                 pitchRows(pitch: pitch, attack: attack, play: play)
                 qualityRows(analysis.quality, onPitchShare: analysis.heatmap?.onPitchShare)
@@ -176,9 +212,8 @@ struct RouteHeatmapSection: View {
     @ViewBuilder
     private func anchor(pitch: Pitch?) -> some View {
         if pitch != nil {
-            Picker("Ansicht", selection: Binding(get: { mode ?? .heatmap }, set: { mode = $0 })) {
-                Text("Heatmap").tag(Mode.heatmap)
-                Text("Karte").tag(Mode.map)
+            Picker("Darstellung", selection: $style) {
+                ForEach(PitchStyle.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
         } else {
@@ -199,8 +234,11 @@ struct RouteHeatmapSection: View {
                 .font(.caption.bold())
                 .foregroundStyle(.secondary)
             if drawn {
-                HeatmapCanvas(heatmap: heatmap, pitch: pitch, trail: showTrail ? analysis.trail : nil,
-                              marks: showsCenter ? analysis.zones?.center.map { [.init(position: $0, label: nil)] } ?? [] : [])
+                HeatmapCanvas(heatmap: heatmap, pitch: pitch, trail: showTrail && content == .heatmap ? analysis.trail : nil,
+                              marks: showsCenter ? analysis.zones?.center.map { [.init(position: $0, label: nil)] } ?? [] : [],
+                              style: style, showsHeat: content == .heatmap,
+                              sprints: content == .sprints ? analysis.sprints : [],
+                              selected: selected, fastest: SprintTrack.fastest(analysis.sprints))
                     .frame(maxHeight: 440)
             } else {
                 Text(quality.rating == .insufficient
@@ -214,7 +252,7 @@ struct RouteHeatmapSection: View {
             Text(goalLabel("Tor A", up: false, attack: attack, play: play, normalized: normalized))
                 .font(.caption.bold())
                 .foregroundStyle(.secondary)
-            if drawn {
+            if drawn, content == .heatmap {
                 HeatmapLegend(minutes: Int((heatmap.onPitchSeconds / 60).rounded()), showsCenter: showsCenter)
                 if quality.rating == .limited {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -226,6 +264,8 @@ struct RouteHeatmapSection: View {
                 }
             }
         }
+        // Volle Breite: Ohne Legende (Sprint-Modus) säße das Spielfeld sonst links statt mittig.
+        .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
     }
 
@@ -339,6 +379,43 @@ struct RouteHeatmapSection: View {
             parts.append("Punkte bis 5 m außerhalb der Linien zählen am Rand, weiter draußen nicht. Tor A/B wie beim Anlegen des Spielfelds (B oben).")
         }
         return parts.joined(separator: " ")
+    }
+
+    /// Bereits erkannte Sprints des gewählten Zeitraums (E61) – aus dem Sprintbericht, nie neu erkannt.
+    private func efforts(_ play: PlayIntervals?) -> [SprintEffort] {
+        guard let sprints else { return [] }
+        if period == .warmup { return sprints.warmup?.sprints ?? [] }
+        guard play != nil else { return sprints.main.sprints }
+        let chosen = intervals(play)
+        return sprints.main.sprints.filter { sprint in chosen.contains { sprint.start >= $0.start && sprint.start < $0.end } }
+    }
+
+    /// Auswahl „Alle | 1 | 2 …“ (schnellster mit Blitz) und eine Zeile zum gewählten Sprint – statt einer Legende.
+    @ViewBuilder
+    private func sprintChips(_ tracks: [SprintTrack]) -> some View {
+        if tracks.isEmpty {
+            EmptyHint(icon: "bolt.slash", title: "Keine Sprints in diesem Zeitraum",
+                      message: "Gezeigt werden nur bereits erkannte Sprints – keine werden ergänzt.")
+        } else {
+            let fastest = SprintTrack.fastest(tracks)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Spacing.xs) {
+                    FilterChip(title: "Alle", isSelected: selected == nil) { selected = nil }
+                    ForEach(tracks, id: \.number) { track in
+                        FilterChip(title: track.number == fastest ? "\(track.number) ⚡︎" : "\(track.number)", isSelected: selected == track.number) {
+                            selected = selected == track.number ? nil : track.number
+                        }
+                        .accessibilityLabel(track.summary + (track.number == fastest ? ", schnellster" : "")
+                                            + (track.isDrawable ? "" : ", Strecke nicht verfügbar"))
+                    }
+                }
+            }
+            let shown = tracks.first { $0.number == selected }
+            Text(shown.map { $0.summary + ($0.number == fastest ? " · schnellster" : "") + ($0.isDrawable ? "" : " · Strecke nicht verfügbar") }
+                 ?? "\(tracks.count) \(tracks.count == 1 ? "Sprint" : "Sprints") · ⚡︎ = schnellster")
+                .font(.ppFootnote.monospacedDigit())
+                .foregroundStyle(Palette.textSecondary)
+        }
     }
 
     /// Gewählter Zeitraum, begrenzt auf die Aufzeichnung. Ohne Timeline mit Anpfiff immer die ganze Aufzeichnung.
@@ -490,9 +567,17 @@ struct HeatmapCanvas: View {
     let pitch: Pitch
     let trail: [[PitchPosition]]?
     var marks: [Mark] = []
+    /// E61 – alle mit Standardwert: Vergleich, Halbzeitvergleich und Trainer-Bild zeichnen unverändert.
+    var style: PitchStyle = .classic
+    var showsHeat = true
+    var sprints: [SprintTrack] = []
+    var selected: Int? = nil
+    var fastest: Int? = nil
 
     /// Entsättigter Rasen – die Farbfläche soll sich abheben, nicht der Platz.
-    static let pitchColor = Color(red: 0.11, green: 0.17, blue: 0.14)
+    static let pitchColor = PitchPalette.classic
+    /// Sprintlinie: Tempo-Farbe (fester Ton – das Spielfeld ist ein Bild, nicht hell/dunkel-abhängig).
+    static let sprintColor = Color(hex: MetricKind.speed.pair.dark)
     private static let stops: [(value: Double, red: Double, green: Double, blue: Double)] = [
         (0, 0.20, 0.07, 0.36), (0.35, 0.55, 0.12, 0.42), (0.6, 0.88, 0.33, 0.22), (0.8, 0.98, 0.63, 0.10), (1, 0.99, 0.95, 0.60),
     ]
@@ -510,9 +595,9 @@ struct HeatmapCanvas: View {
 
     var body: some View {
         Canvas { context, size in
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Self.pitchColor))
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(style == .light ? PitchPalette.light : Self.pitchColor))
             let cellWidth = size.width / CGFloat(heatmap.columns), cellHeight = size.height / CGFloat(heatmap.rows)
-            context.drawLayer { layer in
+            if showsHeat { context.drawLayer { layer in
                 // Nur Darstellung: weicher Übergang zwischen den 2-m-Zellen, die Werte sind schon geglättet.
                 layer.addFilter(.blur(radius: max(cellWidth, cellHeight)))
                 for row in 0..<heatmap.rows {
@@ -524,8 +609,9 @@ struct HeatmapCanvas: View {
                         layer.fill(Path(cell), with: .color(Self.color(value)))
                     }
                 }
-            }
-            context.stroke(Self.markings(pitch: pitch, size: size), with: .color(.white.opacity(0.7)), lineWidth: 1.2)
+            } }
+            context.stroke(Self.markings(pitch: pitch, size: size), with: .color(.white.opacity(style == .light ? 0.95 : 0.7)),
+                           lineWidth: style == .light ? 1.6 : 1.2)
             if !pitch.isFullSize {
                 // Kleinfeld: nur eine gestrichelte Orientierungslinie – echte Markierungen wären erfunden.
                 var half = Path()
@@ -540,6 +626,7 @@ struct HeatmapCanvas: View {
                     context.stroke(path, with: .color(Color(red: 0.55, green: 0.85, blue: 1).opacity(0.75)), lineWidth: 1)
                 }
             }
+            Self.drawSprints(sprints, selected: selected, fastest: fastest, in: &context, size: size)
             for mark in marks {
                 let point = CGPoint(x: mark.position.x * size.width, y: (1 - mark.position.y) * size.height)
                 let ring = Path(ellipseIn: CGRect(x: point.x - 8, y: point.y - 8, width: 16, height: 16))
@@ -553,7 +640,37 @@ struct HeatmapCanvas: View {
         }
         .aspectRatio(pitch.width / pitch.length, contentMode: .fit)
         .clipShape(.rect(cornerRadius: 6))
-        .accessibilityLabel("Heatmap: relative Aufenthaltsdichte auf dem Spielfeld \(pitch.name)")
+        .accessibilityLabel(sprints.isEmpty || showsHeat
+            ? "Heatmap: relative Aufenthaltsdichte auf dem Spielfeld \(pitch.name)"
+            : "\(sprints.count) \(sprints.count == 1 ? "Sprint" : "Sprints") auf dem Spielfeld eingezeichnet"
+                + (sprints.first { $0.number == selected }.map { ", ausgewählt: \($0.summary)" } ?? ""))
+    }
+
+    /// Sprintstrecken (E61): nur die GPS-Punkte im Zeitfenster des Sprints, nicht geklemmt – außerhalb schneidet der Rand.
+    /// Gewählter Sprint kräftig, andere gedimmt; schnellster mit dickerer Linie und ⚡︎; Start = Ring mit Nummer, Ende = Punkt.
+    private static func drawSprints(_ sprints: [SprintTrack], selected: Int?, fastest: Int?, in context: inout GraphicsContext, size: CGSize) {
+        func point(_ p: PitchPosition) -> CGPoint { CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height) }
+        // Gewählter zuletzt (oben).
+        for track in sprints.sorted(by: { ($0.number == selected ? 1 : 0) < ($1.number == selected ? 1 : 0) })
+        where track.positions.count >= 2 {
+            let active = selected == nil || selected == track.number
+            let width: CGFloat = (selected == track.number ? 4.5 : track.number == fastest ? 3.5 : 2.5)
+            var path = Path()
+            path.addLines(track.positions.map(point))
+            let round = StrokeStyle(lineWidth: width + 3, lineCap: .round, lineJoin: .round)
+            context.stroke(path, with: .color(.black.opacity(active ? 0.6 : 0.2)), style: round)
+            context.stroke(path, with: .color(sprintColor.opacity(active ? 1 : 0.3)),
+                           style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+            guard active, let first = track.positions.first, let last = track.positions.last else { continue }
+            let end = point(last)
+            context.fill(Path(ellipseIn: CGRect(x: end.x - 3.5, y: end.y - 3.5, width: 7, height: 7)), with: .color(.white))
+            let start = point(first)
+            let ring = Path(ellipseIn: CGRect(x: start.x - 9, y: start.y - 9, width: 18, height: 18))
+            context.fill(ring, with: .color(.black.opacity(0.75)))
+            context.stroke(ring, with: .color(sprintColor), lineWidth: 2)
+            context.draw(Text(track.number == fastest ? "⚡︎\(track.number)" : "\(track.number)").font(.caption2.bold()).foregroundStyle(.white),
+                         at: start)
+        }
     }
 
     /// Linien maßstäblich; außer dem Rahmen nur auf Großfeldern (sonst wären sie erfunden).

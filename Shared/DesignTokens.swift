@@ -132,6 +132,16 @@ nonisolated enum HeartRateZonePalette {
     static func color(_ zone: Int) -> Color { pair(zone).color }
 }
 
+/// Rasen der Spielfeld-Darstellung (E61) – fest, nicht hell/dunkel-abhängig: Das Spielfeld ist ein Bild, kein Hintergrund.
+nonisolated enum PitchPalette {
+    /// Bisherige, entsättigte Darstellung („Klassisch“) – die Heatmap soll sich abheben, nicht der Platz.
+    static let classic = Color(red: 0.11, green: 0.17, blue: 0.14)
+    /// Heller Rasen („Hell“) mit weißen Linien.
+    static let light = Color(hex: 0x4F9A45)
+    /// Linien.
+    static let lines = Color.white
+}
+
 /// 4er-Raster.
 nonisolated enum Spacing {
     static let xxs: CGFloat = 4

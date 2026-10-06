@@ -48,7 +48,8 @@ struct SessionDetailView: View {
             }
             if let points, !points.isEmpty, let recording {
                 RouteHeatmapSection(session: session, points: points, pauses: pauses, recording: recording,
-                                    others: others.filter { $0.id != session.id && $0.kind.isFootball && $0.workoutID != nil })
+                                    others: others.filter { $0.id != session.id && $0.kind.isFootball && $0.workoutID != nil },
+                                    sprints: sprintReport)
                 HalfComparisonSection(session: session, points: points, pauses: pauses, recording: recording)
             }
         }
@@ -296,6 +297,12 @@ struct SessionDetailView: View {
         }
     }
 
+    /// Sprintauswertung wie bisher (E36) – dieselbe für „Geschwindigkeit & Sprints“ und die Sprints in der Heatmap (E61).
+    private var sprintReport: SprintReport? {
+        guard let route, !route.isEmpty, session.kind.isFootball, let best else { return nil }
+        return SprintReport(session: session, samples: route, best: best)
+    }
+
     @ViewBuilder
     private var gps: some View {
         if let route {
@@ -303,7 +310,7 @@ struct SessionDetailView: View {
                 EmptyHint(.noData, title: "Keine GPS-Route", message: UserMessage.noGPS)
             } else {
                 let stats = DeviceCheck.RouteStats(samples: route)
-                let report = best.flatMap { session.kind.isFootball ? SprintReport(session: session, samples: route, best: $0) : nil }
+                let report = sprintReport
                 // Mit Sprintbericht dessen Wert (im Spiel nur Spielzeit) – nie stillschweigend der Wert der ganzen Route.
                 let top = report.map(\.main.maxSpeed) ?? SpeedAnalysis(samples: route).maxSpeed
                 let good = stats.medianAccuracy.map { $0 <= RouteQuality.limitedAccuracy } ?? false

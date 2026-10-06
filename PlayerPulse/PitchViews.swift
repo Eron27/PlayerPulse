@@ -13,15 +13,52 @@ extension GeoPoint {
 struct RouteMap: View {
     let segments: [[GeoPoint]]
     let pitch: Pitch?
+    /// E61 – Ebenen über der Karte: Spielfeldlinien → Heatmap → Sprints. Alle über die bestehende Kalibrierung
+    /// (`PitchGeometry`), nie frei platziert; Sprints aus den rohen GPS-Punkten ihres Zeitfensters.
+    var heat: (heatmap: Heatmap, runs: [HeatRun])? = nil
+    var sprints: [SprintTrack] = []
+    var selected: Int? = nil
+    var fastest: Int? = nil
 
     var body: some View {
         Map(initialPosition: .automatic, interactionModes: [.pan, .zoom, .rotate]) {
             if let pitch {
                 PitchOverlay(pitch: pitch)
+                ForEach(Array(PitchGeometry.markings(pitch).dropFirst().enumerated()), id: \.offset) { _, line in
+                    MapPolyline(coordinates: line.map { PitchGeometry.geo($0, pitch: pitch).coordinate })
+                        .stroke(.white.opacity(0.85), lineWidth: 1)
+                }
+                if let heat {
+                    ForEach(heat.runs.indices, id: \.self) { index in
+                        let run = heat.runs[index]
+                        MapPolygon(coordinates: run.positions(in: heat.heatmap).map { PitchGeometry.geo($0, pitch: pitch).coordinate })
+                            .foregroundStyle(HeatmapCanvas.color(run.level).opacity(0.7))
+                    }
+                }
             }
             ForEach(segments.indices, id: \.self) { index in
                 MapPolyline(coordinates: segments[index].map(\.coordinate))
                     .stroke(.yellow, lineWidth: 2.5)
+            }
+            ForEach(sprints.filter(\.isDrawable).sorted { ($0.number == selected ? 1 : 0) < ($1.number == selected ? 1 : 0) },
+                    id: \.number) { track in
+                let active = selected == nil || selected == track.number
+                MapPolyline(coordinates: track.points.map(\.position.coordinate))
+                    .stroke(HeatmapCanvas.sprintColor.opacity(active ? 1 : 0.3),
+                            style: StrokeStyle(lineWidth: selected == track.number ? 6 : track.number == fastest ? 5 : 3.5,
+                                               lineCap: .round, lineJoin: .round))
+                if active, let start = track.points.first {
+                    Annotation("", coordinate: start.position.coordinate) {
+                        Text(track.number == fastest ? "⚡︎\(track.number)" : "\(track.number)")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(.black.opacity(0.75), in: .capsule)
+                            .overlay(Capsule().stroke(HeatmapCanvas.sprintColor, lineWidth: 1.5))
+                            .accessibilityLabel(track.summary)
+                    }
+                }
             }
         }
         .mapStyle(.imagery)
