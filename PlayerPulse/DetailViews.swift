@@ -127,7 +127,14 @@ struct ReadinessDetailView: View {
         .background(Palette.background)
         .navigationTitle("Bereitschaft")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { InfoButton(explanation: Explanations.readiness(today)) }
+        .toolbar {
+            // Phase 12.6: nur bereits angezeigte Werte als Kontext – nichts neu berechnet.
+            InfoButton(explanation: Explanations.readiness(today), context: MetricContext(
+                value: today.score.map { "\($0) / 100 · heute" },
+                status: today.status?.title,
+                usual: Readiness.trend(days.prefix(7).map(\.score)).map { "Trend der letzten 7 Tage \($0.title)" },
+                caution: today.missing.isEmpty ? nil : "\(today.factors.count) von \(RecoveryFactor.Kind.allCases.count) Faktoren mit Daten"))
+        }
         .sheet(isPresented: $showWellness) { WellnessSheet(day: todayKey, existing: todayEntry) }
     }
 
@@ -551,7 +558,14 @@ struct LoadDetailView: View {
         }
         .navigationTitle("Belastung")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { InfoButton(explanation: Explanations.load(load)) }
+        .toolbar {
+            InfoButton(explanation: Explanations.load(load), context: load.shown.map { analysis in
+                MetricContext(value: "\(Format.load(analysis.acute)) \(analysis.metric.title) · letzte 7 Tage",
+                              status: analysis.status?.title,
+                              usual: analysis.chronic > 0 ? "Ø Woche \(Format.load(analysis.chronic))" : nil,
+                              caution: analysis.isProvisional ? "vorläufig – noch kurzer Verlauf" : nil)
+            })
+        }
     }
 
     private static func trailing(_ session: ActivitySession) -> String? {
@@ -644,7 +658,8 @@ struct SprintDetailView: View {
                 HStack {
                     Text("Verlauf · Höchstgeschwindigkeit je Einheit")
                     Spacer()
-                    InfoButton(explanation: Explanations.gpsQuality)
+                    InfoButton(explanation: Explanations.gpsQuality, context: measured.isEmpty ? nil
+                               : MetricContext(value: "\(good) gut · \(measured.count - good) eingeschränkt (Zeitraum)"))
                 }
             } footer: {
                 Text("Kreis: gute GPS-Qualität (Genauigkeit bis 15 m) · Dreieck: eingeschränkt – mit Vorsicht lesen. Zeitraum: \(range.title).")
@@ -660,7 +675,15 @@ struct SprintDetailView: View {
         }
         .navigationTitle("Sprints")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { InfoButton(explanation: Explanations.sprint) }
+        .toolbar {
+            InfoButton(explanation: Explanations.sprint, context: SprintStore.shared.best(sessions: context.sessions).map { best in
+                let all = Self.measured(context.sessions)
+                let limited = all.count - all.filter(Self.isGood).count
+                return MetricContext(value: "Bestgeschwindigkeit \(Format.kmh(best.speed)) km/h",
+                                     caution: best.isProvisional ? "vorläufig · Basis \(best.sessions) \(best.sessions == 1 ? "Einheit" : "Einheiten")"
+                                        : limited > 0 ? "\(limited) von \(all.count) Einheiten mit eingeschränktem GPS" : nil)
+            })
+        }
     }
 
     /// Fußball-Einheiten mit gespeicherter Höchstgeschwindigkeit – wie bisher aus dem Sprint-Cache.
@@ -743,11 +766,29 @@ struct BaselineDetailView: View {
         }
         .navigationTitle("Dein Normalwert")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { InfoButton(explanation: Self.explanation) }
     }
 
     private static func decimal(_ value: Double) -> String {
         value.formatted(.number.precision(.fractionLength(1)))
     }
+
+    /// ⓘ „Normalwerte“ (Phase 12.6) – beschreibt nur die bestehende Anzeige.
+    static let explanation = ScoreExplanation(
+        title: "Dein Normalwert",
+        meaning: "Was für dich üblich ist: Durchschnitt und üblicher Bereich deiner eigenen Werte im gewählten Zeitraum.",
+        calculation: "Je Wert der Durchschnitt (Ø) über die Tage mit Daten im gewählten Zeitraum; in Klammern der übliche Bereich vom 10. bis 90. Perzentil – erst ab 7 Tagen mit Werten. Fehlende Tage zählen nicht.",
+        used: [], missing: [],
+        influences: ["Gewählter Zeitraum", "Wie regelmäßig du die Uhr trägst"],
+        dataSources: ["Apple Health: Schlaf, Ruhepuls, HRV, Aktivität, VO₂max", "Deine Einheiten"],
+        fluctuation: "Ein Normalwert wandert mit: Er beschreibt den gewählten Zeitraum, keinen festen Sollwert.",
+        references: [],
+        limitations: ["Kein Vergleich mit anderen Menschen und kein Gesundheits-Sollwert – nur dein eigener Bereich.",
+                      "Mit wenigen Tagen Daten ist der Bereich wenig aussagekräftig."],
+        usage: "Der übliche Bereich (90 Tage) erscheint als Fläche in den Verläufen der Bereitschafts-Faktoren. Die Bereitschaft selbst vergleicht mit eigenen Schnitten der letzten Wochen.",
+        reliability: "So gut wie die Daten im Zeitraum – Lücken werden nicht aufgefüllt.",
+        origin: .personalCalculation
+    )
 }
 
 // MARK: RPE
@@ -804,6 +845,11 @@ struct FeedbackDetailView: View {
         }
         .navigationTitle("Eigene Einschätzung")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { InfoButton(explanation: Explanations.rpe) }
+        .toolbar {
+            InfoButton(explanation: Explanations.rpe, context: summary.average.map { average in
+                MetricContext(value: "Ø RPE \(average.formatted(.number.precision(.fractionLength(1)))) / 10 · \(FeedbackSummary.days) Tage",
+                              caution: rated.count < football.count ? "\(rated.count) von \(football.count) Fußballeinheiten bewertet" : nil)
+            })
+        }
     }
 }

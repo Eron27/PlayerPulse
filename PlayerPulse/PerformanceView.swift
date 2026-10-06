@@ -278,7 +278,13 @@ struct PerformanceDetailView: View {
         }
         .navigationTitle("Performance")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { InfoButton(explanation: explanation) }
+        .toolbar {
+            InfoButton(explanation: explanation, context: current.displayScore.map { score in
+                MetricContext(value: "\(score) / 100", status: current.score.map(PerformanceIntelligence.band),
+                              usual: "50 = dein Übliches der letzten 12 Monate",
+                              caution: current.confidence == .good ? nil : "Datenbasis \(current.confidence.title)")
+            })
+        }
     }
 
     /// Index je Woche in der Performance-Farbe. Wochen mit anderen Faktoren oder Quellen grau: ein Bruch, kein Trend (E40);

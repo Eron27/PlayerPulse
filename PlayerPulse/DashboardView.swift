@@ -102,7 +102,11 @@ struct DashboardView: View {
             }
             .navigationTitle("Heute")
             .toolbar {
-                Button("Heute anpassen", systemImage: "slider.horizontal.3") { customizing = true }
+                // Phase 12.6: ⓘ zur Hauptinformation (Bereitschaft); Einzelwerte haben ihr ⓘ im jeweiligen Detail.
+                ToolbarItem(placement: .topBarLeading) { InfoButton(explanation: Explanations.readiness(nil)) }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Heute anpassen", systemImage: "slider.horizontal.3") { customizing = true }
+                }
             }
             .sheet(isPresented: $customizing) {
                 NavigationStack {

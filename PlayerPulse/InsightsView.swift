@@ -144,7 +144,11 @@ struct InsightDetailView: View {
         }
         .navigationTitle(insight.domain.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { InfoButton(explanation: explanation) }
+        .toolbar {
+            InfoButton(explanation: explanation, context: MetricContext(
+                value: insight.observation, usual: insight.comparison,
+                caution: insight.quality == .limited ? insight.quality.title : nil))
+        }
     }
 
     @ViewBuilder
@@ -166,11 +170,21 @@ struct InsightDetailView: View {
     }
 
     private var explanation: ScoreExplanation {
-        switch insight.domain {
-        case .recovery: Explanations.readiness(nil)
-        case .load: Explanations.load(nil)
-        case .speed: Explanations.sprint
-        case .endurance, .performance: PerformanceIntelligence.explanation(PerformanceSnapshot(date: .now, factors: [], missing: [:], coverage: 0, score: nil, confidence: .provisional))
+        Self.topic(insight.kind)?.explanation ?? PerformanceTestType.overviewExplanation
+    }
+
+    /// Phase 12.6: Erklärung zum konkreten Hinweis (Schlaf → Schlaf), nicht nur zum Bereich. nil = Leistungstests.
+    static func topic(_ kind: Insight.Kind) -> MetricTopic? {
+        switch kind {
+        case .sleepLow: .sleep
+        case .restingHRHigh: .restingHR
+        case .hrvLow: .hrv
+        case .loadWithWeakRecovery: .readiness
+        case .loadStreak, .loadHigh, .loadLow: .load
+        case .speedRecord, .speedAbove, .speedBelow: .topSpeed
+        case .enduranceTrend: .vo2max
+        case .performanceChange: .performance
+        case .testResult: nil
         }
     }
 }

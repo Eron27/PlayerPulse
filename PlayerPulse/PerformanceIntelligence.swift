@@ -467,7 +467,12 @@ nonisolated enum PerformanceIntelligence {
                 "Ein Test misst etwas anderes als sein Proxy (Yo-Yo IR1: intermittierende Ausdauer statt VO₂max; 30-m-Zeit: Beschleunigung und Tempo statt GPS-Spitze) – Trends gibt es deshalb nur bei gleicher Quelle.",
                 "Kein Performance Age: Mit Uhr-Schätzwerten und den vorhandenen Altersnormen wäre jede Alterszahl Scheingenauigkeit.",
                 "Methode v\(methodVersion): Der Verlauf wird einheitlich mit dieser Methode berechnet, je Woche nur mit den damals bekannten Daten – nachträglich eingetragene Tests zählen erst ab ihrer Erfassung.",
-            ]
+            ],
+            usage: "Tab „Leistung“ und Performance-Detail – zeigt deine langfristige Entwicklung. Fließt nicht in die Bereitschaft ein und ist keine Trainingsvorgabe.",
+            reliability: "Abhängig von der Datenbasis: Mit wenig Verlauf oder fehlenden Faktoren ist der Index „vorläufig“ und so gekennzeichnet. Uhr-Schätzungen (VO₂max, 1-Hz-GPS) sind ungenauer als standardisierte Tests.",
+            assessment: "Nur gegen dich selbst: ab 65 „über deinem Üblichen“, bis 35 „unter deinem Üblichen“, dazwischen „im Bereich deines Üblichen“. Veränderungen unter \(Int(trendThreshold)) Punkten gelten als stabil.",
+            origin: .personalCalculation,
+            personalBaseline: true
         )
     }
 

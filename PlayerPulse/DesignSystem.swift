@@ -527,7 +527,7 @@ struct InfoButton: View {
             showing = true
         } label: {
             Image(systemName: "info.circle")
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: TouchTarget.minimum, minHeight: TouchTarget.minimum)
                 .contentShape(.rect)
         }
         .buttonStyle(.borderless)
@@ -555,16 +555,23 @@ struct ExplanationView: View {
         List {
             Section("Was ist das?") {
                 Text(explanation.meaning)
-            }
-            if let context, context.value != nil || context.status != nil {
-                Section("Was bedeutet dein Wert?") {
-                    if let value = context.value { LabeledContent("Dein Wert", value: value) }
-                    if let status = context.status { LabeledContent("Einordnung", value: status) }
+                // Datenqualität (Phase 12.6): Herkunft immer sichtbar – keine Prozentzahl für „Genauigkeit“.
+                if let origin = explanation.origin {
+                    StatusChip(title: origin.title, symbol: origin.symbol)
+                        .accessibilityLabel("Herkunft: \(origin.title)")
                 }
             }
-            Section("Vergleich mit deinem Verlauf") {
-                if let usual = context?.usual { LabeledContent("Dein Vergleichswert", value: usual) }
-                if let range = context?.range { LabeledContent("Dein üblicher Bereich", value: range) }
+            Section(context.map { $0.isEmpty } == false ? "Was bedeutet dein Wert?" : "Wie ordnet PlayerPulse ein?") {
+                if let value = context?.value { LabeledContent("Dein Wert", value: value) }
+                if let status = context?.status { LabeledContent("Einordnung", value: status) }
+                if let caution = context?.caution {
+                    StatusChip(status: .moderate, title: caution, symbol: "exclamationmark.triangle")
+                        .accessibilityLabel("Hinweis: \(caution)")
+                }
+                Text(ExplanationContent.assessment(explanation)).font(.subheadline)
+            }
+            Section("Vergleich mit deinem persönlichen Verlauf") {
+                ForEach(ExplanationContent.comparison(explanation, context), id: \.self) { Text($0) }
                 Text(explanation.fluctuation).font(.subheadline)
             }
             Section("Wie wird er gemessen bzw. berechnet?") {

@@ -255,6 +255,8 @@ struct HistoryView: View {
                 ToolbarItem(placement: .primaryAction) {
                     Button { addingMatch = true } label: { Label("Spiel ohne Uhr", systemImage: "plus") }
                 }
+                // Phase 12.6: Die Liste zeigt je Einheit EINE Belastungsgröße (S-RPE, sonst HF, sonst Minuten) – erklärt hier.
+                ToolbarItem(placement: .primaryAction) { InfoButton(explanation: Explanations.load(nil)) }
             }
             .sheet(isPresented: $addingMatch) { MatchForm() }
             .sheet(item: $rating) { SessionEditForm(session: $0) }

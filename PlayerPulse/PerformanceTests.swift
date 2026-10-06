@@ -564,6 +564,26 @@ final class PerformanceTestStore {
 // MARK: Erklärung je Test (ⓘ-System, E40)
 
 nonisolated extension PerformanceTestType {
+    /// Phase 12.6: warum unter ähnlichen Bedingungen wiederholen – für alle Tests gleich.
+    static let sameConditions = "Wiederhole den Test unter möglichst gleichen Bedingungen (Untergrund, Schuhe, Aufwärmen, Tageszeit, ausgeruht) – nur dann zeigt ein Unterschied eine echte Veränderung und nicht die Tagesform."
+
+    /// Übersicht „Leistungstests“ (ⓘ der Testliste, Phase 12.6) – fasst nur zusammen, was die einzelnen Tests erklären.
+    static let overviewExplanation = ScoreExplanation(
+        title: "Leistungstests",
+        meaning: "Standardisierte Tests messen eine Fähigkeit unter festen Bedingungen: 30-m-Sprint (Schnelligkeit), Yo-Yo IR1 und IR2 (wiederholte intensive Läufe), Submax-Lauf (Reaktion von Herz und Kreislauf auf eine feste, lockere Belastung).",
+        calculation: "Du führst den Test nach seinem Protokoll durch und trägst das Ergebnis ein; den Submax-Lauf führt und misst die Watch. Jede Messmethode und Protokollversion bildet eine eigene Reihe – verglichen wird nur Gleiches.",
+        used: [], missing: [],
+        influences: ["Untergrund, Schuhe, Wetter", "Aufwärmen, Müdigkeit, Tageszeit", "Messmethode"],
+        dataSources: ["Deine eingetragenen Ergebnisse", "Herzfrequenz der Apple Watch beim Submax-Lauf"],
+        fluctuation: "Jeder Test hat eine eigene Grenze, oberhalb der eine Veränderung als echt gilt – sie steht beim jeweiligen Test.",
+        references: [],
+        limitations: ["Keine Normwerte und keine Profivergleiche – nur dein eigener Verlauf.", "Keine Gesundheitsaussage."],
+        usage: "30-m-Sprint mit Lichtschranke und Yo-Yo IR1 mit offiziellem Audio können im Performance Index die Uhr-Schätzung ihres Faktors ersetzen; Submax-Lauf und Yo-Yo IR2 bleiben eigener Verlauf.",
+        reliability: sameConditions,
+        assessment: "Nur gegen deine eigenen Tests derselben Art und Methode."
+        // Herkunft gemischt (Submax misst die Watch) – steht beim jeweiligen Test.
+    )
+
     var explanation: ScoreExplanation {
         switch self {
         case .sprint30:
@@ -586,7 +606,11 @@ nonisolated extension PerformanceTestType {
                     "Handzeiten nie mit Lichtschranken-Zeiten vergleichen – deshalb getrennte Reihen.",
                     "Zeitmessung per Zeitlupenvideo ist eine spätere Erweiterung.",
                     "Keine Normwerte und keine Profivergleiche – nur dein eigener Verlauf.",
-                ]
+                ],
+                usage: "Mit Lichtschranke ersetzt der Test im Performance Index die GPS-Schätzung des Faktors Schnelligkeit (letzter Test höchstens 90 Tage alt, mindestens 3 frühere vergleichbare Tests). Handzeiten bleiben eigener Verlauf.",
+                reliability: "Mit Lichtschranke gut wiederholbar, per Hand deutlich ungenauer. \(Self.sameConditions)",
+                assessment: "Nur gegen deine eigenen Tests derselben Methode: Unterschiede bis 0,08 s (Lichtschranke) bzw. 0,35 s (Hand) gelten als gleich, größere als echte Veränderung.",
+                origin: .selfReported
             )
         case .submaxRun:
             ScoreExplanation(
@@ -607,7 +631,11 @@ nonisolated extension PerformanceTestType {
                     "Kein Belastungs-EKG, keine Gesundheitsaussage – nur dein persönlicher Verlauf.",
                     "Nicht im Performance Index: reagiert auch auf Tagesform und Hitze und würde neben der Ausdauer doppelt zählen.",
                     "Die optische HF-Messung am Handgelenk reagiert bei schnellem HF-Abfall verzögert – ein Grund, die HF-Erholung nicht zu bewerten.",
-                ]
+                ],
+                usage: "Nur dein eigener Verlauf unter Leistungstests – nicht im Performance Index.",
+                reliability: "Die Belastungs-HF ist gut wiederholbar, die HF-Erholung schwankt stark. \(Self.sameConditions)",
+                assessment: "Belastungs-HF: Unterschiede bis 3 % gelten als gleich, größere als echte Veränderung. Die HF-Erholung wird nicht bewertet.",
+                origin: .measured
             )
         case .yoyoIR1, .yoyoIR2:
             ScoreExplanation(
@@ -633,7 +661,15 @@ nonisolated extension PerformanceTestType {
                     "Keine Umrechnung in VO₂max: Die Formeln stammen aus speziellen Stichproben und haben einen großen Schätzfehler.",
                     "Maximaltest – nur ausgeruht und nach dem Aufwärmen.",
                     "Keine Normwerte – nur dein eigener Verlauf.",
-                ]
+                ],
+                usage: self == .yoyoIR1
+                    ? "Mit offiziellem Audio ersetzt der Test im Performance Index die VO₂max-Schätzung des Faktors Ausdauer (letzter Test höchstens 90 Tage alt, mindestens 3 frühere vergleichbare Tests)."
+                    : "Nur dein eigener Verlauf unter Leistungstests – nicht im Performance Index.",
+                reliability: "Wiederholbar, wenn Ablauf und Audio gleich bleiben; Motivation und Tagesform wirken stark mit. \(Self.sameConditions)",
+                assessment: self == .yoyoIR1
+                    ? "Nur gegen deine eigenen Tests: Unterschiede bis 10 % gelten als gleich, größere als echte Veränderung."
+                    : "Nur gegen deine eigenen Tests: Unterschiede bis 15 % gelten als gleich, größere als echte Veränderung.",
+                origin: .selfReported
             )
         }
     }

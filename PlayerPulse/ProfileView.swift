@@ -174,10 +174,10 @@ struct HealthDataView: View {
             }
             Section {
                 row("Workouts", kind: "Aufzeichnung", count: history.workouts.count, latest: history.workouts.map(\.start).max())
-                row("Schlaf", kind: "Watch · gemessen", count: history.sleepHours.count, latest: history.sleepHours.last?.date, topic: .sleep)
-                row("Ruhepuls", kind: "Watch · gemessen", count: history.restingHR.count, latest: history.restingHR.last?.date, topic: .restingHR)
-                row("HRV", kind: "Watch · gemessen (SDNN)", count: history.hrv.count, latest: history.hrv.last?.date, topic: .hrv)
-                row("Cardio-Fitness (VO₂max)", kind: "Apple-Schätzung", count: history.vo2max.count, latest: history.vo2max.last?.date, topic: .vo2max)
+                row("Schlaf", count: history.sleepHours.count, latest: history.sleepHours.last?.date, topic: .sleep)
+                row("Ruhepuls", count: history.restingHR.count, latest: history.restingHR.last?.date, topic: .restingHR)
+                row("HRV", count: history.hrv.count, latest: history.hrv.last?.date, topic: .hrv)
+                row("Cardio-Fitness (VO₂max)", count: history.vo2max.count, latest: history.vo2max.last?.date, topic: .vo2max)
                 row("Trainingsminuten", kind: "Apple Health", count: history.exerciseMinutes.count, latest: history.exerciseMinutes.last?.date)
             } header: {
                 Text("Gelesen aus Apple Health")
@@ -205,19 +205,22 @@ struct HealthDataView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// Datenart mit Herkunft (gemessen/geschätzt), Anzahl und letztem Wert relativ („vor 3 Tagen“); ⓘ, wo es eine Erklärung gibt.
-    private func row(_ title: String, kind: String, count: Int, latest: Date?, topic: MetricTopic? = nil) -> some View {
+    /// Datenart mit Herkunft, Anzahl und letztem Wert relativ („vor 3 Tagen“); ⓘ, wo es eine Erklärung gibt. Herkunft aus
+    /// demselben Register wie die Erklärung (Phase 12.6) – nie zwei verschiedene Angaben.
+    private func row(_ title: String, kind: String? = nil, count: Int, latest: Date?, topic: MetricTopic? = nil) -> some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                Text(kind).font(.ppFootnote).foregroundStyle(Palette.textSecondary)
+                Text(kind ?? topic?.origin.title ?? "").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
             }
             Spacer(minLength: Spacing.xs)
             Text(count == 0 ? "keine Daten" : "\(count) · zuletzt \(latest?.formatted(.relative(presentation: .named)) ?? "–")")
                 .font(.ppSecondary)
                 .multilineTextAlignment(.trailing)
                 .foregroundStyle(count == 0 ? StatusLevel.moderate.color : Palette.textSecondary)
-            if let explanation = topic?.explanation { InfoButton(explanation: explanation) }
+            if let explanation = topic?.explanation {
+                InfoButton(explanation: explanation, context: count == 0 ? MetricContext(caution: "Keine Daten aus Apple Health") : nil)
+            }
         }
     }
 }

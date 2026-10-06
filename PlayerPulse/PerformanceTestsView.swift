@@ -94,7 +94,10 @@ struct PerformanceTestsView: View {
         }
         .navigationTitle("Leistungstests")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { newTestMenu.labelStyle(.iconOnly) }
+        .toolbar {
+            InfoButton(explanation: PerformanceTestType.overviewExplanation)
+            newTestMenu.labelStyle(.iconOnly)
+        }
         .sheet(item: $newTest) { type in
             NavigationStack { TestForm(test: PerformanceTest(type: type)) }
         }
@@ -503,28 +506,15 @@ struct QualityLabel: View {
     }
 }
 
-/// ScoreExplanation als aufklappbare Abschnitte (ⓘ-System).
+/// Kurzfassung der Erklärung; die ganze Erklärung im gemeinsamen ⓘ-System (Phase 12.6, `ExplanationView`).
 private struct ExplanationSection: View {
     let explanation: ScoreExplanation
 
     var body: some View {
         Section("Erklärung") {
             Text(explanation.meaning).font(.subheadline)
-            DisclosureGroup("Wie wird gemessen?") { Text(explanation.calculation).font(.caption) }
-            DisclosureGroup("Einflüsse") {
-                ForEach(explanation.influences, id: \.self) { Text($0).font(.caption) }
-            }
-            DisclosureGroup("Wie lese ich Veränderungen?") { Text(explanation.fluctuation).font(.caption) }
-            DisclosureGroup("Wissenschaftliche Grundlage") {
-                ForEach(explanation.references, id: \.citation) { reference in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(reference.supports).font(.caption)
-                        Text(reference.citation).font(.caption2).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            DisclosureGroup("Grenzen") {
-                ForEach(explanation.limitations, id: \.self) { Text($0).font(.caption) }
+            NavigationLink("Ganze Erklärung: Aussage, Nutzung, Bedingungen") {
+                ExplanationView(explanation: explanation)
             }
         }
     }

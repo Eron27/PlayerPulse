@@ -124,7 +124,14 @@ struct SessionDetailView: View {
             }
             .padding(.vertical, Spacing.xxs)
             LabeledContent("Quelle", value: session.source.title)
-            if let energy = session.energy { LabeledContent("Kalorien", value: "\(Int(energy)) kcal") }
+            if let energy = session.energy {
+                HStack {
+                    LabeledContent("Kalorien", value: "\(Int(energy)) kcal")
+                    if let explanation = MetricTopic.energy.explanation {
+                        InfoButton(explanation: explanation, context: MetricContext(value: "\(Int(energy)) kcal"))
+                    }
+                }
+            }
             if session.kind.isFootball {
                 Button("Mit anderer Einheit vergleichen", systemImage: "rectangle.split.2x1") { comparing = true }
             }
@@ -177,8 +184,12 @@ struct SessionDetailView: View {
             HStack {
                 Label("Herzfrequenz", systemImage: "heart.fill").foregroundStyle(MetricKind.heartRate.color)
                 Spacer()
-                if let zones = MetricTopic.heartRateZones.explanation {
-                    InfoButton(explanation: zones, context: maxHR.map { MetricContext(value: "HFmax \(Int($0.value.rounded())) bpm · \($0.source.title)") })
+                // Phase 12.6: ⓘ Herzfrequenz im Kopf (Ø, Max, HFmax), ⓘ Zonen direkt an der Zonenleiste.
+                if let heartRate = MetricTopic.heartRate.explanation {
+                    InfoButton(explanation: heartRate, context: session.heartRate.map { hr in
+                        MetricContext(value: "Ø \(Format.bpm(hr.average)) · Max \(Format.bpm(hr.max))",
+                                      usual: maxHR.map { "HFmax \(Int($0.value.rounded())) bpm (\($0.source.title))" })
+                    })
                 }
             }
         } footer: {
@@ -208,7 +219,9 @@ struct SessionDetailView: View {
             HStack {
                 Label("Belastung", systemImage: "chart.bar.fill").foregroundStyle(MetricKind.load.color)
                 Spacer()
-                InfoButton(explanation: Explanations.rpe)
+                InfoButton(explanation: Explanations.rpe, context: MetricContext(
+                    value: sessionRPE == "–" ? nil : "Session-RPE \(sessionRPE)",
+                    caution: session.kind.isFootball && session.rating == nil ? "Noch nicht bewertet" : nil))
             }
         } footer: {
             Text("Drei verschiedene Messgrößen – nie miteinander verrechnet. Die Wochenbelastung nutzt immer nur eine davon.")
@@ -261,7 +274,16 @@ struct SessionDetailView: View {
                 if durations.allSatisfy({ $0 == 0 }) {
                     EmptyHint(.noData, title: "Keine Zonen", message: "Keine HF-Werte in Apple Health für diese Einheit.")
                 } else {
-                    ZoneShareBar(durations: durations)
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                        HStack {
+                            Text("Zeit je Zone").font(.ppSecondary)
+                            Spacer()
+                            if let zones = MetricTopic.heartRateZones.explanation {
+                                InfoButton(explanation: zones, context: MetricContext(value: "HFmax \(Int(reference.value.rounded())) bpm · \(reference.source.title)"))
+                            }
+                        }
+                        ZoneShareBar(durations: durations)
+                    }
                 }
             } else if unreadable {
                 EmptyHint(.sourceUnavailable, title: "Apple Health gerade nicht lesbar", message: UserMessage.healthLocked)
@@ -306,7 +328,9 @@ struct SessionDetailView: View {
                     HStack {
                         Text("Was bedeutet das?")
                         Spacer()
-                        InfoButton(explanation: Explanations.gpsQuality)
+                        InfoButton(explanation: Explanations.gpsQuality, context: stats.medianAccuracy.map {
+                            MetricContext(value: "Median ~\(Int($0.rounded())) m", status: good ? "gut" : "eingeschränkt")
+                        })
                     }
                 } label: {
                     Text("GPS-Details").font(.ppSecondary)
