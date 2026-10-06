@@ -406,10 +406,7 @@ private struct SourceBadge: View {
     let source: ActivitySession.Source
 
     var body: some View {
-        Text(source.title)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(source == .playerPulse ? Palette.brand.opacity(0.25) : StatusLevel.neutral.color.opacity(0.25), in: .capsule)
+        // Gemeinsamer Chip (Phase 12.9) statt eigener Variante.
+        StatusChip(title: source.title, symbol: "arrow.down.app")
     }
 }

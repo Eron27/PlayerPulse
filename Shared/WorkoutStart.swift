@@ -60,6 +60,18 @@ nonisolated struct StartCountdown: Equatable, Sendable {
         state = .cancelled
         return true
     }
+
+    /// Tipp auf „Abbrechen“ zum Zeitpunkt `now` (Phase 12.9, E58): dieselbe Frist wie der Sofortstart – der zweite Tipp
+    /// eines Doppeltipps auf eine untere Einheit im Startmenü landet sonst genau auf „Abbrechen“. Die Taste ist so lange
+    /// sichtbar gesperrt.
+    mutating func cancel(at now: Date) -> Bool {
+        guard canCancel(at: now) else { return false }
+        return cancel()
+    }
+
+    func canCancel(at now: Date) -> Bool {
+        state == .counting && now.timeIntervalSince(begin) >= Self.minimumTapDelay
+    }
 }
 
 /// Fehlstart-Regel (E42): Endet ein Workout mit weniger aktiver Dauer (ohne Pausen) als `minimumDuration`, wird es

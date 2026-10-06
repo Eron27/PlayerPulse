@@ -84,7 +84,7 @@ struct WatchWorkoutLifecycleTests {
     @Test func prepareThenCancelLeavesNothing() throws {
         let manager = WorkoutManager()
         manager.prepare(.training)
-        defer { manager.cancelCountdown() } // auch wenn ein Check früh scheitert: kein Timer-Start mit HealthKit
+        defer { manager.cancelCountdown(at: .now.addingTimeInterval(1)) } // auch wenn ein Check früh scheitert: kein Timer-Start mit HealthKit
         guard case .countdown(.training) = manager.phase else {
             Issue.record("Phase \(manager.phase)")
             return
@@ -97,14 +97,14 @@ struct WatchWorkoutLifecycleTests {
             return
         }
 
-        manager.cancelCountdown()
+        manager.cancelCountdown(at: .now.addingTimeInterval(1))
         guard case .idle = manager.phase else {
             Issue.record("Phase nach Abbruch \(manager.phase)")
             return
         }
         #expect(manager.countdown == nil)
         #expect(manager.builder == nil)
-        manager.cancelCountdown()
+        manager.cancelCountdown(at: .now.addingTimeInterval(1))
         manager.startNow()
         guard case .idle = manager.phase else {
             Issue.record("Phase nach Tipp im Leerlauf \(manager.phase)")

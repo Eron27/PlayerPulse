@@ -276,7 +276,7 @@ struct PerformanceDetailView: View {
                 }
             }
         }
-        .navigationTitle("Performance")
+        .navigationTitle("Performance Index")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             InfoButton(explanation: explanation, context: current.displayScore.map { score in

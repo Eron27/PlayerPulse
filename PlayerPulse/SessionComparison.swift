@@ -29,7 +29,7 @@ struct ComparisonPicker: View {
             .navigationTitle("Vergleichen mit …")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Fertig") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Fertig") { dismiss() } }
             }
         }
     }

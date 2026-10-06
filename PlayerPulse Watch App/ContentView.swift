@@ -9,7 +9,9 @@ struct ContentView: View {
     @State private var confirmEnd = false
 
     var body: some View {
-        Group {
+        // ZStack statt Group (Phase 12.9): Modifier an einer Group gelten für jedes Kind einzeln – der Dialog hinge dann
+        // doch wieder an der Phasen-Ansicht, die beim Wechsel verschwindet. Am ZStack hängt er am beständigen Container.
+        ZStack {
             switch manager.phase {
             case .idle: StartView()
             case .starting: ProgressStateView(title: "Startet …", symbol: "figure.soccer")
@@ -64,7 +66,7 @@ private struct StartView: View {
                     showSubmax = true
                 } label: {
                     Label("Submax-Lauf", systemImage: "heart.fill")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: TouchTarget.minimum, alignment: .leading)
                 }
                 .buttonStyle(.bordered)
                 // Gerätetest-Bereich unten, abgesetzt vom Start (Phase 12.7) – an der Funktion ändert sich nichts.
@@ -79,6 +81,7 @@ private struct StartView: View {
                 .font(.caption2)
             }
         }
+        .task { await manager.requestHealthAccess() }
         .sheet(isPresented: $showSubmax) {
             SubmaxIntro {
                 showSubmax = false
@@ -117,8 +120,8 @@ private struct CountdownView: View {
                 .accessibilityLabel("Start in \(Self.text(stage)). Tippen startet sofort.")
                 Button("Abbrechen", role: .cancel) { manager.cancelCountdown() }
                     .buttonStyle(.bordered)
-                    // Nach Ablauf bzw. Sofortstart startet das Workout schon – Abbrechen sichtbar aus statt still wirkungslos.
-                    .disabled(manager.countdown == nil)
+                    // Erst nach der kurzen Frist (wie Sofortstart) – vorher sichtbar grau, nicht still wirkungslos.
+                    .disabled(!(manager.countdown?.canCancel(at: context.date) ?? false))
                     .padding(.top, Spacing.xs) // Abstand zur Sofortstart-Fläche – ein Fehltipp beim Abbrechen startet nicht
             }
         }

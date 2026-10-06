@@ -19,9 +19,8 @@ struct DiagnosticsView: View {
         List {
             if checks.isEmpty {
                 Section {
-                    Text("Noch keine PlayerPulse-Einheit. Starte auf der Watch „Fußball starten“, beende die Einheit und prüfe danach hier.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    EmptyHint(.noData, title: "Noch keine PlayerPulse-Einheit",
+                              message: "Starte auf der Watch „Fußball starten“, beende die Einheit und prüfe danach hier.")
                 }
             }
             ForEach(checks, id: \.title) { check in
@@ -30,6 +29,7 @@ struct DiagnosticsView: View {
                         HStack(alignment: .firstTextBaseline) {
                             Image(systemName: Self.icon(line.status))
                                 .foregroundStyle(Self.color(line.status))
+                                .accessibilityLabel(Self.label(line.status))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(line.label).font(.subheadline)
                                 Text(line.value).font(.caption).foregroundStyle(.secondary)
@@ -115,7 +115,17 @@ struct DiagnosticsView: View {
         switch status {
         case .ok: StatusLevel.good.color
         case .missing: StatusLevel.moderate.color
-        case .pending, .notNeeded: .secondary
+        case .pending, .notNeeded: Palette.textSecondary
+        }
+    }
+
+    /// VoiceOver: Status in Worten statt Symbolname (Phase 12.9).
+    private static func label(_ status: DeviceCheck.Status) -> String {
+        switch status {
+        case .ok: "in Ordnung"
+        case .missing: "fehlt"
+        case .pending: "ausstehend"
+        case .notNeeded: "nicht nötig"
         }
     }
 }

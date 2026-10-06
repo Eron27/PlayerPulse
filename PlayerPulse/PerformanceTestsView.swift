@@ -319,9 +319,9 @@ private struct SeriesChart: View {
     var body: some View {
         Chart(series.tests.filter { $0.result != nil }) { test in
             LineMark(x: .value("Datum", test.date), y: .value(series.type.resultTitle, test.result ?? 0))
-                .foregroundStyle(.green)
+                .foregroundStyle(MetricKind.performance.color)
             PointMark(x: .value("Datum", test.date), y: .value(series.type.resultTitle, test.result ?? 0))
-                .foregroundStyle(.green)
+                .foregroundStyle(MetricKind.performance.color)
         }
         .chartYScale(domain: .automatic(includesZero: false, reversed: series.type == .sprint30))
         .chartContainer(.regular, label: "Verlauf \(series.type.title), \(series.title)")

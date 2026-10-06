@@ -109,7 +109,7 @@ final class WorkoutManager: NSObject {
     func prepare(_ type: SessionType, at now: Date = .now) {
         guard case .idle = phase, MenuLock.allowsStart(returnedAt: returnedAt, now: now) else { return }
         phase = .countdown(type)
-        countdown = StartCountdown(begin: .now)
+        countdown = StartCountdown(begin: now)
         countdownStage = nil
         tickCountdown()
         countdownTimer?.invalidate()
@@ -125,11 +125,17 @@ final class WorkoutManager: NSObject {
     }
 
     /// Abbruch vor dem Start: kein Workout, keine Health-Einheit, keine RPE, nichts gespeichert.
-    func cancelCountdown() {
-        guard case .countdown = phase, countdown?.cancel() == true else { return }
+    func cancelCountdown(at now: Date = .now) {
+        guard case .countdown = phase, countdown?.cancel(at: now) == true else { return }
         stopCountdown()
         phase = .idle
-        noteReturn()
+        noteReturn(at: now)
+    }
+
+    /// Health-Freigabe schon im Startmenü anfragen (Phase 12.9) – nicht erst mitten in „Startet …“ nach dem Countdown.
+    /// Ist sie schon erteilt oder abgelehnt, passiert nichts.
+    func requestHealthAccess() async {
+        try? await HealthAccess.requestIfNeeded(healthStore)
     }
 
     private func tickCountdown() {
@@ -253,7 +259,11 @@ final class WorkoutManager: NSObject {
         // Bestätigt HealthKit nicht, gilt nach Ablauf wieder der bestätigte Zustand – Anzeige dann neu zeichnen.
         Task {
             try? await Task.sleep(for: .seconds(WorkoutControls.confirmationTimeout + 0.1))
-            controls.expire(at: .now)
+            // Nicht bestätigt (Phase 12.9): spürbar und hörbar zurück – nie still „läuft“, obwohl man Pause erwartet.
+            if controls.expire(at: .now) {
+                WKInterfaceDevice.current().play(.failure)
+                AccessibilityNotification.Announcement(command == .pause ? "Pause nicht übernommen" : "Fortsetzen nicht übernommen").post()
+            }
         }
     }
 
@@ -464,7 +474,11 @@ final class WorkoutManager: NSObject {
     private func finish(at date: Date) async {
         // Genau einmal speichern – auch wenn HealthKit „beendet“ mehrfach meldet.
         guard let builder, finishGate.begin() else { return }
-        if case .running = phase { phase = .ending } // Ende ohne eigenen Tipp (System, Wasser-Sperre o. Ä.)
+        // Ende ohne eigenen Tipp (System, Wasser-Sperre o. Ä.) – auch schon während „Startet …“ (Phase 12.9).
+        switch phase {
+        case .running, .starting: phase = .ending
+        default: break
+        }
         route.stop()
         stopTestTimer()
         motion.stopSensors()
@@ -475,7 +489,12 @@ final class WorkoutManager: NSObject {
             try? await builder.endCollection(at: date)
             builder.discardWorkout()
             motion.discard()
-            notice = "Fehlstart – unter \(Int(WorkoutLifecycle.minimumDuration)) s, nicht gespeichert."
+            // Ein Fehler-Hinweis hat Vorrang – nie zwei Hinweise übereinander.
+            if errorMessage == nil {
+                notice = endRequestedAt == nil
+                    ? "Workout vom System beendet – unter \(Int(WorkoutLifecycle.minimumDuration)) s, nicht gespeichert."
+                    : "Fehlstart – unter \(Int(WorkoutLifecycle.minimumDuration)) s, nicht gespeichert."
+            }
             phase = .idle
             setTimeline(nil)
             test = nil
@@ -565,7 +584,8 @@ extension WorkoutManager: HKWorkoutSessionDelegate {
         Task { @MainActor in
             // Nur die aktuelle Session – der verspätete Fehler einer alten darf im neuen Training keinen Alert zeigen.
             guard self.session.map(ObjectIdentifier.init) == id else { return }
-            errorMessage = message
+            // Im laufenden Training sagen, was zu tun ist – die Werte kommen danach nicht mehr (Phase 12.9).
+            if case .running = phase { errorMessage = message + " Bitte Training beenden." } else { errorMessage = message }
             // Kein Abräumen hier: Beim Beenden schließt der Wächter in `end()` sauber ab (speichern oder Fehlstart).
         }
     }

@@ -44,7 +44,7 @@ struct OneTapManagerTests {
         manager.phase = .summary(summary())
         manager.reset(at: at(0))
         manager.prepare(.match, at: at(MenuLock.duration))
-        defer { manager.cancelCountdown() }
+        defer { manager.cancelCountdown(at: .now.addingTimeInterval(1)) }
         #expect(isCountdown(manager.phase))
     }
 
@@ -83,12 +83,26 @@ struct OneTapManagerTests {
     /// Abbrechen im Countdown → Startmenü; ein Doppeltipp auf „Abbrechen“ (trifft unten eine Einheit) startet nichts.
     @Test func cancelThenDoubleTapStartsNothing() {
         let manager = WorkoutManager()
-        manager.prepare(.training, at: .now)
-        manager.cancelCountdown()
+        let begin = Date.now
+        manager.prepare(.training, at: begin)
+        manager.cancelCountdown(at: begin.addingTimeInterval(1))
         #expect(isIdle(manager.phase))
-        manager.prepare(.individual, at: .now)
+        manager.prepare(.individual, at: begin.addingTimeInterval(1.2))
         #expect(isIdle(manager.phase))
         #expect(manager.countdown == nil)
+    }
+
+    /// Doppeltipp auf eine untere Einheit im Startmenü: Der zweite Tipp trifft „Abbrechen“ – innerhalb der Frist ohne
+    /// Wirkung, der Countdown läuft weiter (Phase 12.9). Danach bricht ein bewusster Tipp sofort ab.
+    @Test func doubleTapFromMenuDoesNotCancel() {
+        let manager = WorkoutManager()
+        let begin = Date.now
+        manager.prepare(.individual, at: begin)
+        defer { manager.cancelCountdown(at: begin.addingTimeInterval(10)) }
+        manager.cancelCountdown(at: begin.addingTimeInterval(0.2))
+        #expect(isCountdown(manager.phase))
+        manager.cancelCountdown(at: begin.addingTimeInterval(StartCountdown.minimumTapDelay))
+        #expect(isIdle(manager.phase))
     }
 
     /// Hinweis „Fehlstart“ bestätigt: „OK“ liegt über dem Startmenü – dieselbe Frist.
@@ -97,6 +111,26 @@ struct OneTapManagerTests {
         manager.noteReturn(at: at(0))
         manager.prepare(.training, at: at(0.3))
         #expect(isIdle(manager.phase))
+    }
+}
+
+struct CountdownCancelTests {
+    @Test func cancelOnlyAfterTapDelay() {
+        var countdown = StartCountdown(begin: t0)
+        #expect(!countdown.canCancel(at: at(0.49)))
+        let early = countdown.cancel(at: at(0.2))
+        #expect(!early && countdown.state == .counting)
+        #expect(countdown.canCancel(at: at(0.5)))
+        let deliberate = countdown.cancel(at: at(0.5))
+        let again = countdown.cancel(at: at(1)) // genau einmal
+        #expect(deliberate && !again)
+    }
+
+    /// Nach dem Start (Timer oder Sofortstart) ist Abbrechen sichtbar aus.
+    @Test func noCancelAfterStart() {
+        var countdown = StartCountdown(begin: t0)
+        _ = countdown.startNow(at: at(1))
+        #expect(!countdown.canCancel(at: at(1.5)))
     }
 }
 

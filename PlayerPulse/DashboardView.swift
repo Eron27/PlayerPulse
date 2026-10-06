@@ -14,6 +14,8 @@ struct AppData {
     let available: ClosedRange<Date>
     let performanceInputs: PerformanceInputs
     let history: HealthHistory
+    /// Bereitschaft heute – dieselbe Rechnung wie bisher, aber einmal je Datenstand statt bei jedem Zugriff (Phase 12.9).
+    let readiness: Readiness
 
     init(store: TrainingStore, health: HealthHistoryStore) {
         let ratings = FeedbackStore.shared.feedback
@@ -35,17 +37,14 @@ struct AppData {
                                                         restingHR: health.history.restingHR, sprints: SprintStore.shared,
                                                         tests: Array(PerformanceTestStore.shared.tests.values))
         self.history = health.history
+        self.readiness = Readiness(sessions: sessions, health: health.history.recent().recovery,
+                                   wellness: Array(WellnessStore.shared.entries.values), profile: profile)
     }
 
     /// Letzte Einheit bis jetzt – ein eingetragenes, noch nicht angepfiffenes Spiel ist keine „letzte“ Einheit.
     var lastSession: ActivitySession? { sessions.last { $0.start <= .now } }
 
     var wellness: [WellnessEntry] { Array(WellnessStore.shared.entries.values) }
-
-    /// Bereitschaft heute – dieselbe Rechnung wie bisher.
-    var readiness: Readiness {
-        Readiness(sessions: sessions, health: history.recent().recovery, wellness: wellness, profile: profile)
-    }
 }
 
 /// Heute (Phase 12.2, E51): Hero „Heute“ (Bereitschaft, wichtigste Hinweise, offene Aktion) – darunter die Abschnitte
@@ -95,7 +94,14 @@ struct DashboardView: View {
                         await PerformanceTestStore.shared.importWatchTests(store.trainings)
                     }
                     // Ein Index für Hero (Insights) und Leistung – abseits des Main Threads.
-                    .task(id: data.performanceInputs) { performance = await PerformanceIntelligence.compute(data.performanceInputs) }
+                    // Entprellt (Phase 12.9): Füllt sich der Sprint-Cache, ändern sich die Eingaben schnell hintereinander –
+                    // gerechnet wird nur der letzte Stand, nicht jeder Zwischenstand (Ergebnis unverändert).
+                    .task(id: data.performanceInputs) {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        guard !Task.isCancelled else { return }
+                        let report = await PerformanceIntelligence.compute(data.performanceInputs)
+                        if !Task.isCancelled { performance = report }
+                    }
                 }
                 // Gruppenhintergrund (Phase 12.1): Karten heben sich auch im hellen Modus ab.
                 .background(Palette.background)
@@ -141,7 +147,7 @@ private struct TodayHero: View {
                 ReadinessDetailView(context: data.context, available: data.available, history: data.history,
                                     wellness: data.wellness, profile: data.profile)
             } label: {
-                ReadinessSummary(data: data, today: today)
+                ReadinessSummary(data: data, today: today, healthLoaded: healthLoaded)
             }
             .buttonStyle(.plain)
             .accessibilityHint("Öffnet die Bereitschaft")
@@ -192,12 +198,16 @@ private struct TodayHero: View {
 private struct ReadinessSummary: View {
     let data: AppData
     let today: Readiness
+    /// Phase 12.9: Solange Apple Health lädt, „lädt“ statt „zu wenig Daten“ (EmptyReason-Regel).
+    var healthLoaded = true
 
     var body: some View {
         // Trend: dieselbe Rechnung für die letzten 7 Tage, jeweils nur mit den Daten bis zu diesem Tag.
-        let trend = Readiness.trend((0..<7).map { offset in
-            Readiness(sessions: data.sessions, health: data.history.recent().recovery, wellness: data.wellness, profile: data.profile,
-                      now: Calendar.current.date(byAdding: .day, value: -offset, to: .now)!).score
+        // Health-Ausschnitt einmal statt je Tag; heute ist schon berechnet (Phase 12.9) – Ergebnis unverändert.
+        let recovery = data.history.recent().recovery
+        let trend = Readiness.trend([today.score] + (1..<7).map { offset in
+            Readiness(sessions: data.sessions, health: recovery, wellness: data.wellness, profile: data.profile,
+                      now: Calendar.current.date(byAdding: .day, value: -offset, to: .now) ?? .now).score
         })
         VStack(alignment: .leading, spacing: Spacing.xs) {
             if let score = today.score, let status = today.status {
@@ -212,6 +222,8 @@ private struct ReadinessSummary: View {
                     .font(.ppFootnote.monospacedDigit())
                     .foregroundStyle(Palette.textSecondary)
                 Text(today.headline).font(.ppSecondary)
+            } else if !healthLoaded {
+                LoadingState(text: "Lade Apple-Health-Daten …")
             } else {
                 EmptyHint(.notEnoughPersonalData, title: "Noch zu wenig Daten für die Bereitschaft",
                           message: "Es fehlen: \(today.missing.map(\.title).joined(separator: ", ")).")
@@ -339,26 +351,9 @@ struct PerformanceIndexCard: View {
 
     var body: some View {
         if let report {
+            // Derselbe Hero wie im Tab „Leistung“ (Phase 12.9) – eine Darstellung statt zwei leicht verschiedener.
             Card(title: "Performance Index", icon: "figure.run", showsChevron: true, tint: MetricKind.performance.color, context: "langfristig") {
-                if report.current.score != nil {
-                    MetricHeader(value: report.current.displayScore.map(String.init) ?? "–", unit: "/ 100",
-                                 title: "Athletic Performance Index", subtitle: report.current.score.map(PerformanceIntelligence.band))
-                    ChipRow {
-                        ConfidenceLabel(confidence: report.current.confidence, coverage: report.current.coverage)
-                        if let change = report.change(weeks: 13) {
-                            let trend = PerformanceTrend(delta: change)
-                            StatusChip(title: "90 Tage: \(trend.title)", symbol: trend.symbol)
-                        }
-                    }
-                    Text("50 = dein Übliches der letzten 12 Monate · nur mit dir selbst verglichen · kein Alter, keine Gesundheitsaussage")
-                        .font(.ppFootnote)
-                        .foregroundStyle(Palette.textSecondary)
-                } else {
-                    // Auch ohne Index: Das Detail zeigt, welche Faktoren fehlen und warum.
-                    EmptyHint(.notEnoughPersonalData, title: "Noch kein Performance Index",
-                              message: (PerformanceFactorKind.allCases.compactMap { report.current.missing[$0] }.first ?? "")
-                                + " Gebraucht werden mindestens zwei Faktoren mit etwa 3–4 Monaten Verlauf, davon Cardio-Fitness (VO₂max) oder Sprints mit GPS.")
-                }
+                PerformanceHero(report: report)
             }
             .cardLink { PerformanceDetailView(report: report, age: age, sessions: sessions) }
         } else {
@@ -461,8 +456,9 @@ private struct TrendsSection: View {
             let baseline = AthleteBaseline(sessions: data.sessions, health: data.history, window: .days90)
             if baseline.coveredDays == 0 {
                 Card(title: "Dein Normalwert", icon: "waveform.path.ecg", tint: MetricKind.recovery.color) {
-                    EmptyHint(.noData, title: "Noch keine Daten",
-                              message: "Trage die Watch über Nacht, damit Schlaf, Ruhepuls und HRV entstehen.")
+                    // Meist fehlt die Freigabe oder die Uhr war nachts nicht am Arm – nie pauschal „keine Daten“.
+                    EmptyHint(.notEnoughPersonalData, title: "Noch keine Nachtwerte",
+                              message: "Trage die Watch über Nacht, damit Schlaf, Ruhepuls und HRV entstehen – und prüfe die Freigabe unter Profil › Apple Health.")
                 }
             } else {
                 let factors = data.readiness.factors

@@ -244,7 +244,8 @@ struct DashboardSettingsView: View {
         }
         .navigationTitle("Heute anpassen")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { EditButton() }
+        // Sortiergriffe immer sichtbar – kein zweiter „Fertig“-Knopf neben dem des Blatts (Phase 12.9).
+        .environment(\.editMode, .constant(.active))
     }
 
     private func update(_ change: (inout DashboardLayout) -> Void) {

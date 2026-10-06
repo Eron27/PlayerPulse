@@ -42,7 +42,7 @@ struct PerformanceHubView: View {
                                 LatestTestTile(sessions: data.sessions)
                             }
                             .fixedSize(horizontal: false, vertical: true)
-                            Card(title: "Normalwerte", icon: "waveform.path.ecg", showsChevron: true, tint: MetricKind.recovery.color,
+                            Card(title: "Dein Normalwert", icon: "waveform.path.ecg", showsChevron: true, tint: MetricKind.recovery.color,
                                  context: "Schlaf · Ruhepuls · HRV · Training") {
                                 Text("Was für dich üblich ist – mit eigenem Zeitraum und üblichem Bereich (10.–90. Perzentil).")
                                     .font(.ppSecondary)
@@ -52,11 +52,27 @@ struct PerformanceHubView: View {
                         }
                     }
                     .padding(Spacing.m)
-                    .task(id: data.performanceInputs) { report = await PerformanceIntelligence.compute(data.performanceInputs) }
+                    // Entprellt wie auf Heute (Phase 12.9) – nur der letzte Eingabestand wird gerechnet.
+                    .task(id: data.performanceInputs) {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        guard !Task.isCancelled else { return }
+                        let computed = await PerformanceIntelligence.compute(data.performanceInputs)
+                        if !Task.isCancelled { report = computed }
+                    }
                 }
                 .background(Palette.background)
             }
             .navigationTitle("Leistung")
+            // ⓘ zur Hauptkennzahl wie auf „Heute“ (Phase 12.9).
+            .toolbar {
+                if let report {
+                    InfoButton(explanation: PerformanceIntelligence.explanation(report.current), context: report.current.displayScore.map { score in
+                        MetricContext(value: "\(score) / 100", status: report.current.score.map(PerformanceIntelligence.band),
+                                      usual: "50 = dein Übliches der letzten 12 Monate",
+                                      caution: report.current.confidence == .good ? nil : "Datenbasis \(report.current.confidence.title)")
+                    })
+                }
+            }
         }
     }
 }

@@ -34,6 +34,17 @@ struct SessionLinkRow: View {
 
 // MARK: Bereitschaft
 
+/// Kennung eines geladenen Health-Stands für Zwischenspeicher (Phase 12.9): ändert sich, sobald neue Werte ankommen.
+nonisolated struct HealthStamp: Equatable {
+    let counts: [Int]
+    let latest: [Date?]
+
+    init(_ history: HealthHistory) {
+        counts = [history.sleepHours.count, history.restingHR.count, history.hrv.count, history.workouts.count]
+        latest = [history.sleepHours.last?.date, history.restingHR.last?.date, history.hrv.last?.date, history.workouts.last?.start]
+    }
+}
+
 /// Bereitschaft (Phase 12.3, E52): Hero mit Status, Zahl, Zeitraum und Einordnung – darunter die sechs Faktoren als
 /// Kacheln in zwei Gruppen (über Nacht · Training & eigene Angaben), je mit Wert, Status, Vergleich und – wo es eine
 /// Tagesreihe gibt – 7-Tage-Mini-Verlauf. Danach die letzten 14 Tage und Wellness. Rechnung wie bisher.
@@ -44,6 +55,8 @@ struct ReadinessDetailView: View {
     let wellness: [WellnessEntry]
     let profile: PlayerProfile?
     @State private var showWellness = false
+    /// Zwischenspeicher des 14-Tage-Verlaufs (Phase 12.9) – leer bis zur ersten Rechnung, dann nur bei neuen Eingaben neu.
+    @State private var recentDays: [(date: Date, score: Int?)] = []
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Feste Reihenfolge und Gruppen (Phase 11.1): Jeder Faktor steht immer an derselben Stelle – fehlende inklusive.
@@ -56,10 +69,10 @@ struct ReadinessDetailView: View {
         let sessions = context.sessions
         let health = history.recent().recovery
         let today = Readiness(sessions: sessions, health: health, wellness: wellness, profile: profile)
-        let days = (0..<14).map { offset -> (date: Date, score: Int?) in
-            let date = Calendar.current.date(byAdding: .day, value: -offset, to: .now) ?? .now
-            return (date, Readiness(sessions: sessions, health: health, wellness: wellness, profile: profile, now: date).score)
-        }
+        let days = recentDays
+        // Ein Normalwert für alle Kacheln statt einer Rechnung je Kachel (Phase 12.9).
+        let baseline = RecoveryFactor.Kind.allCases.contains(where: RecoveryFactorDetailView.hasBand)
+            ? AthleteBaseline(sessions: sessions, health: history, window: .days90) : nil
         let todayKey = WellnessEntry.dayKey(.now, calendar: Calendar(identifier: .iso8601))
         let todayEntry = wellness.first { $0.day == todayKey }
         let columns = Array(repeating: GridItem(.flexible(), spacing: Spacing.s, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2)
@@ -87,7 +100,7 @@ struct ReadinessDetailView: View {
                         SectionHeader(title: group.title)
                         LazyVGrid(columns: columns, spacing: Spacing.s) {
                             ForEach(group.kinds, id: \.self) { kind in
-                                factorTile(kind, factor: today.factors.first { $0.kind == kind })
+                                factorTile(kind, factor: today.factors.first { $0.kind == kind }, baseline: baseline)
                             }
                         }
                     }
@@ -136,14 +149,34 @@ struct ReadinessDetailView: View {
                 caution: today.missing.isEmpty ? nil : "\(today.factors.count) von \(RecoveryFactor.Kind.allCases.count) Faktoren mit Daten"))
         }
         .sheet(isPresented: $showWellness) { WellnessSheet(day: todayKey, existing: todayEntry) }
+        // 14-Tage-Verlauf (14 Bereitschafts-Rechnungen) nur neu, wenn sich die Eingaben ändern – nicht bei jedem Zeichnen.
+        .task(id: DaysKey(sessions: context.sessions, wellness: wellness, profile: profile, health: HealthStamp(history))) {
+            recentDays = Self.days(sessions: context.sessions, health: history.recent().recovery, wellness: wellness, profile: profile)
+        }
+    }
+
+    /// Bereitschaft der letzten 14 Tage, jeweils nur mit den Daten bis zu diesem Tag – unverändert dieselbe Rechnung.
+    static func days(sessions: [ActivitySession], health: RecoveryData, wellness: [WellnessEntry],
+                     profile: PlayerProfile?) -> [(date: Date, score: Int?)] {
+        (0..<14).map { offset -> (date: Date, score: Int?) in
+            let date = Calendar.current.date(byAdding: .day, value: -offset, to: .now) ?? .now
+            return (date, Readiness(sessions: sessions, health: health, wellness: wellness, profile: profile, now: date).score)
+        }
+    }
+
+    private struct DaysKey: Equatable {
+        let sessions: [ActivitySession]
+        let wellness: [WellnessEntry]
+        let profile: PlayerProfile?
+        let health: HealthStamp
     }
 
     /// Kachel → bestehendes Detail: Belastung, Faktor-Detail (Schlaf/Ruhepuls/HRV/Wellness), RPE.
     @ViewBuilder
-    private func factorTile(_ kind: RecoveryFactor.Kind, factor: RecoveryFactor?) -> some View {
+    private func factorTile(_ kind: RecoveryFactor.Kind, factor: RecoveryFactor?, baseline: AthleteBaseline?) -> some View {
         let series = RecoveryFactorDetailView.series(kind, history: history, wellness: wellness)
         let tile = ReadinessFactorTile(kind: kind, factor: factor, lastDays: MiniTrend.lastDays(series),
-                                       band: RecoveryFactorDetailView.band(kind, sessions: context.sessions, history: history))
+                                       band: baseline.flatMap { RecoveryFactorDetailView.band(kind, baseline: $0) })
         switch kind {
         case .load:
             tile.cardLink { LoadDetailView(context: context, available: available) }
@@ -341,7 +374,17 @@ struct RecoveryFactorDetailView: View {
 
     /// Üblicher Bereich (P10–P90, 90 Tage) aus `AthleteBaseline` – nur Darstellung, dieselben Werte wie im Normalwert-Detail.
     static func band(_ kind: RecoveryFactor.Kind, sessions: [ActivitySession], history: HealthHistory) -> ClosedRange<Double>? {
-        let baseline = AthleteBaseline(sessions: sessions, health: history, window: .days90)
+        // Phase 12.9: Faktoren ohne Bereich brauchen keine (teure) Normalwert-Rechnung.
+        guard hasBand(kind) else { return nil }
+        return band(kind, baseline: AthleteBaseline(sessions: sessions, health: history, window: .days90))
+    }
+
+    static func hasBand(_ kind: RecoveryFactor.Kind) -> Bool {
+        [.sleep, .restingHR, .hrv].contains(kind)
+    }
+
+    /// Dieselbe Auswahl aus einer schon berechneten Baseline (eine Rechnung für mehrere Kacheln).
+    static func band(_ kind: RecoveryFactor.Kind, baseline: AthleteBaseline) -> ClosedRange<Double>? {
         let range: AthleteBaseline.Range? = switch kind {
         case .sleep: baseline.sleep
         case .restingHR: baseline.restingHR
@@ -520,7 +563,7 @@ struct LoadDetailView: View {
                                                        .compactMap { $0.load(analysis.metric) },
                                                    in: range.interval())
                     if weeks.isEmpty {
-                        Text("Keine Einheiten in diesem Zeitraum.").foregroundStyle(.secondary)
+                        EmptyHint(icon: "chart.bar", title: "Keine Werte in diesem Zeitraum", message: "Längeren Zeitraum wählen.")
                     } else {
                         Chart(weeks, id: \.start) { week in
                             BarMark(x: .value("Woche", week.start, unit: .weekOfYear), y: .value(analysis.metric.title, week.load))
@@ -569,8 +612,8 @@ struct LoadDetailView: View {
     }
 
     private static func trailing(_ session: ActivitySession) -> String? {
-        if let rpe = session.load(.sessionRPE) { return "S-RPE \(Format.load(rpe.load))" }
-        if let hr = session.heartRate?.load { return "HF \(Format.load(hr))" }
+        if let rpe = session.load(.sessionRPE) { return "Session-RPE \(Format.load(rpe.load))" }
+        if let hr = session.heartRate?.load { return "HF-Belastung \(Format.load(hr))" }
         return session.minutes.map { "\(Int($0)) min" }
     }
 }

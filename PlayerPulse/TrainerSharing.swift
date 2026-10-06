@@ -109,7 +109,7 @@ struct SharePreviewSheet: View {
             .navigationTitle("Für Trainer teilen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Fertig") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Fertig") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
                     ShareLink(item: Image(uiImage: image), preview: SharePreview("PlayerPulse Heatmap", image: Image(uiImage: image)))
                 }

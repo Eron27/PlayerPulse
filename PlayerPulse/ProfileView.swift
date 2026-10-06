@@ -214,12 +214,14 @@ struct HealthDataView: View {
                 Text(kind ?? topic?.origin.title ?? "").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
             }
             Spacer(minLength: Spacing.xs)
-            Text(count == 0 ? "keine Daten" : "\(count) · zuletzt \(latest?.formatted(.relative(presentation: .named)) ?? "–")")
+            // Vor dem Laden „lädt“; danach „nichts gelesen“ statt „keine Daten“ – oft fehlt nur die Freigabe (Phase 12.9).
+            Text(!health.isLoaded ? "lädt …" : count == 0 ? "nichts gelesen" : "\(count) · zuletzt \(latest?.formatted(.relative(presentation: .named)) ?? "–")")
                 .font(.ppSecondary)
                 .multilineTextAlignment(.trailing)
-                .foregroundStyle(count == 0 ? StatusLevel.moderate.color : Palette.textSecondary)
+                .foregroundStyle(health.isLoaded && count == 0 ? StatusLevel.moderate.color : Palette.textSecondary)
             if let explanation = topic?.explanation {
-                InfoButton(explanation: explanation, context: count == 0 ? MetricContext(caution: "Keine Daten aus Apple Health") : nil)
+                InfoButton(explanation: explanation,
+                           context: health.isLoaded && count == 0 ? MetricContext(caution: "Nichts aus Apple Health gelesen – evtl. fehlt die Freigabe") : nil)
             }
         }
     }
@@ -371,7 +373,7 @@ struct PlayerProfileForm: View {
             TextField(placeholder ?? "–", text: text)
                 .keyboardType(keyboard)
                 .multilineTextAlignment(.trailing)
-                .frame(width: 80)
+                .frame(minWidth: 80, maxWidth: 120) // bei großer Schrift nicht abschneiden
                 .focused($focus, equals: title)
         }
     }

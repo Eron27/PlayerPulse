@@ -39,7 +39,13 @@ struct InsightsView: View {
 
     var body: some View {
         List {
-            if report.shown.isEmpty {
+            if report.shown.isEmpty && report.buildingUp {
+                // Wie auf „Heute“: im Aufbau ist nicht „nichts Auffälliges“ (Phase 12.9).
+                Section {
+                    EmptyHint(.buildingUp, title: "Hinweise im Aufbau",
+                              message: "Erste Hinweise nach etwa 1–2 Wochen mit Uhr – PlayerPulse vergleicht nur mit deinem eigenen Verlauf.")
+                }
+            } else if report.shown.isEmpty {
                 Section {
                     EmptyHint(icon: "checkmark.circle", title: "Nichts Auffälliges",
                               message: "PlayerPulse zeigt nur Hinweise, wenn ein Wert deutlich von deinem eigenen Verlauf abweicht – sonst bleibt es hier ruhig.")

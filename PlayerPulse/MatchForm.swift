@@ -28,9 +28,9 @@ struct MatchForm: View {
                     HStack {
                         Text("Endstand")
                         Spacer()
-                        number(\.teamGoals, prompt: "Wir").frame(width: 50)
+                        number(\.teamGoals, prompt: "Wir").frame(minWidth: 50, maxWidth: 90)
                         Text(":")
-                        number(\.goalsConceded, prompt: "Gegner").frame(width: 60)
+                        number(\.goalsConceded, prompt: "Gegner").frame(minWidth: 60, maxWidth: 110)
                     }
                 }
                 Section("Dein Einsatz") {
@@ -89,7 +89,7 @@ struct MatchForm: View {
         HStack {
             Text(title)
             Spacer()
-            number(keyPath, prompt: "–").frame(width: 70)
+            number(keyPath, prompt: "–").frame(minWidth: 70, maxWidth: 110)
         }
     }
 }

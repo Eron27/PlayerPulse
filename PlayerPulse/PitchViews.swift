@@ -116,7 +116,7 @@ struct PitchPickerView: View {
             .navigationTitle("Spielfeld")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Fertig") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Fertig") { dismiss() } }
             }
             .navigationDestination(item: $editing) { pitch in
                 PitchEditorView(pitch: pitch, segments: segments) { saved in

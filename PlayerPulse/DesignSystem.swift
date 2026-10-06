@@ -99,17 +99,6 @@ struct CardHeader: View {
     }
 }
 
-/// Früherer Kartentitel-Stil – Symbol jetzt neutral; neue Karten nutzen `CardHeader`.
-struct CardTitleStyle: LabelStyle {
-    var tint: Color?
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) {
-            configuration.icon.foregroundStyle(tint ?? Palette.textSecondary)
-            configuration.title
-        }
-    }
-}
 
 extension View {
     /// Ganze Karte antippbar → Detailansicht; VoiceOver liest sie als einen Knopf.

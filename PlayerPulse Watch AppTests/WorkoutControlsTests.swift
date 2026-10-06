@@ -176,7 +176,7 @@ struct WatchWorkoutManagerControlsTests {
     @Test func secondTapFromMenuKeepsCountdown() {
         let manager = WorkoutManager()
         manager.prepare(.training)
-        defer { manager.cancelCountdown() }
+        defer { manager.cancelCountdown(at: .now.addingTimeInterval(1)) }
         manager.startNow()
         #expect(isCountdown(manager.phase))
         #expect(manager.countdown?.state == .counting)
@@ -187,7 +187,7 @@ struct WatchWorkoutManagerControlsTests {
         #expect(isCountdown(manager.phase))
         #expect(manager.controls == WorkoutControls())
 
-        manager.cancelCountdown()
+        manager.cancelCountdown(at: .now.addingTimeInterval(1))
         #expect(isIdle(manager.phase))
         #expect(manager.countdown == nil && manager.builder == nil)
     }
