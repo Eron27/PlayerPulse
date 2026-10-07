@@ -207,9 +207,9 @@ nonisolated enum SensorValidation {
     /// Bericht als Text (zum Kopieren) – Kennzahlen nebeneinander, Unterschiede ohne Wertung.
     static func report(_ a: (title: String, metrics: Metrics), _ b: (title: String, metrics: Metrics)?) -> String {
         let rows = self.rows(a.metrics, b?.metrics)
-        var lines = ["Sensor-Validierung – \(a.title)" + (b.map { " | \($0.title)" } ?? ""), ""]
+        var lines = [String(localized: "Sensor-Validierung – \(a.title)") + (b.map { " | \($0.title)" } ?? ""), ""]
         lines += rows.map { row in "\(row.label): \(row.a)" + (b == nil ? "" : " | \(row.b) | Δ \(row.difference)") }
-        lines += ["", "Parameter: Niedrigbewegung < \(Parameter.lowMotion) g, keine GPS-Bewegung < \(Parameter.stillSpeed) m/s, Spitze ≥ P99 der Einheit, Minute ≥ \(Parameter.minimumSecondsPerMinute) s."]
+        lines += ["", String(localized: "Parameter: Niedrigbewegung < \(String(describing: Parameter.lowMotion)) g, keine GPS-Bewegung < \(String(describing: Parameter.stillSpeed)) m/s, Spitze ≥ P99 der Einheit, Minute ≥ \(Parameter.minimumSecondsPerMinute) s.")]
         return lines.joined(separator: "\n")
     }
 
@@ -223,46 +223,46 @@ nonisolated enum SensorValidation {
 
     static func rows(_ a: Metrics, _ b: Metrics?) -> [Row] {
         func n(_ value: Double?, _ digits: Int = 2) -> String { value.map { $0.formatted(.number.precision(.fractionLength(digits))) } ?? "–" }
-        func p(_ value: Double?) -> String { value.map { "\(Int(($0 * 100).rounded())) %" } ?? "–" }
+        func p(_ value: Double?) -> String { value.map { String(localized: "\(Int(($0 * 100).rounded())) %") } ?? "–" }
         func row(_ label: String, _ value: (Metrics) -> Double?, _ format: (Double?) -> String, percent: Bool = false) -> Row {
             let x = value(a), y = b.flatMap(value)
             let difference: String = {
                 guard let x, let y else { return "–" }
-                return percent ? "\(y - x >= 0 ? "+" : "−")\(Int((abs(y - x) * 100).rounded())) Pp."
+                return percent ? String(localized: "\(y - x >= 0 ? "+" : "−")\(Int((abs(y - x) * 100).rounded())) Pp.")
                                : "\(y - x >= 0 ? "+" : "−")\(n(abs(y - x)))"
             }()
             return Row(label: label, a: format(x), b: b == nil ? "" : format(y), difference: b == nil ? "" : difference)
         }
         return [
-            row("Dauer (min)", { $0.durationMinutes }, { n($0, 1) }),
-            row("Abtastrate (Hz)", { $0.effectiveRate }, { n($0) }),
-            row("Lücken", { Double($0.gaps) }, { n($0, 0) }),
-            row("Verworfene Werte", { Double($0.discarded) }, { n($0, 0) }),
-            row("Unvollständige Sekunden", { Double($0.incompleteSeconds) }, { n($0, 0) }),
-            row("Pausen-Sekunden (bekannt)", { $0.pausesKnown ? Double($0.pausedSeconds) : nil }, { n($0, 0) }),
+            row(String(localized: "Dauer (min)"), { $0.durationMinutes }, { n($0, 1) }),
+            row(String(localized: "Abtastrate (Hz)"), { $0.effectiveRate }, { n($0) }),
+            row(String(localized: "Lücken"), { Double($0.gaps) }, { n($0, 0) }),
+            row(String(localized: "Verworfene Werte"), { Double($0.discarded) }, { n($0, 0) }),
+            row(String(localized: "Unvollständige Sekunden"), { Double($0.incompleteSeconds) }, { n($0, 0) }),
+            row(String(localized: "Pausen-Sekunden (bekannt)"), { $0.pausesKnown ? Double($0.pausedSeconds) : nil }, { n($0, 0) }),
             row("GPS-Abdeckung", { $0.gpsCoverage }, p, percent: true),
-            row("Ø Beschleunigung (g)", { $0.meanAcceleration }, { n($0) }),
-            row("P50 (g)", { $0.p50 }, { n($0) }),
-            row("P95 (g)", { $0.p95 }, { n($0) }),
-            row("P99 (g)", { $0.p99 }, { n($0) }),
-            row("Maximum (g)", { $0.maximum }, { n($0) }),
-            row("Spitzen P99 (g)", { $0.peakP99 }, { n($0, 1) }),
-            row("Intensität/Minute Median (g)", { $0.intensityMedian }, { n($0) }),
-            row("Intensität/Minute P10 (g)", { $0.intensityP10 }, { n($0) }),
-            row("Intensität/Minute P90 (g)", { $0.intensityP90 }, { n($0) }),
-            row("Niedrigbewegung (alle Sekunden)", { $0.lowMotionShare }, p, percent: true),
-            row("Niedrigbewegung (Sekunden mit GPS)", { $0.lowMotionShareWithGPS }, p, percent: true),
-            row("r Beschleunigung ↔ Tempo je Sekunde", { $0.speedCorrelationPerSecond }, { n($0) }),
-            row("r Beschleunigung ↔ Tempo je Minute", { $0.speedCorrelationPerMinute }, { n($0) }),
-            row("r Beschleunigung ↔ HF je Minute", { $0.heartRateCorrelationPerMinute }, { n($0) }),
-            row("Versatz Bewegung → GPS (s)", { $0.lagSeconds.map(Double.init) }, { n($0, 0) }),
-            row("Spitzen ohne GPS-Bewegung", { $0.spikesWithoutMovementShare }, p, percent: true),
-            row("Hinweis: GPS-Anstieg mit Spitze davor", { $0.accelerationEventShare }, p, percent: true),
-            row("Hinweis: GPS-Abfall mit Spitze davor", { $0.decelerationEventShare }, p, percent: true),
-            row("Akku Start (%)", { $0.batteryStart.map { $0 * 100 } }, { n($0, 0) }),
-            row("Akku Ende (%)", { $0.batteryEnd.map { $0 * 100 } }, { n($0, 0) }),
-            row("Akku (%/h, ab 30 min)", { $0.batteryPerHour }, { n($0, 1) }),
-            row("CPU (s/h)", { $0.cpuSecondsPerHour }, { n($0, 0) }),
+            row(String(localized: "Ø Beschleunigung (g)"), { $0.meanAcceleration }, { n($0) }),
+            row(String(localized: "P50 (g)"), { $0.p50 }, { n($0) }),
+            row(String(localized: "P95 (g)"), { $0.p95 }, { n($0) }),
+            row(String(localized: "P99 (g)"), { $0.p99 }, { n($0) }),
+            row(String(localized: "Maximum (g)"), { $0.maximum }, { n($0) }),
+            row(String(localized: "Spitzen P99 (g)"), { $0.peakP99 }, { n($0, 1) }),
+            row(String(localized: "Intensität/Minute Median (g)"), { $0.intensityMedian }, { n($0) }),
+            row(String(localized: "Intensität/Minute P10 (g)"), { $0.intensityP10 }, { n($0) }),
+            row(String(localized: "Intensität/Minute P90 (g)"), { $0.intensityP90 }, { n($0) }),
+            row(String(localized: "Niedrigbewegung (alle Sekunden)"), { $0.lowMotionShare }, p, percent: true),
+            row(String(localized: "Niedrigbewegung (Sekunden mit GPS)"), { $0.lowMotionShareWithGPS }, p, percent: true),
+            row(String(localized: "r Beschleunigung ↔ Tempo je Sekunde"), { $0.speedCorrelationPerSecond }, { n($0) }),
+            row(String(localized: "r Beschleunigung ↔ Tempo je Minute"), { $0.speedCorrelationPerMinute }, { n($0) }),
+            row(String(localized: "r Beschleunigung ↔ HF je Minute"), { $0.heartRateCorrelationPerMinute }, { n($0) }),
+            row(String(localized: "Versatz Bewegung → GPS (s)"), { $0.lagSeconds.map(Double.init) }, { n($0, 0) }),
+            row(String(localized: "Spitzen ohne GPS-Bewegung"), { $0.spikesWithoutMovementShare }, p, percent: true),
+            row(String(localized: "Hinweis: GPS-Anstieg mit Spitze davor"), { $0.accelerationEventShare }, p, percent: true),
+            row(String(localized: "Hinweis: GPS-Abfall mit Spitze davor"), { $0.decelerationEventShare }, p, percent: true),
+            row(String(localized: "Akku Start (%)"), { $0.batteryStart.map { $0 * 100 } }, { n($0, 0) }),
+            row(String(localized: "Akku Ende (%)"), { $0.batteryEnd.map { $0 * 100 } }, { n($0, 0) }),
+            row(String(localized: "Akku (%/h, ab 30 min)"), { $0.batteryPerHour }, { n($0, 1) }),
+            row(String(localized: "CPU (s/h)"), { $0.cpuSecondsPerHour }, { n($0, 0) }),
         ]
     }
 }

@@ -65,11 +65,11 @@ nonisolated struct SessionReplay: Sendable {
 
         var title: String {
             switch self {
-            case .start: "Start"
-            case .acceleration: "Beschleunigung"
-            case .peak: "Höchstgeschwindigkeit"
-            case .deceleration: "Abbremsen"
-            case .end: "Ende"
+            case .start: String(localized: "Start")
+            case .acceleration: String(localized: "Beschleunigung")
+            case .peak: String(localized: "Höchstgeschwindigkeit")
+            case .deceleration: String(localized: "Abbremsen")
+            case .end: String(localized: "Ende")
             }
         }
     }

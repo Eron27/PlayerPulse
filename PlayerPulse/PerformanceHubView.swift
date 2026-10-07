@@ -15,13 +15,13 @@ struct PerformanceHubView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Spacing.m) {
                         if let report {
-                            Card(title: "Performance Index", icon: "figure.run", showsChevron: true, style: .hero,
-                                 tint: MetricKind.performance.color, context: "langfristig") {
+                            Card(title: String(localized: "Performance Index"), icon: "figure.run", showsChevron: true, style: .hero,
+                                 tint: MetricKind.performance.color, context: String(localized: "langfristig")) {
                                 PerformanceHero(report: report)
                             }
                             .cardLink { PerformanceDetailView(report: report, age: data.references.age, sessions: data.sessions) }
                             VStack(alignment: .leading, spacing: Spacing.s) {
-                                SectionHeader(title: "Was treibt deinen Index?")
+                                SectionHeader(title: String(localized: "Was treibt deinen Index?"))
                                 ForEach(PerformanceFactorKind.allCases, id: \.self) { kind in
                                     // Anteil steht im Inhalt – nicht doppelt im Kopf.
                                     Card(title: kind.title, icon: kind.symbol, showsChevron: true, tint: kind.metric.color) {
@@ -31,19 +31,19 @@ struct PerformanceHubView: View {
                                 }
                             }
                         } else {
-                            Card(title: "Performance Index", icon: "figure.run", style: .hero, tint: MetricKind.performance.color) {
-                                LoadingState(text: "Berechne Performance Index …")
+                            Card(title: String(localized: "Performance Index"), icon: "figure.run", style: .hero, tint: MetricKind.performance.color) {
+                                LoadingState(text: String(localized: "Berechne Performance Index …"))
                             }
                         }
                         VStack(alignment: .leading, spacing: Spacing.s) {
-                            SectionHeader(title: "Bereiche")
+                            SectionHeader(title: String(localized: "Bereiche"))
                             StatRow {
                                 SprintTile(best: data.sprintBest, context: data.context, available: data.available)
                                 LatestTestTile(sessions: data.sessions)
                             }
                             .fixedSize(horizontal: false, vertical: true)
-                            Card(title: "Dein Normalwert", icon: "waveform.path.ecg", showsChevron: true, tint: MetricKind.recovery.color,
-                                 context: "Schlaf · Ruhepuls · HRV · Training") {
+                            Card(title: String(localized: "Dein Normalwert"), icon: "waveform.path.ecg", showsChevron: true, tint: MetricKind.recovery.color,
+                                 context: String(localized: "Schlaf · Ruhepuls · HRV · Training")) {
                                 Text("Was für dich üblich ist – mit eigenem Zeitraum und üblichem Bereich (10.–90. Perzentil).")
                                     .font(.ppSecondary)
                                     .foregroundStyle(Palette.textSecondary)
@@ -68,7 +68,7 @@ struct PerformanceHubView: View {
                 if let report {
                     InfoButton(explanation: PerformanceIntelligence.explanation(report.current), context: report.current.displayScore.map { score in
                         MetricContext(value: "\(score) / 100", status: report.current.score.map(PerformanceIntelligence.band),
-                                      usual: "50 = dein Übliches der letzten 12 Monate",
+                                      usual: String(localized: "50 = dein Übliches der letzten 12 Monate"),
                                       caution: report.current.confidence == .good ? nil : "Datenbasis \(report.current.confidence.title)")
                     })
                 }

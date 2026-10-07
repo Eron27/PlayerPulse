@@ -250,7 +250,7 @@ final class WorkoutManager: NSObject {
     func togglePause() {
         guard let session, case .running = phase, let command = controls.togglePause(at: .now) else { return }
         WKInterfaceDevice.current().play(command == .pause ? .stop : .start)
-        AccessibilityNotification.Announcement(command == .pause ? "Pausiert" : "Fortgesetzt").post()
+        AccessibilityNotification.Announcement(command == .pause ? String(localized: "Pausiert") : String(localized: "Fortgesetzt")).post()
         if command == .pause {
             session.pause()
             append(.pause)
@@ -263,7 +263,7 @@ final class WorkoutManager: NSObject {
             // Nicht bestätigt (Phase 12.9): spürbar und hörbar zurück – nie still „läuft“, obwohl man Pause erwartet.
             if controls.expire(at: .now) {
                 WKInterfaceDevice.current().play(.failure)
-                AccessibilityNotification.Announcement(command == .pause ? "Pause nicht übernommen" : "Fortsetzen nicht übernommen").post()
+                AccessibilityNotification.Announcement(command == .pause ? String(localized: "Pause nicht übernommen") : String(localized: "Fortsetzen nicht übernommen")).post()
             }
         }
     }
@@ -278,7 +278,7 @@ final class WorkoutManager: NSObject {
         guard let last = timeline?.events.last?.date, Date.now.timeIntervalSince(last) >= Self.doubleTapInterval else { return }
         append(kind)
         WKInterfaceDevice.current().play(.success)
-        AccessibilityNotification.Announcement("Zeitpunkt erfasst").post()
+        AccessibilityNotification.Announcement(String(localized: "Zeitpunkt erfasst")).post()
     }
 
     /// Abpfiff (bestätigt, daher ohne Doppeltipp-Sperre) → wie gewohnt beenden → speichern → RPE → Zusammenfassung.
@@ -493,8 +493,8 @@ final class WorkoutManager: NSObject {
             // Ein Fehler-Hinweis hat Vorrang – nie zwei Hinweise übereinander.
             if errorMessage == nil {
                 notice = endRequestedAt == nil
-                    ? "Workout vom System beendet – unter \(Int(WorkoutLifecycle.minimumDuration)) s, nicht gespeichert."
-                    : "Fehlstart – unter \(Int(WorkoutLifecycle.minimumDuration)) s, nicht gespeichert."
+                    ? String(localized: "Workout vom System beendet – unter \(Int(WorkoutLifecycle.minimumDuration)) s, nicht gespeichert.")
+                    : String(localized: "Fehlstart – unter \(Int(WorkoutLifecycle.minimumDuration)) s, nicht gespeichert.")
             }
             phase = .idle
             setTimeline(nil)
@@ -546,7 +546,7 @@ final class WorkoutManager: NSObject {
             // Ohne Workout-ID ließe sich eine Bewertung nicht zuordnen – dann direkt zur Zusammenfassung. Tests ohne RPE.
             phase = summary.workoutID == nil || summary.isTest ? .summary(summary) : .rating(summary)
         } catch {
-            errorMessage = "Training konnte nicht gespeichert werden: \(error.localizedDescription)"
+            errorMessage = String(localized: "Training konnte nicht gespeichert werden.")
             motion.discard()
             phase = .idle
         }
@@ -586,7 +586,7 @@ extension WorkoutManager: HKWorkoutSessionDelegate {
             // Nur die aktuelle Session – der verspätete Fehler einer alten darf im neuen Training keinen Alert zeigen.
             guard self.session.map(ObjectIdentifier.init) == id else { return }
             // Im laufenden Training sagen, was zu tun ist – die Werte kommen danach nicht mehr (Phase 12.9).
-            if case .running = phase { errorMessage = message + " Bitte Training beenden." } else { errorMessage = message }
+            if case .running = phase { errorMessage = message + String(localized: " Bitte Training beenden.") } else { errorMessage = message }
             // Kein Abräumen hier: Beim Beenden schließt der Wächter in `end()` sauber ab (speichern oder Fehlstart).
         }
     }

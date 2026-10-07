@@ -14,8 +14,10 @@ struct AppData {
     let available: ClosedRange<Date>
     let performanceInputs: PerformanceInputs
     let history: HealthHistory
-    /// Bereitschaft heute – dieselbe Rechnung wie bisher, aber einmal je Datenstand statt bei jedem Zugriff (Phase 12.9).
+    /// Tagesform heute – dieselbe Rechnung wie bisher, aber einmal je Datenstand statt bei jedem Zugriff (Phase 12.9).
     let readiness: Readiness
+    /// 7-Tage-Trend dazu – einmal je Datenstand statt bei jedem Zeichnen der Karte (Phase 12.11, E58).
+    let readinessTrend: Readiness.Trend?
 
     init(store: TrainingStore, health: HealthHistoryStore) {
         let ratings = FeedbackStore.shared.feedback
@@ -37,8 +39,15 @@ struct AppData {
                                                         restingHR: health.history.restingHR, sprints: SprintStore.shared,
                                                         tests: Array(PerformanceTestStore.shared.tests.values))
         self.history = health.history
-        self.readiness = Readiness(sessions: sessions, health: health.history.recent().recovery,
-                                   wellness: Array(WellnessStore.shared.entries.values), profile: profile)
+        let recovery = health.history.recent().recovery
+        let wellness = Array(WellnessStore.shared.entries.values)
+        let readiness = Readiness(sessions: sessions, health: recovery, wellness: wellness, profile: profile)
+        self.readiness = readiness
+        // Trend: dieselbe Rechnung für die letzten 7 Tage, jeweils nur mit den Daten bis zu diesem Tag – Ergebnis unverändert.
+        self.readinessTrend = Readiness.trend([readiness.score] + (1..<7).map { offset in
+            Readiness(sessions: sessions, health: recovery, wellness: wellness, profile: profile,
+                      now: Calendar.current.date(byAdding: .day, value: -offset, to: .now) ?? .now).score
+        })
     }
 
     /// Letzte Einheit bis jetzt – ein eingetragenes, noch nicht angepfiffenes Spiel ist keine „letzte“ Einheit.
@@ -47,7 +56,7 @@ struct AppData {
     var wellness: [WellnessEntry] { Array(WellnessStore.shared.entries.values) }
 }
 
-/// Heute (Phase 12.2, E51): Hero „Heute“ (Bereitschaft, wichtigste Hinweise, offene Aktion) – darunter die Abschnitte
+/// Heute (Phase 12.2, E51): Hero „Heute“ (Tagesform, wichtigste Hinweise, offene Aktion) – darunter die Abschnitte
 /// Diese Woche · Leistung · Zuletzt · Trends in eigener Reihenfolge. Jeder Inhalt der früheren Übersicht steckt in genau
 /// einem Abschnitt; Details wie bisher über Antippen.
 struct DashboardView: View {
@@ -63,8 +72,8 @@ struct DashboardView: View {
                     let data = AppData(store: store, health: health)
                     VStack(alignment: .leading, spacing: Spacing.m) {
                         if health.loadFailed {
-                            Card(title: "Apple Health", icon: "exclamationmark.triangle.fill", tint: StatusLevel.attention.color) {
-                                EmptyHint(.sourceUnavailable, title: "Daten gerade nicht vollständig", message: UserMessage.healthLocked)
+                            Card(title: String(localized: "Apple Health"), icon: "exclamationmark.triangle.fill", tint: StatusLevel.attention.color) {
+                                EmptyHint(.sourceUnavailable, title: String(localized: "Daten gerade nicht vollständig"), message: UserMessage.healthLocked)
                             }
                         }
                         TodayHero(data: data, healthLoaded: health.isLoaded, performance: performance)
@@ -108,7 +117,7 @@ struct DashboardView: View {
             }
             .navigationTitle("Heute")
             .toolbar {
-                // Phase 12.6: ⓘ zur Hauptinformation (Bereitschaft); Einzelwerte haben ihr ⓘ im jeweiligen Detail.
+                // Phase 12.6: ⓘ zur Hauptinformation (Tagesform); Einzelwerte haben ihr ⓘ im jeweiligen Detail.
                 ToolbarItem(placement: .topBarLeading) { InfoButton(explanation: Explanations.readiness(nil)) }
                 ToolbarItem(placement: .primaryAction) {
                     Button("Heute anpassen", systemImage: "slider.horizontal.3") { customizing = true }
@@ -126,7 +135,7 @@ struct DashboardView: View {
 
 // MARK: - Hero „Heute“
 
-/// Bereitschaft als Hauptinformation (Status groß, Zahl klein – keine Scheingenauigkeit), der wichtigste Hinweis plus
+/// Tagesform als Hauptinformation (Status groß, Zahl klein – keine Scheingenauigkeit), der wichtigste Hinweis plus
 /// höchstens zwei weitere und eine Schnellaktion nur, wenn wirklich etwas offen ist. Rechnungen wie bisher.
 private struct TodayHero: View {
     let data: AppData
@@ -141,7 +150,7 @@ private struct TodayHero: View {
         let wellnessMissing = !data.wellness.contains { $0.day == todayKey }
         // Offene Bewertung: die letzte Einheit ist Fußball und noch ohne eigene Einschätzung.
         let unrated = data.lastSession.flatMap { $0.kind.isFootball && $0.rating == nil ? $0 : nil }
-        Card(title: "Heute", icon: DashboardSection.today.symbol, style: .hero, tint: Palette.brand,
+        Card(title: String(localized: "Heute"), icon: DashboardSection.today.symbol, style: .hero, tint: Palette.brand,
              context: Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide))) {
             NavigationLink {
                 ReadinessDetailView(context: data.context, available: data.available, history: data.history,
@@ -150,7 +159,7 @@ private struct TodayHero: View {
                 ReadinessSummary(data: data, today: today, healthLoaded: healthLoaded)
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Öffnet die Bereitschaft")
+            .accessibilityHint("Öffnet die Tagesform")
             if healthLoaded {
                 let report = InsightEngine.report(.make(sessions: data.sessions, health: data.history,
                                                         performanceInputs: data.performanceInputs, performance: performance))
@@ -202,13 +211,7 @@ private struct ReadinessSummary: View {
     var healthLoaded = true
 
     var body: some View {
-        // Trend: dieselbe Rechnung für die letzten 7 Tage, jeweils nur mit den Daten bis zu diesem Tag.
-        // Health-Ausschnitt einmal statt je Tag; heute ist schon berechnet (Phase 12.9) – Ergebnis unverändert.
-        let recovery = data.history.recent().recovery
-        let trend = Readiness.trend([today.score] + (1..<7).map { offset in
-            Readiness(sessions: data.sessions, health: recovery, wellness: data.wellness, profile: data.profile,
-                      now: Calendar.current.date(byAdding: .day, value: -offset, to: .now) ?? .now).score
-        })
+        let trend = data.readinessTrend
         VStack(alignment: .leading, spacing: Spacing.xs) {
             if let score = today.score, let status = today.status {
                 HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
@@ -218,15 +221,16 @@ private struct ReadinessSummary: View {
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.textSecondary)
                         .accessibilityHidden(true)
                 }
-                Text("\(score) / 100 · Trend 7 Tage: \(trend?.title ?? "–") · \(today.factors.count) von \(RecoveryFactor.Kind.allCases.count) Faktoren")
+                // Kurz (Phase 12.11): Zahl und Trend – Faktoren-Abdeckung steht im Detail.
+                Text("\(score) / 100 · Trend: \(trend?.title ?? "–")")
                     .font(.ppFootnote.monospacedDigit())
                     .foregroundStyle(Palette.textSecondary)
                 Text(today.headline).font(.ppSecondary)
             } else if !healthLoaded {
-                LoadingState(text: "Lade Apple-Health-Daten …")
+                LoadingState(text: String(localized: "Lade Apple-Health-Daten …"))
             } else {
-                EmptyHint(.notEnoughPersonalData, title: "Noch zu wenig Daten für die Bereitschaft",
-                          message: "Es fehlen: \(today.missing.map(\.title).joined(separator: ", ")).")
+                EmptyHint(.notEnoughPersonalData, title: String(localized: "Noch zu wenig Daten für die Tagesform"),
+                          message: String(localized: "Es fehlen: \(today.missing.map(\.title).joined(separator: ", "))."))
             }
         }
         .contentShape(.rect)
@@ -258,11 +262,11 @@ private struct InsightSummary: View {
                     Label(insight.title, systemImage: insight.domain.symbol).font(.ppSecondary)
                 }
             } else if report.buildingUp {
-                EmptyHint(.buildingUp, title: "Hinweise im Aufbau",
-                          message: "Erste Hinweise nach etwa 1–2 Wochen mit Uhr – PlayerPulse vergleicht nur mit deinem eigenen Verlauf.")
+                EmptyHint(.buildingUp, title: String(localized: "Hinweise im Aufbau"),
+                          message: String(localized: "Erste Hinweise nach etwa 1–2 Wochen mit Uhr – PlayerPulse vergleicht nur mit deinem eigenen Verlauf."))
             } else {
-                EmptyHint(icon: "checkmark.circle", title: "Nichts Auffälliges",
-                          message: "Wo genug Daten da sind, liegen deine Werte im Bereich deines eigenen Verlaufs.")
+                EmptyHint(icon: "checkmark.circle", title: String(localized: "Nichts Auffälliges"),
+                          message: String(localized: "Wo genug Daten da sind, liegen deine Werte im Bereich deines eigenen Verlaufs."))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -277,7 +281,7 @@ private struct InsightSummary: View {
 private struct WeekSection: View {
     let data: AppData
 
-    private static let weekLabels = ["−3", "−2", "−1", "7 T"]
+    private static let weekLabels = ["−3", "−2", "−1", String(localized: "7 T")]
 
     var body: some View {
         let load = FootballLoad(sessions: data.sessions)
@@ -285,33 +289,33 @@ private struct WeekSection: View {
         let summary = FeedbackSummary(data.sessions.compactMap { data.ratings[$0.id] })
         let start = Calendar.current.date(byAdding: .day, value: -FeedbackSummary.days, to: .now) ?? .distantPast
         let unrated = data.sessions.filter { $0.kind.isFootball && $0.start >= start && $0.start <= .now && $0.rating == nil }.count
-        Card(title: "Wochenbelastung", icon: "chart.bar.fill", showsChevron: true, tint: MetricKind.load.color) {
+        Card(title: String(localized: "Wochenbelastung"), icon: "chart.bar.fill", showsChevron: true, tint: MetricKind.load.color) {
             if let analysis = load.shown {
-                MetricHeader(value: Format.load(analysis.acute), title: analysis.metric.title, subtitle: "letzte 7 Tage")
+                MetricHeader(value: Format.load(analysis.acute), title: analysis.metric.title, subtitle: String(localized: "letzte 7 Tage"))
                 ChipRow {
                     LoadStatusChip(status: analysis.status)
-                    if analysis.isProvisional { StatusChip(title: "vorläufig", symbol: "hourglass") }
+                    if analysis.isProvisional { StatusChip(title: String(localized: "vorläufig"), symbol: "hourglass") }
                 }
                 Chart(Array(analysis.weeklyLoads.enumerated()), id: \.offset) { index, value in
-                    BarMark(x: .value("Woche", Self.weekLabels[index]), y: .value(analysis.metric.title, value))
+                    BarMark(x: .value(String(localized: "Woche"), Self.weekLabels[index]), y: .value(analysis.metric.title, value))
                         .foregroundStyle(ChartTone.bar(.load, current: index == 3))
                         .cornerRadius(4)
                 }
-                .chartContainer(.compact, label: "Belastung der letzten 4 Wochen")
+                .chartContainer(.compact, label: String(localized: "Belastung der letzten 4 Wochen"))
             } else {
-                EmptyHint(.noData, title: "Noch keine Belastung erfasst",
-                          message: "Bewerte nach jeder Einheit, wie anstrengend sie war – daraus entsteht die Session-RPE.")
+                EmptyHint(.noData, title: String(localized: "Noch keine Belastung erfasst"),
+                          message: String(localized: "Bewerte nach jeder Einheit, wie anstrengend sie war – daraus entsteht die Session-RPE."))
             }
             Divider()
             Text("Kalenderwoche (Mo–So) · alle Workouts").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
             StatRow {
-                Stat(label: "Einheiten", value: "\(week.sessions)")
-                Stat(label: "Zeit", value: Format.minutes(week.duration))
-                Stat(label: "Distanz", value: Format.km(week.distance))
+                Stat(label: String(localized: "Einheiten"), value: "\(week.sessions)")
+                Stat(label: String(localized: "Zeit"), value: Format.minutes(week.duration))
+                Stat(label: String(localized: "Distanz"), value: Format.km(week.distance))
             }
-            Label([summary.average.map { "Ø RPE \($0.formatted(.number.precision(.fractionLength(1)))) · \(summary.recent.count) bewertet in \(FeedbackSummary.days) Tagen" },
-                   unrated > 0 ? "\(unrated) ohne Bewertung" : nil].compactMap { $0 }.joined(separator: " · ")
-                      .nonEmpty ?? "Noch keine eigene Einschätzung in \(FeedbackSummary.days) Tagen",
+            Label([summary.average.map { String(localized: "Ø RPE \($0.formatted(.number.precision(.fractionLength(1)))) · \(summary.recent.count) bewertet in \(FeedbackSummary.days) Tagen") },
+                   unrated > 0 ? String(localized: "\(unrated) ohne Bewertung") : nil].compactMap { $0 }.joined(separator: " · ")
+                      .nonEmpty ?? String(localized: "Noch keine eigene Einschätzung in \(FeedbackSummary.days) Tagen"),
                   systemImage: "hand.raised.fill")
                 .font(.ppFootnote)
                 .foregroundStyle(Palette.textSecondary)
@@ -352,12 +356,12 @@ struct PerformanceIndexCard: View {
     var body: some View {
         if let report {
             // Derselbe Hero wie im Tab „Leistung“ (Phase 12.9) – eine Darstellung statt zwei leicht verschiedener.
-            Card(title: "Performance Index", icon: "figure.run", showsChevron: true, tint: MetricKind.performance.color, context: "langfristig") {
+            Card(title: String(localized: "Performance Index"), icon: "figure.run", showsChevron: true, tint: MetricKind.performance.color, context: String(localized: "langfristig")) {
                 PerformanceHero(report: report)
             }
             .cardLink { PerformanceDetailView(report: report, age: age, sessions: sessions) }
         } else {
-            Card(title: "Performance Index", icon: "figure.run", tint: MetricKind.performance.color) { LoadingState(text: "Berechne Performance Index …") }
+            Card(title: String(localized: "Performance Index"), icon: "figure.run", tint: MetricKind.performance.color) { LoadingState(text: String(localized: "Berechne Performance Index …")) }
         }
     }
 }
@@ -369,11 +373,11 @@ struct SprintTile: View {
     let available: ClosedRange<Date>
 
     var body: some View {
-        Card(title: "Sprints", icon: "bolt.fill", showsChevron: true, style: .tile, tint: MetricKind.speed.color) {
+        Card(title: String(localized: "Sprints"), icon: "bolt.fill", showsChevron: true, style: .tile, tint: MetricKind.speed.color) {
             if let best {
-                MetricHeader(value: Format.kmh(best.speed), unit: "km/h", subtitle: "Bestgeschwindigkeit")
+                MetricHeader(value: Format.kmh(best.speed), unit: "km/h", subtitle: String(localized: "Bestgeschwindigkeit"))
                 if best.isProvisional {
-                    StatusChip(title: "vorläufig · \(best.sessions) mit GPS", symbol: "hourglass")
+                    StatusChip(title: String(localized: "vorläufig · \(best.sessions) mit GPS"), symbol: "hourglass")
                 }
             } else {
                 Text("Noch keine GPS-Geschwindigkeit").font(.ppSecondary).foregroundStyle(Palette.textSecondary)
@@ -393,7 +397,7 @@ struct LatestTestTile: View {
             .filter { $0.result != nil }
             .max { $0.date < $1.date }
         // Kurzer Titel: „Leistungstests“ trennte in der halben Breite mitten im Wort.
-        Card(title: "Tests", icon: "stopwatch", showsChevron: true, style: .tile) {
+        Card(title: String(localized: "Tests"), icon: "stopwatch", showsChevron: true, style: .tile) {
             if let latest, let result = latest.result {
                 MetricHeader(value: latest.type.format(result), subtitle: "\(latest.type.title) · \(latest.date.formatted(.relative(presentation: .named)))")
             } else {
@@ -415,9 +419,9 @@ private struct RecentSection: View {
             Card(title: session.title, icon: session.kind.sessionType.symbol, showsChevron: true, context: session.source.title) {
                 Text(session.start.formatted(date: .complete, time: .shortened)).font(.ppSecondary).foregroundStyle(Palette.textSecondary)
                 StatRow {
-                    Stat(label: "Dauer", value: session.duration.map(Format.minutes) ?? "–")
-                    Stat(label: "Distanz", value: session.distance.map(Format.km) ?? "–")
-                    Stat(label: "Ø HF", value: Format.bpm(session.heartRate?.average))
+                    Stat(label: String(localized: "Dauer"), value: session.duration.map(Format.minutes) ?? "–")
+                    Stat(label: String(localized: "Distanz"), value: session.distance.map(Format.km) ?? "–")
+                    Stat(label: String(localized: "Ø HF"), value: Format.bpm(session.heartRate?.average))
                 }
                 if let entry = session.load(.sessionRPE), let rating = session.rating {
                     Text("Session-RPE \(Format.load(entry.load)) (RPE \(rating.rpe))").font(.ppSecondary.weight(.semibold).monospacedDigit())
@@ -434,9 +438,9 @@ private struct RecentSection: View {
                 SessionDetailView(session: session, best: data.sprintBest, maxHR: data.references.maxHR, others: data.sessions)
             }
         } else {
-            Card(title: "Letzte Einheit", icon: "soccerball") {
-                EmptyHint(.noData, title: "Noch keine Einheit",
-                          message: "Starte auf der Apple Watch „Fußball starten“ – oder trage ein Spiel ohne Uhr unter Training ein.")
+            Card(title: String(localized: "Letzte Einheit"), icon: "soccerball") {
+                EmptyHint(.noData, title: String(localized: "Noch keine Einheit"),
+                          message: String(localized: "Starte auf der Apple Watch „Fußball starten“ – oder trage ein Spiel ohne Uhr unter Training ein."))
             }
         }
     }
@@ -455,21 +459,21 @@ private struct TrendsSection: View {
         if healthLoaded {
             let baseline = AthleteBaseline(sessions: data.sessions, health: data.history, window: .days90)
             if baseline.coveredDays == 0 {
-                Card(title: "Dein Normalwert", icon: "waveform.path.ecg", tint: MetricKind.recovery.color) {
+                Card(title: String(localized: "Dein Normalwert"), icon: "waveform.path.ecg", tint: MetricKind.recovery.color) {
                     // Meist fehlt die Freigabe oder die Uhr war nachts nicht am Arm – nie pauschal „keine Daten“.
-                    EmptyHint(.notEnoughPersonalData, title: "Noch keine Nachtwerte",
-                              message: "Trage die Watch über Nacht, damit Schlaf, Ruhepuls und HRV entstehen – und prüfe die Freigabe unter Profil › Apple Health.")
+                    EmptyHint(.notEnoughPersonalData, title: String(localized: "Noch keine Nachtwerte"),
+                              message: String(localized: "Trage die Watch über Nacht, damit Schlaf, Ruhepuls und HRV entstehen – und prüfe die Freigabe unter Profil › Apple Health."))
                 }
             } else {
                 let factors = data.readiness.factors
                 let columns = Array(repeating: GridItem(.flexible(), spacing: Spacing.s, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2)
                 VStack(alignment: .leading, spacing: Spacing.s) {
                     LazyVGrid(columns: columns, spacing: Spacing.s) {
-                        factorTile(.sleep, value: baseline.sleep.map { "\($0.mean.formatted(.number.precision(.fractionLength(1)))) h" }, factors: factors)
-                        factorTile(.restingHR, value: baseline.restingHR.map { "\(Int($0.mean.rounded())) bpm" }, factors: factors)
-                        factorTile(.hrv, value: baseline.hrv.map { "\(Int($0.mean.rounded())) ms" }, factors: factors)
-                        Card(title: "Training", icon: "figure.run", showsChevron: true, style: .tile, tint: MetricKind.load.color) {
-                            Text(baseline.minutesPerWeek.map { "\(Int($0.rounded())) min" } ?? "–").font(.ppMetric)
+                        factorTile(.sleep, value: baseline.sleep.map { String(localized: "\($0.mean.formatted(.number.precision(.fractionLength(1)))) h") }, factors: factors)
+                        factorTile(.restingHR, value: baseline.restingHR.map { String(localized: "\(Int($0.mean.rounded())) bpm") }, factors: factors)
+                        factorTile(.hrv, value: baseline.hrv.map { String(localized: "\(Int($0.mean.rounded())) ms") }, factors: factors)
+                        Card(title: String(localized: "Training"), icon: "figure.run", showsChevron: true, style: .tile, tint: MetricKind.load.color) {
+                            Text(baseline.minutesPerWeek.map { String(localized: "\(Int($0.rounded())) min") } ?? "–").font(.ppMetric)
                             Text("pro Woche · Ø 90 Tage").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
                         }
                         .cardLink { BaselineDetailView(sessions: data.sessions, health: data.history, references: data.references) }
@@ -480,8 +484,8 @@ private struct TrendsSection: View {
                 }
             }
         } else {
-            Card(title: "Dein Normalwert", icon: "waveform.path.ecg", tint: MetricKind.recovery.color) {
-                LoadingState(text: "Lade Apple-Health-Daten …")
+            Card(title: String(localized: "Dein Normalwert"), icon: "waveform.path.ecg", tint: MetricKind.recovery.color) {
+                LoadingState(text: String(localized: "Lade Apple-Health-Daten …"))
             }
         }
     }
@@ -517,12 +521,12 @@ struct SprintReportView: View {
             }
             if let max = main.maxSpeed {
                 if showsHeadline {
-                    Text("Höchstgeschwindigkeit \(Format.kmh(max)) km/h" + (report.shareOfBest.map { " (\(Int(($0 * 100).rounded())) % deiner Bestleistung)" } ?? ""))
+                    Text(String(localized: "Höchstgeschwindigkeit \(Format.kmh(max)) km/h") + (report.shareOfBest.map { String(localized: " (\(Int(($0 * 100).rounded())) % deiner Bestleistung)") } ?? ""))
                         .font(.subheadline)
                 }
             } else {
                 // Keine falsche Null (E3): ohne GPS-Punkte in der Spielzeit keine Sprintwerte.
-                Text(report.isSeparated ? "Keine GPS-Geschwindigkeit in der Spielzeit." : "Keine GPS-Geschwindigkeit in dieser Einheit.")
+                Text(report.isSeparated ? String(localized: "Keine GPS-Geschwindigkeit in der Spielzeit.") : String(localized: "Keine GPS-Geschwindigkeit in dieser Einheit."))
                     .font(.subheadline)
             }
         }
@@ -533,8 +537,8 @@ struct SprintReportView: View {
         if report.isSeparated {
             // Aufwärmen und Spiel getrennt (E31): oben nur Spielzeit; die Dauer macht eine vergessene 2. Halbzeit sichtbar.
             let playMinutes = report.session.timeline?.playTime(at: report.session.end ?? .now).map { Int(($0 / 60).rounded()) }
-            Text("Nur Spielzeit" + (playMinutes.map { " (\($0) min)" } ?? "") + " – ohne Aufwärmen und Halbzeitpause." + (report.warmup.map {
-                " Aufwärmen: \($0.count) \($0.count == 1 ? "Sprint" : "Sprints")" + ($0.maxSpeed.map { ", max \(Format.kmh($0)) km/h" } ?? "")
+            Text(String(localized: "Nur Spielzeit") + (playMinutes.map { String(localized: " (\($0) min)") } ?? "") + String(localized: " – ohne Aufwärmen und Halbzeitpause.") + (report.warmup.map {
+                String(localized: " Aufwärmen: \($0.count) \($0.count == 1 ? String(localized: "Sprint") : String(localized: "Sprints"))") + ($0.maxSpeed.map { String(localized: ", max \(Format.kmh($0)) km/h") } ?? "")
             } ?? ""))
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -543,22 +547,19 @@ struct SprintReportView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        Text("Sprint = mind. 1 s ab \(Format.kmh(main.threshold)) km/h bis zum gemessenen Abbremsen (80 % deines gehaltenen Höchsttempos, mind. 18 km/h) · Watch-GPS, Ausreißer gefiltert · nur deine eigenen Werte")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
     }
 
     private func table(_ main: SprintSummary) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             StatRow {
-                Stat(label: "Sprints", value: "\(main.count)")
-                Stat(label: "Sprintdistanz", value: "\(Int(main.distance.rounded())) m")
-                Stat(label: "Ø Sprinttempo", value: main.averageSpeed.map { "\(Format.kmh($0)) km/h" } ?? "–")
+                Stat(label: String(localized: "Sprints"), value: "\(main.count)")
+                Stat(label: String(localized: "Sprintdistanz"), value: String(localized: "\(Int(main.distance.rounded())) m"))
+                Stat(label: String(localized: "Ø Sprinttempo"), value: main.averageSpeed.map { String(localized: "\(Format.kmh($0)) km/h") } ?? "–")
             }
             StatRow {
-                Stat(label: "Längster Sprint", value: main.longest.map { "\(Int($0.distance.rounded())) m" } ?? "–")
-                Stat(label: "Schnellster Sprint", value: main.fastest.map { "\(Format.kmh($0.peakSpeed)) km/h" } ?? "–")
-                Stat(label: "Sprint ab", value: "\(Format.kmh(main.threshold)) km/h")
+                Stat(label: String(localized: "Längster Sprint"), value: main.longest.map { String(localized: "\(Int($0.distance.rounded())) m") } ?? "–")
+                Stat(label: String(localized: "Schnellster Sprint"), value: main.fastest.map { String(localized: "\(Format.kmh($0.peakSpeed)) km/h") } ?? "–")
+                Stat(label: String(localized: "Sprint ab"), value: String(localized: "\(Format.kmh(main.threshold)) km/h"))
             }
         }
     }

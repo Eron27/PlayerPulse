@@ -7,10 +7,10 @@ nonisolated struct Reference<Value: Equatable & Sendable>: Equatable, Sendable {
 
         var title: String {
             switch self {
-            case .health: "Apple Health"
-            case .profile: "Profil"
-            case .measured: "gemessen"
-            case .formula: "220 − Alter"
+            case .health: String(localized: "Apple Health")
+            case .profile: String(localized: "Profil")
+            case .measured: String(localized: "gemessen")
+            case .formula: String(localized: "220 − Alter")
             }
         }
     }

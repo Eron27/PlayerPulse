@@ -57,9 +57,9 @@ nonisolated enum PerformanceFactorKind: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .aerobic: "Ausdauer"
-        case .trainingBase: "Trainingszeit"
-        case .speed: "Schnelligkeit"
+        case .aerobic: String(localized: "Ausdauer")
+        case .trainingBase: String(localized: "Trainingszeit")
+        case .speed: String(localized: "Schnelligkeit")
         }
     }
 
@@ -88,26 +88,26 @@ nonisolated enum PerformanceFactorKind: String, CaseIterable, Sendable {
 
     var measure: String {
         switch self {
-        case .aerobic: "Cardio-Fitness (VO₂max, Apple-Schätzung), Median der letzten 30 Tage"
-        case .trainingBase: "Trainingszeit der letzten 28 Tage"
-        case .speed: "Zweithöchste Sprint-Spitzengeschwindigkeit der letzten 60 Tage"
+        case .aerobic: String(localized: "Cardio-Fitness (VO₂max, Apple-Schätzung), Median der letzten 30 Tage")
+        case .trainingBase: String(localized: "Trainingszeit der letzten 28 Tage")
+        case .speed: String(localized: "Zweithöchste Sprint-Spitzengeschwindigkeit der letzten 60 Tage")
         }
     }
 
     /// Name der Uhr-/GPS-Größe – im Rohwert-Verlauf, damit Testwerte nie mit ihr verwechselt werden.
     var proxyTitle: String {
         switch self {
-        case .aerobic: "Cardio-Fitness (VO₂max)"
-        case .trainingBase: "Trainingszeit"
+        case .aerobic: String(localized: "Cardio-Fitness (VO₂max)")
+        case .trainingBase: String(localized: "Trainingszeit")
         case .speed: "GPS-Spitzengeschwindigkeit"
         }
     }
 
     var source: String {
         switch self {
-        case .aerobic: "Apple Health – VO₂max-Schätzung der Apple Watch (aus Outdoor-Geh- und Lauf-Workouts), mind. 3 Werte"
-        case .trainingBase: "Apple-Health-Workouts aller erfassten Sportarten und Spiele ohne Uhr"
-        case .speed: "GPS-Route der Watch (1 Hz), nur Fußball-Einheiten mit mittlerer Genauigkeit ≤ 15 m, mind. 3 im Fenster"
+        case .aerobic: String(localized: "Apple Health – VO₂max-Schätzung der Apple Watch (aus Outdoor-Geh- und Lauf-Workouts), mind. 3 Werte")
+        case .trainingBase: String(localized: "Apple-Health-Workouts aller erfassten Sportarten und Spiele ohne Uhr")
+        case .speed: String(localized: "GPS-Route der Watch (1 Hz), nur Fußball-Einheiten mit mittlerer Genauigkeit ≤ 15 m, mind. 3 im Fenster")
         }
     }
 
@@ -126,7 +126,7 @@ nonisolated enum PerformanceFactorKind: String, CaseIterable, Sendable {
     func format(_ value: Double) -> String {
         switch self {
         case .aerobic: value.formatted(.number.precision(.fractionLength(1))) + " ml/kg/min"
-        case .trainingBase: "\(Int(value.rounded())) min"
+        case .trainingBase: String(localized: "\(Int(value.rounded())) min")
         case .speed: Format.kmh(value) + " km/h"
         }
     }
@@ -139,9 +139,9 @@ nonisolated enum PerformanceConfidence: Int, Comparable, Sendable {
 
     var title: String {
         switch self {
-        case .good: "gut"
-        case .limited: "eingeschränkt"
-        case .provisional: "vorläufig"
+        case .good: String(localized: "gut")
+        case .limited: String(localized: "eingeschränkt")
+        case .provisional: String(localized: "vorläufig")
         }
     }
 }
@@ -172,11 +172,11 @@ nonisolated struct PerformanceFactor: Equatable, Sendable {
 
     var measure: String {
         guard case .test(let type, let method, let version, let date) = source else { return kind.measure }
-        return "\(type.title) (\(method.title), Protokoll v\(version)), letzter Test vom \(date.formatted(date: .abbreviated, time: .omitted))"
+        return String(localized: "\(type.title) (\(method.title), Protokoll v\(version)), letzter Test vom \(date.formatted(date: .abbreviated, time: .omitted))")
     }
 
     var comparisonTitle: String {
-        source == .proxy ? "\(historyWeeks) Vergleichswochen" : "\(historyWeeks) frühere Tests"
+        source == .proxy ? "\(historyWeeks) Vergleichswochen" : String(localized: "\(historyWeeks) frühere Tests")
     }
 }
 
@@ -212,9 +212,9 @@ nonisolated enum PerformanceTrend: Sendable {
 
     var title: String {
         switch self {
-        case .rising: "steigend"
-        case .stable: "stabil"
-        case .falling: "fallend"
+        case .rising: String(localized: "steigend")
+        case .stable: String(localized: "stabil")
+        case .falling: String(localized: "fallend")
         }
     }
 
@@ -260,8 +260,8 @@ nonisolated enum PerformanceIntelligence {
     /// Der ganze Verlauf wird einheitlich mit der aktuellen Methode berechnet – je Woche nur mit den damals bekannten Daten.
     static let methodVersion = 2
     static let methodChanges = [
-        "v1 (Phase 8): Cardio-Fitness, Trainingszeit und Spitzengeschwindigkeit gegen die eigene Historie.",
-        "v2 (Phase 9): Toleranz der Cardio-Fitness ±3,0 statt ±1,5 ml/kg/min; standardisierte Tests (30-m-Sprint mit Lichtschranke, Yo-Yo IR1 mit offiziellem Audio) ersetzen den Proxy ihres Bereichs.",
+        String(localized: "v1 (Phase 8): Cardio-Fitness, Trainingszeit und Spitzengeschwindigkeit gegen die eigene Historie."),
+        String(localized: "v2 (Phase 9): Toleranz der Cardio-Fitness ±3,0 statt ±1,5 ml/kg/min; standardisierte Tests (30-m-Sprint mit Lichtschranke, Yo-Yo IR1 mit offiziellem Audio) ersetzen den Proxy ihres Bereichs."),
     ]
     static let historyWeeks = 52
     /// Ab so vielen Vergleichswerten wird ein Faktor gewertet …
@@ -353,7 +353,7 @@ nonisolated enum PerformanceIntelligence {
             let first = index + kind.referenceOffset, last = min(index + historyWeeks, values.count - 1)
             let history = first <= last ? values[first...last].compactMap { $0 } : []
             guard history.count >= minimumHistory else {
-                missing[kind] = "Erst \(history.count) Vergleichswochen – gewertet ab \(minimumHistory) (etwa 3–4 Monate Daten)."
+                missing[kind] = String(localized: "Erst \(history.count) Vergleichswochen – gewertet ab \(minimumHistory) (etwa 3–4 Monate Daten).")
                 continue
             }
             scored.append((kind, value, percentile(value, among: history, tolerance: kind.tolerance(for: value)), history.count,
@@ -408,75 +408,76 @@ nonisolated enum PerformanceIntelligence {
         return switch kind {
         case .aerobic:
             none(inputs.vo2max)
-                ? "Keine VO₂max-Werte in Apple Health – die Watch schätzt sie bei Outdoor-Geh- und Lauf-Workouts."
-                : "Weniger als 3 VO₂max-Werte in den letzten 30 Tagen."
+                ? String(localized: "Keine VO₂max-Werte in Apple Health – die Watch schätzt sie bei Outdoor-Geh- und Lauf-Workouts.")
+                : String(localized: "Weniger als 3 VO₂max-Werte in den letzten 30 Tagen.")
         case .trainingBase:
             none(inputs.training)
-                ? "Noch keine erfassten Einheiten."
-                : "Zu wenig Daten: weniger als 28 Tage Historie oder Uhr zu selten getragen (0 Minuten zählen nur mit getragener Uhr)."
+                ? String(localized: "Noch keine erfassten Einheiten.")
+                : String(localized: "Zu wenig Daten: weniger als 28 Tage Historie oder Uhr zu selten getragen (0 Minuten zählen nur mit getragener Uhr).")
         case .speed:
             none(inputs.topSpeeds)
-                ? "Keine Fußball-Einheit mit ausreichend genauer GPS-Route."
-                : "Weniger als 3 Einheiten mit genauer GPS-Route in den letzten 60 Tagen."
+                ? String(localized: "Keine Fußball-Einheit mit ausreichend genauer GPS-Route.")
+                : String(localized: "Weniger als 3 Einheiten mit genauer GPS-Route in den letzten 60 Tagen.")
         }
     }
 
     /// Bewusst nicht im Index – mit Grund (docs/performance-evidence.md). Angezeigt, damit klar ist, was fehlt und warum.
     static let excluded: [(factor: String, reason: String)] = [
-        ("Ruhepuls", "hängt mit der Ausdauer zusammen (würde doppelt zählen) und schwankt kurzfristig mit Schlaf, Stress und Tagesform – Teil der Bereitschaft"),
-        ("HRV", "die Watch misst SDNN punktuell, nicht standardisiert am Morgen – zu schwankend; Teil der Bereitschaft"),
-        ("Schlaf", "Erholungsverhalten, keine Leistungsgröße – Teil der Bereitschaft"),
-        ("Session-RPE / HF-Belastung", "beschreibt dieselbe Trainingsmenge wie die Trainingszeit – würde doppelt zählen"),
-        ("Bereitschaft (Readiness)", "beschreibt heute – würde Tagesschwankungen in den Langzeitwert tragen"),
-        ("Ø Sprinttempo, Sprintanzahl", "dieselbe Schnelligkeits-Komponente bzw. vom Spielverlauf abhängig"),
-        ("Submax-Lauf (Belastungs-HF, HF-Erholung)", "eigener Verlauf unter Leistungstests – reagiert auch auf Müdigkeit, Hitze und Flüssigkeit und würde neben der Ausdauer doppelt zählen"),
-        ("Yo-Yo IR2, Sprints mit Handstoppung", "nur eigener Verlauf: IR2 misst stärker die anaerobe Komponente, Handzeiten sind für den Index zu ungenau"),
-        ("Performance Age", "Uhr-Schätzwerte (Fehler ~7 ml/kg/min, breite Streuung) mit Altersnormen der Allgemeinbevölkerung ergäben eine Unsicherheit von Jahrzehnten"),
+        (String(localized: "Ruhepuls"), String(localized: "hängt mit der Ausdauer zusammen (würde doppelt zählen) und schwankt kurzfristig mit Schlaf, Stress und Tagesform – Teil der Tagesform")),
+        ("HRV", String(localized: "die Watch misst SDNN punktuell, nicht standardisiert am Morgen – zu schwankend; Teil der Tagesform")),
+        (String(localized: "Schlaf"), String(localized: "Erholungsverhalten, keine Leistungsgröße – Teil der Tagesform")),
+        (String(localized: "Session-RPE / HF-Belastung"), String(localized: "beschreibt dieselbe Trainingsmenge wie die Trainingszeit – würde doppelt zählen")),
+        (String(localized: "Tagesform"), String(localized: "beschreibt heute – würde Tagesschwankungen in den Langzeitwert tragen")),
+        (String(localized: "Ø Sprinttempo, Sprintanzahl"), String(localized: "dieselbe Schnelligkeits-Komponente bzw. vom Spielverlauf abhängig")),
+        (String(localized: "Submax-Lauf (Belastungs-HF, HF-Erholung)"), String(localized: "eigener Verlauf unter Leistungstests – reagiert auch auf Müdigkeit, Hitze und Flüssigkeit und würde neben der Ausdauer doppelt zählen")),
+        (String(localized: "Yo-Yo IR2, Sprints mit Handstoppung"), String(localized: "nur eigener Verlauf: IR2 misst stärker die anaerobe Komponente, Handzeiten sind für den Index zu ungenau")),
+        (String(localized: "Performance Age"), String(localized: "Uhr-Schätzwerte (Fehler ~7 ml/kg/min, breite Streuung) mit Altersnormen der Allgemeinbevölkerung ergäben eine Unsicherheit von Jahrzehnten")),
     ]
 
     // MARK: Erklärung (für das spätere ⓘ-System)
 
     static func explanation(_ snapshot: PerformanceSnapshot) -> ScoreExplanation {
         ScoreExplanation(
-            title: "Athletic Performance Index – dein persönlicher Leistungsindex",
-            meaning: "Im Mittel liegen deine aktuellen Werte höher als in so vielen Prozent deiner eigenen Vergleichswochen der letzten 12 Monate: 50 = dein Übliches, darüber = über deinem Üblichen. Nur mit dir selbst verglichen – nicht zwischen Personen und nicht über die Jahre vergleichbar, weil der Vergleichszeitraum mitwandert. Kein Alter, keine Gesundheitsaussage.",
-            calculation: "Je Faktor wird der aktuelle, geglättete Wert (Fenster 4–8 Wochen) mit deinen eigenen Wochenwerten verglichen, deren Fenster vorher endet (bis 52 Wochen zurück): Anteil der Wochen darunter (0–100); Unterschiede innerhalb der Messgenauigkeit zählen als gleich. Der Index ist der gewichtete Mittelwert – Ausdauer 50 %, Trainingszeit 25 %, Schnelligkeit 25 % (ein PlayerPulse-Modell, keine wissenschaftlich validierten Gewichte). Fehlende Faktoren fallen weg, die übrigen werden anteilig hochgerechnet; ein Index entsteht erst mit mindestens zwei Faktoren, davon Ausdauer oder Schnelligkeit. Standardisierte Tests (30-m-Sprint mit Lichtschranke, Yo-Yo IR1 mit offiziellem Audio) ersetzen die Uhr-Schätzung ihres Bereichs, solange der letzte Test höchstens 90 Tage alt ist und mindestens 3 frühere vergleichbare Tests aus 18 Monaten vorliegen – verglichen wird dann mit diesen Tests, das Gewicht bleibt gleich.",
+            title: String(localized: "Athletic Performance Index – dein persönlicher Leistungsindex"),
+            meaning: String(localized: "Im Mittel liegen deine aktuellen Werte höher als in so vielen Prozent deiner eigenen Vergleichswochen der letzten 12 Monate: 50 = dein Übliches, darüber = über deinem Üblichen. Nur mit dir selbst verglichen – nicht zwischen Personen und nicht über die Jahre vergleichbar, weil der Vergleichszeitraum mitwandert. Kein Alter, keine Gesundheitsaussage."),
+            calculation: String(localized: "Je Faktor wird der aktuelle, geglättete Wert (Fenster 4–8 Wochen) mit deinen eigenen Wochenwerten verglichen, deren Fenster vorher endet (bis 52 Wochen zurück): Anteil der Wochen darunter (0–100); Unterschiede innerhalb der Messgenauigkeit zählen als gleich. Der Index ist der gewichtete Mittelwert – Ausdauer 50 %, Trainingszeit 25 %, Schnelligkeit 25 % (ein PlayerPulse-Modell, keine wissenschaftlich validierten Gewichte). Fehlende Faktoren fallen weg, die übrigen werden anteilig hochgerechnet; ein Index entsteht erst mit mindestens zwei Faktoren, davon Ausdauer oder Schnelligkeit. Standardisierte Tests (30-m-Sprint mit Lichtschranke, Yo-Yo IR1 mit offiziellem Audio) ersetzen die Uhr-Schätzung ihres Bereichs, solange der letzte Test höchstens 90 Tage alt ist und mindestens 3 frühere vergleichbare Tests aus 18 Monaten vorliegen – verglichen wird dann mit diesen Tests, das Gewicht bleibt gleich."),
             used: snapshot.factors.map { "\($0.title): \($0.measure) – \($0.formattedValue)" },
             missing: PerformanceFactorKind.allCases.compactMap { kind in snapshot.missing[kind].map { "\(kind.title): \($0)" } },
             influences: snapshot.factors.sorted { abs($0.percentile - 50) > abs($1.percentile - 50) }.map { factor in
-                "\(factor.title) \(band(factor.percentile)) (höher als in \(Int(factor.percentile.rounded())) % deiner \(factor.source == .proxy ? "Vergleichswochen" : "\(factor.historyWeeks) früheren Tests"), Anteil \(Int((factor.weight * 100).rounded())) %)"
+                String(localized: "\(factor.title) \(band(factor.percentile)) (höher als in \(Int(factor.percentile.rounded())) % deiner \(factor.source == .proxy ? String(localized: "Vergleichswochen") : String(localized: "\(factor.historyWeeks) früheren Tests")), Anteil \(Int((factor.weight * 100).rounded())) %)")
             },
             dataSources: PerformanceFactorKind.allCases.map { "\($0.title): \($0.source)" }
-                + ["Leistungstests (ersetzen, zählen nie zusätzlich): 30-m-Sprint mit Lichtschranke → Schnelligkeit, Yo-Yo IR1 mit offiziellem Audio → Ausdauer"],
-            fluctuation: "Der Wert bewegt sich, wenn sich deine Cardio-Fitness-Schätzung, deine Trainingszeit der letzten 4 Wochen oder deine Spitzengeschwindigkeit verändern – und weil der Vergleichszeitraum mitwandert: Wer ein Niveau hält, nähert sich wieder 50. Viel Training hebt die Trainingszeit und kann gleichzeitig die heutige Bereitschaft senken – das widerspricht sich nicht. Ein einzelner Tag ändert den Index kaum; Veränderungen unter 10 Punkten gelten als stabil.",
+                + [String(localized: "Leistungstests (ersetzen, zählen nie zusätzlich): 30-m-Sprint mit Lichtschranke → Schnelligkeit, Yo-Yo IR1 mit offiziellem Audio → Ausdauer")],
+            fluctuation: String(localized: "Der Wert bewegt sich, wenn sich deine Cardio-Fitness-Schätzung, deine Trainingszeit der letzten 4 Wochen oder deine Spitzengeschwindigkeit verändern – und weil der Vergleichszeitraum mitwandert: Wer ein Niveau hält, nähert sich wieder 50. Viel Training hebt die Trainingszeit und kann gleichzeitig die heutige Tagesform senken – das widerspricht sich nicht. Ein einzelner Tag ändert den Index kaum; Veränderungen unter 10 Punkten gelten als stabil."),
             references: [
-                .init(citation: "Lambe R et al. PLoS One 2025;20(5):e0323741", supports: "Apple-Watch-VO₂max: mittlerer absoluter Fehler ~7 ml/kg/min, breite Streuung – als Absolutwert ungenau"),
-                .init(citation: "Helgerud J et al. Med Sci Sports Exerc 2001;33(11):1925–31", supports: "VO₂max ist bei jungen Fußballern in Wochen trainierbar (Elite-Junioren, Labormessung)"),
-                .init(citation: "Thornton HR et al. Int J Sports Physiol Perform 2019;14(6):698–705", supports: "Angelehnt: Werte gegen die eigene Historie auswerten (individuelle Normen im Athleten-Monitoring)"),
-                .init(citation: "Hopkins WG. Sportscience 2004;8:1–7", supports: "Angelehnt: kleinste relevante Änderung – Trainingszeit und Spitzengeschwindigkeit"),
-                .init(citation: "Apple. Using Apple Watch to Estimate Cardio Fitness with VO₂ max. Whitepaper 2021", supports: "Streuung der Schätzung je Nutzer: Median 1,2, 90. Perzentil 2,6 ml/kg/min – Grundlage der Toleranz ±3,0 (eigene Setzung)"),
-                .init(citation: "Katch VL et al. Med Sci Sports Exerc 1982;14(1):21–5", supports: "Labor-VO₂max schwankt bei Trainierten von Test zu Test um bis zu ±5,6 % (5 Personen)"),
-                .init(citation: "Raysmith BP, Drew MK. J Sci Med Sport 2016;19(10):778–83", supports: "Indirekt: verfügbare Trainingswochen hängen mit Leistungsentwicklung zusammen (Elite-Leichtathletik)"),
-                .init(citation: "Jennings D et al. Int J Sports Physiol Perform 2010;5(3):328–41", supports: "1-Hz-GPS ist bei kurzen, schnellen Läufen ungenau – Schnelligkeit mit geringerem Gewicht"),
+                .init(citation: String(localized: "Lambe R et al. PLoS One 2025;20(5):e0323741"), supports: String(localized: "Apple-Watch-VO₂max: mittlerer absoluter Fehler ~7 ml/kg/min, breite Streuung – als Absolutwert ungenau")),
+                .init(citation: String(localized: "Helgerud J et al. Med Sci Sports Exerc 2001;33(11):1925–31"), supports: String(localized: "VO₂max ist bei jungen Fußballern in Wochen trainierbar (Elite-Junioren, Labormessung)")),
+                .init(citation: String(localized: "Thornton HR et al. Int J Sports Physiol Perform 2019;14(6):698–705"), supports: String(localized: "Angelehnt: Werte gegen die eigene Historie auswerten (individuelle Normen im Athleten-Monitoring)")),
+                .init(citation: String(localized: "Hopkins WG. Sportscience 2004;8:1–7"), supports: String(localized: "Angelehnt: kleinste relevante Änderung – Trainingszeit und Spitzengeschwindigkeit")),
+                .init(citation: String(localized: "Apple. Using Apple Watch to Estimate Cardio Fitness with VO₂ max. Whitepaper 2021"), supports: String(localized: "Streuung der Schätzung je Nutzer: Median 1,2, 90. Perzentil 2,6 ml/kg/min – Grundlage der Toleranz ±3,0 (eigene Setzung)")),
+                .init(citation: String(localized: "Katch VL et al. Med Sci Sports Exerc 1982;14(1):21–5"), supports: String(localized: "Labor-VO₂max schwankt bei Trainierten von Test zu Test um bis zu ±5,6 % (5 Personen)")),
+                .init(citation: String(localized: "Raysmith BP, Drew MK. J Sci Med Sport 2016;19(10):778–83"), supports: String(localized: "Indirekt: verfügbare Trainingswochen hängen mit Leistungsentwicklung zusammen (Elite-Leichtathletik)")),
+                .init(citation: String(localized: "Jennings D et al. Int J Sports Physiol Perform 2010;5(3):328–41"), supports: String(localized: "1-Hz-GPS ist bei kurzen, schnellen Läufen ungenau – Schnelligkeit mit geringerem Gewicht")),
             ],
             limitations: [
-                "Nur so gut wie deine Daten: Cardio-Fitness braucht regelmäßige Outdoor-Läufe oder -Gehstrecken mit der Watch, Trainingszeit zählt nur erfasste Einheiten.",
-                "Relativ zu dir selbst: 70 heißt „höher als in 70 % deiner eigenen Vergleichswochen“, nicht „fitter als andere“ und nicht „fitter als vor einem Jahr“ – dafür steht die Entwicklung in echten Einheiten darunter.",
-                "Die Watch schätzt VO₂max nur; der Absolutwert kann deutlich vom Labor abweichen. Dass der eigene Verlauf robuster ist, ist plausibel, aber nicht belegt.",
-                "Ohne Sprinttest stammen Sprintwerte aus 1-Hz-GPS und unterschätzen kurze Spitzen; mehr Einheiten bieten mehr Gelegenheiten für hohe Spitzen.",
-                "Ein Test misst etwas anderes als sein Proxy (Yo-Yo IR1: intermittierende Ausdauer statt VO₂max; 30-m-Zeit: Beschleunigung und Tempo statt GPS-Spitze) – Trends gibt es deshalb nur bei gleicher Quelle.",
-                "Kein Performance Age: Mit Uhr-Schätzwerten und den vorhandenen Altersnormen wäre jede Alterszahl Scheingenauigkeit.",
-                "Methode v\(methodVersion): Der Verlauf wird einheitlich mit dieser Methode berechnet, je Woche nur mit den damals bekannten Daten – nachträglich eingetragene Tests zählen erst ab ihrer Erfassung.",
+                String(localized: "Nur so gut wie deine Daten: Cardio-Fitness braucht regelmäßige Outdoor-Läufe oder -Gehstrecken mit der Watch, Trainingszeit zählt nur erfasste Einheiten."),
+                String(localized: "Relativ zu dir selbst: 70 heißt „höher als in 70 % deiner eigenen Vergleichswochen“, nicht „fitter als andere“ und nicht „fitter als vor einem Jahr“ – dafür steht die Entwicklung in echten Einheiten darunter."),
+                String(localized: "Die Watch schätzt VO₂max nur; der Absolutwert kann deutlich vom Labor abweichen. Dass der eigene Verlauf robuster ist, ist plausibel, aber nicht belegt."),
+                String(localized: "Ohne Sprinttest stammen Sprintwerte aus 1-Hz-GPS und unterschätzen kurze Spitzen; mehr Einheiten bieten mehr Gelegenheiten für hohe Spitzen."),
+                String(localized: "Ein Test misst etwas anderes als sein Proxy (Yo-Yo IR1: intermittierende Ausdauer statt VO₂max; 30-m-Zeit: Beschleunigung und Tempo statt GPS-Spitze) – Trends gibt es deshalb nur bei gleicher Quelle."),
+                String(localized: "Kein Performance Age: Mit Uhr-Schätzwerten und den vorhandenen Altersnormen wäre jede Alterszahl Scheingenauigkeit."),
+                String(localized: "Methode v\(methodVersion): Der Verlauf wird einheitlich mit dieser Methode berechnet, je Woche nur mit den damals bekannten Daten – nachträglich eingetragene Tests zählen erst ab ihrer Erfassung."),
             ],
-            usage: "Tab „Leistung“ und Performance-Detail – zeigt deine langfristige Entwicklung. Fließt nicht in die Bereitschaft ein und ist keine Trainingsvorgabe.",
-            reliability: "Abhängig von der Datenbasis: Mit wenig Verlauf oder fehlenden Faktoren ist der Index „vorläufig“ und so gekennzeichnet. Uhr-Schätzungen (VO₂max, 1-Hz-GPS) sind ungenauer als standardisierte Tests.",
-            assessment: "Nur gegen dich selbst: ab 65 „über deinem Üblichen“, bis 35 „unter deinem Üblichen“, dazwischen „im Bereich deines Üblichen“. Veränderungen unter \(Int(trendThreshold)) Punkten gelten als stabil.",
+            usage: String(localized: "Tab „Leistung“ und Performance-Detail – zeigt deine langfristige Entwicklung. Fließt nicht in die Tagesform ein und ist keine Trainingsvorgabe."),
+            reliability: String(localized: "Abhängig von der Datenbasis: Mit wenig Verlauf oder fehlenden Faktoren ist der Index „vorläufig“ und so gekennzeichnet. Uhr-Schätzungen (VO₂max, 1-Hz-GPS) sind ungenauer als standardisierte Tests."),
+            assessment: String(localized: "Nur gegen dich selbst: ab 65 „über deinem Üblichen“, bis 35 „unter deinem Üblichen“, dazwischen „im Bereich deines Üblichen“. Veränderungen unter \(Int(trendThreshold)) Punkten gelten als stabil."),
             origin: .personalCalculation,
-            personalBaseline: true
+            personalBaseline: true,
+            action: String(localized: "Lies den Index über Wochen, nicht von Tag zu Tag. Für einen belastbareren Wert helfen Einheiten mit guter GPS-Qualität, Outdoor-Läufe für die Cardio-Fitness und standardisierte Leistungstests.")
         )
     }
 
     static func band(_ percentile: Double) -> String {
-        percentile >= 65 ? "über deinem Üblichen" : percentile <= 35 ? "unter deinem Üblichen" : "im Bereich deines Üblichen"
+        percentile >= 65 ? String(localized: "über deinem Üblichen") : percentile <= 35 ? String(localized: "unter deinem Üblichen") : String(localized: "im Bereich deines Üblichen")
     }
 }

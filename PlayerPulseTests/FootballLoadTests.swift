@@ -357,7 +357,7 @@ struct FootballLoadDisplayTests {
     }
 
     /// Eigenschaften über viele Kombinationen: nie dieselbe Messgröße doppelt, ergänzend nie die gezeigte, nur mit Belastung;
-    /// Reihenfolge Session-RPE → HF → Minuten; die Bereitschaft nutzt dieselbe Hauptbelastung.
+    /// Reihenfolge Session-RPE → HF → Minuten; die Tagesform nutzt dieselbe Hauptbelastung.
     @Test func invariantsHoldForAllCombinations() {
         let trainingSets: [[Training]] = [[], steady, (0...34).map { training($0, load: nil) },
                                           (0...9).map { training($0) }]

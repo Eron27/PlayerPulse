@@ -7,9 +7,9 @@ nonisolated struct HistoricalWorkout: Equatable, Identifiable {
 
         var title: String {
             switch self {
-            case .football: "Fußball"
-            case .running: "Laufen"
-            case .other: "Sonstiges"
+            case .football: String(localized: "Fußball")
+            case .running: String(localized: "Laufen")
+            case .other: String(localized: "Sonstiges")
             }
         }
     }
@@ -146,7 +146,7 @@ nonisolated struct HealthHistory {
         workouts.isEmpty && sleepHours.isEmpty && restingHR.isEmpty && hrv.isEmpty && vo2max.isEmpty && exerciseMinutes.isEmpty
     }
 
-    /// Ausschnitt für die Bereitschaft (rechnet 8× pro Anzeige): nur die Tageswerte der letzten `days` Tage.
+    /// Ausschnitt für die Tagesform (rechnet 8× pro Anzeige): nur die Tageswerte der letzten `days` Tage.
     /// Workouts bleiben unberührt – Einheiten kommen als `ActivitySession` (E29).
     func recent(days: Int = 50, now: Date = .now, calendar: Calendar = Calendar(identifier: .iso8601)) -> HealthHistory {
         let cutoff = calendar.date(byAdding: .day, value: -days, to: calendar.startOfDay(for: now)) ?? now

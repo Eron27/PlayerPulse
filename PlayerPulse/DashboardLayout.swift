@@ -9,17 +9,17 @@ nonisolated enum DashboardCard: String, CaseIterable, Codable, Sendable {
 
     var title: String {
         switch self {
-        case .insights: "Heute für dich"
-        case .readiness: "Bereitschaft"
-        case .wellness: "Wellness"
-        case .load: "Wochenbelastung"
-        case .week: "Kalenderwoche"
-        case .lastSession: "Letzte Einheit"
-        case .feedback: "Eigene Einschätzung (RPE)"
-        case .performance: "Performance Index"
-        case .tests: "Leistungstests"
-        case .sprints: "Sprints"
-        case .baseline: "Dein Normalwert"
+        case .insights: String(localized: "Heute für dich")
+        case .readiness: String(localized: "Tagesform")
+        case .wellness: String(localized: "Wellness")
+        case .load: String(localized: "Wochenbelastung")
+        case .week: String(localized: "Kalenderwoche")
+        case .lastSession: String(localized: "Letzte Einheit")
+        case .feedback: String(localized: "Eigene Einschätzung (RPE)")
+        case .performance: String(localized: "Performance Index")
+        case .tests: String(localized: "Leistungstests")
+        case .sprints: String(localized: "Sprints")
+        case .baseline: String(localized: "Dein Normalwert")
         }
     }
 
@@ -50,11 +50,11 @@ nonisolated enum DashboardSection: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .today: "Heute"
-        case .week: "Diese Woche"
-        case .performance: "Leistung"
-        case .recent: "Zuletzt"
-        case .trends: "Trends"
+        case .today: String(localized: "Heute")
+        case .week: String(localized: "Diese Woche")
+        case .performance: String(localized: "Leistung")
+        case .recent: String(localized: "Zuletzt")
+        case .trends: String(localized: "Trends")
         }
     }
 
@@ -217,7 +217,7 @@ struct DashboardSettingsView: View {
     var body: some View {
         List {
             Section {
-                Label(DashboardSection.today.title + " – Bereitschaft & Hinweise", systemImage: DashboardSection.today.symbol)
+                Label(DashboardSection.today.title + String(localized: " – Tagesform & Hinweise"), systemImage: DashboardSection.today.symbol)
                     .foregroundStyle(Palette.textSecondary)
             } header: {
                 Text("Immer oben")

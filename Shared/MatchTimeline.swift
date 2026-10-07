@@ -192,22 +192,22 @@ nonisolated extension MatchTimeline {
     var displayEntries: [String] {
         let cleaned = cleanedEvents
         guard !cleaned.isEmpty else { return [] }
-        guard kickoff != nil else { return ["Anpfiff nicht erfasst"] }
+        guard kickoff != nil else { return [String(localized: "Anpfiff nicht erfasst")] }
         // Korrigiert (E59): dezent vermerken, damit die Timeline nachvollziehbar bleibt.
         var entries = warmupAssignedToFirstHalf ? ["\(Self.warmupAssignedNote) (korrigiert)"] : []
-        entries += warmupDuration.map { Int(($0 / 60).rounded()) }.flatMap { $0 > 0 ? ["Aufwärmen \($0) min"] : nil } ?? []
+        entries += warmupDuration.map { Int(($0 / 60).rounded()) }.flatMap { $0 > 0 ? [String(localized: "Aufwärmen \($0) min")] : nil } ?? []
         entries += cleaned.compactMap { event in
             guard let minute = minute(of: event) else { return nil }
             return switch event.kind {
             case .warmupStart, .matchStart, .secondHalfStart: nil
             case .firstHalfEnd:
-                "\(minute)' Halbzeit" + (secondHalfStart.map { " (Pause \(Int(($0.timeIntervalSince(event.date) / 60).rounded())) min)" } ?? "")
-            case .matchEnd: "\(minute)' Abpfiff"
-            case .pause: "\(minute)' Pause"
-            case .custom: "\(minute)' \(event.note ?? "Ereignis")"
+                String(localized: "\(minute)' Halbzeit") + (secondHalfStart.map { String(localized: " (Pause \(Int(($0.timeIntervalSince(event.date) / 60).rounded())) min)") } ?? "")
+            case .matchEnd: String(localized: "\(minute)' Abpfiff")
+            case .pause: String(localized: "\(minute)' Pause")
+            case .custom: "\(minute)' \(event.note ?? String(localized: "Ereignis"))"
             }
         }
-        if matchEnd == nil { entries.append("Abpfiff nicht erfasst") }
+        if matchEnd == nil { entries.append(String(localized: "Abpfiff nicht erfasst")) }
         return entries
     }
 
@@ -266,9 +266,27 @@ nonisolated extension MatchTimeline {
 
     /// Ein Abschnitt der Einheit zur Anzeige im Editor.
     struct Segment: Equatable {
-        let title: String
+        /// Art statt Text (Phase 12.11): Erkennung unabhängig von der Sprache.
+        enum Kind: Equatable, Sendable {
+            case warmup, firstHalf, halftime, secondHalf
+
+            var title: String {
+                switch self {
+                case .warmup: String(localized: "Aufwärmen")
+                case .firstHalf: String(localized: "1. Halbzeit")
+                case .halftime: String(localized: "Halbzeitpause")
+                case .secondHalf: String(localized: "2. Halbzeit")
+                }
+            }
+
+            var isHalf: Bool { self == .firstHalf || self == .secondHalf }
+        }
+
+        let kind: Kind
         let start: Date
         let end: Date
+
+        var title: String { kind.title }
     }
 
     /// Abschnitte aus der bereinigten Sicht: Aufwärmen, 1. Halbzeit, Halbzeitpause, 2. Halbzeit – je nur, wenn vorhanden.
@@ -277,13 +295,13 @@ nonisolated extension MatchTimeline {
         let finish = matchEnd ?? end
         var result: [Segment] = []
         if let warmupStart, warmupStart < (kickoff ?? finish) {
-            result.append(Segment(title: "Aufwärmen", start: warmupStart, end: kickoff ?? finish))
+            result.append(Segment(kind: .warmup, start: warmupStart, end: kickoff ?? finish))
         }
         if let kickoff {
-            result.append(Segment(title: "1. Halbzeit", start: kickoff, end: firstHalfEnd ?? finish))
+            result.append(Segment(kind: .firstHalf, start: kickoff, end: firstHalfEnd ?? finish))
             if let firstHalfEnd {
-                result.append(Segment(title: "Halbzeitpause", start: firstHalfEnd, end: secondHalfStart ?? finish))
-                if let secondHalfStart { result.append(Segment(title: "2. Halbzeit", start: secondHalfStart, end: finish)) }
+                result.append(Segment(kind: .halftime, start: firstHalfEnd, end: secondHalfStart ?? finish))
+                if let secondHalfStart { result.append(Segment(kind: .secondHalf, start: secondHalfStart, end: finish)) }
             }
         }
         return result.filter { $0.end > $0.start }

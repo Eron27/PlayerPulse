@@ -45,17 +45,17 @@ nonisolated enum DeviceCheck {
     static func lines(session: ActivitySession, rating: TrainingFeedback?, timeline: MatchTimeline?, route: RouteStats?,
                       routeUnreadable: Bool = false, speedEntry: SprintStore.Entry?, speed: SpeedDiagnostics? = nil,
                       positionMax: Double? = nil) -> [Line] {
-        var lines = [Line(label: "Workout in Apple Health",
-                          value: "ja · \(session.title), \(session.minutes.map { "\(Int($0.rounded())) min" } ?? "Dauer unbekannt")",
+        var lines = [Line(label: String(localized: "Workout in Apple Health"),
+                          value: String(localized: "ja · \(session.title), \(session.minutes.map { String(localized: "\(Int($0.rounded())) min") } ?? String(localized: "Dauer unbekannt"))"),
                           status: .ok)]
         lines.append(session.heartRate?.load.map { Line(label: "HF-Belastung", value: "\(Int($0.rounded()))", status: .ok) }
-                     ?? Line(label: "HF-Belastung", value: "nicht gemessen", status: .missing))
+                     ?? Line(label: "HF-Belastung", value: String(localized: "nicht gemessen"), status: .missing))
         lines += routeLines(route, unreadable: routeUnreadable)
         lines.append(rating.map {
-            Line(label: "RPE synchronisiert",
-                 value: "\($0.rpe)/10 · \($0.source == .watch ? "von der Watch" : "am iPhone") · \($0.ratedAt.formatted(date: .omitted, time: .shortened))",
+            Line(label: String(localized: "RPE synchronisiert"),
+                 value: "\($0.rpe)/10 · \($0.source == .watch ? String(localized: "von der Watch") : String(localized: "am iPhone")) · \($0.ratedAt.formatted(date: .omitted, time: .shortened))",
                  status: .ok)
-        } ?? Line(label: "RPE synchronisiert", value: "noch nicht angekommen (oder übersprungen)", status: .missing))
+        } ?? Line(label: String(localized: "RPE synchronisiert"), value: String(localized: "noch nicht angekommen (oder übersprungen)"), status: .missing))
         lines.append(timelineLine(session: session, timeline: timeline))
         lines.append(speedLine(speedEntry))
         if let speed, speed.rawCount > 0 { lines += speedLines(speed, positionMax: positionMax) }
@@ -64,25 +64,25 @@ nonisolated enum DeviceCheck {
 
     /// Warum die Höchstgeschwindigkeit so ausfällt (Bug-Suche bei Abweichungen zu anderen Apps) – nur im Gerätetest.
     static func speedLines(_ speed: SpeedDiagnostics, positionMax: Double? = nil) -> [Line] {
-        func kmh(_ value: Double?) -> String { value.map { "\(Format.kmh($0)) km/h" } ?? "–" }
+        func kmh(_ value: Double?) -> String { value.map { String(localized: "\(Format.kmh($0)) km/h") } ?? "–" }
         let reasons = SpeedCleaning.Reason.allCases.compactMap { reason in speed.rejected[reason].map { "\($0)× \(reason.title)" } }
-        let highest = speed.highestRejected.map { " · höchster verworfener Wert \(kmh($0.speed)) (\($0.reason.title))" } ?? ""
+        let highest = speed.highestRejected.map { String(localized: " · höchster verworfener Wert \(kmh($0.speed)) (\($0.reason.title))") } ?? ""
         return [
-            Line(label: "Höchster Rohwert (GPS)", value: "\(kmh(speed.rawMax)) · \(speed.rawCount) Punkte, ungefiltert", status: .notNeeded),
-            Line(label: "Höchster plausibler Kandidat", value: "\(kmh(speed.highestCandidate)) · nach Genauigkeit, vor Fahrzeug-/Spitzenregel",
+            Line(label: String(localized: "Höchster Rohwert (GPS)"), value: String(localized: "\(kmh(speed.rawMax)) · \(speed.rawCount) Punkte, ungefiltert"), status: .notNeeded),
+            Line(label: String(localized: "Höchster plausibler Kandidat"), value: String(localized: "\(kmh(speed.highestCandidate)) · nach Genauigkeit, vor Fahrzeug-/Spitzenregel"),
                  status: .notNeeded),
-            Line(label: "Validierte Höchstgeschwindigkeit", value: kmh(speed.topSpeed), status: speed.topSpeed == nil ? .missing : .ok),
-            Line(label: "Verworfen", value: (reasons.isEmpty ? "nichts" : reasons.joined(separator: ", ")) + highest, status: .notNeeded),
-            Line(label: "Aus Positionsabständen (Vergleich)", value: kmh(positionMax) + " · ungefiltert, enthält GPS-Rauschen", status: .notNeeded),
+            Line(label: String(localized: "Validierte Höchstgeschwindigkeit"), value: kmh(speed.topSpeed), status: speed.topSpeed == nil ? .missing : .ok),
+            Line(label: String(localized: "Verworfen"), value: (reasons.isEmpty ? String(localized: "nichts") : reasons.joined(separator: ", ")) + highest, status: .notNeeded),
+            Line(label: String(localized: "Aus Positionsabständen (Vergleich)"), value: kmh(positionMax) + String(localized: " · ungefiltert, enthält GPS-Rauschen"), status: .notNeeded),
         ] + speed.topRaw.enumerated().map { index, point in
             func neighbour(_ other: SpeedSample?, _ word: String) -> String {
-                other.map { "\(word) \(kmh($0.speed)) (\(abs($0.date.timeIntervalSince(point.sample.date)).formatted(.number.precision(.fractionLength(1)))) s)" } ?? "\(word) –"
+                other.map { String(localized: "\(word) \(kmh($0.speed)) (\(abs($0.date.timeIntervalSince(point.sample.date)).formatted(.number.precision(.fractionLength(1)))) s)") } ?? "\(word) –"
             }
-            let accuracy = point.sample.speedAccuracy.map { "±\($0.formatted(.number.precision(.fractionLength(1)))) m/s, " } ?? ""
+            let accuracy = point.sample.speedAccuracy.map { String(localized: "±\($0.formatted(.number.precision(.fractionLength(1)))) m/s, ") } ?? ""
             return Line(label: "Rohpunkt \(index + 1)",
-                        value: "\(kmh(point.sample.speed)) (\(accuracy)±\(Int(point.sample.horizontalAccuracy.rounded())) m) · "
-                            + "\(neighbour(point.previous, "davor")) · \(neighbour(point.next, "danach")) · "
-                            + (point.reason.map { "verworfen: \($0.title)" } ?? "zählt"),
+                        value: String(localized: "\(kmh(point.sample.speed)) (\(accuracy)±\(Int(point.sample.horizontalAccuracy.rounded())) m) · ")
+                            + "\(neighbour(point.previous, String(localized: "davor"))) · \(neighbour(point.next, String(localized: "danach"))) · "
+                            + (point.reason.map { "verworfen: \($0.title)" } ?? String(localized: "zählt")),
                         status: .notNeeded)
         }
     }
@@ -113,46 +113,46 @@ nonisolated enum DeviceCheck {
 
     private static func routeLines(_ route: RouteStats?, unreadable: Bool) -> [Line] {
         guard let route else {
-            return [Line(label: "Route gespeichert", value: unreadable ? "nicht lesbar (iPhone entsperren)" : "wird geprüft …",
+            return [Line(label: String(localized: "Route gespeichert"), value: unreadable ? String(localized: "nicht lesbar (iPhone entsperren)") : String(localized: "wird geprüft …"),
                          status: unreadable ? .missing : .pending)]
         }
         guard route.points > 0 else {
-            return [Line(label: "Route gespeichert", value: "keine Route (GPS-Berechtigung auf der Watch?)", status: .missing)]
+            return [Line(label: String(localized: "Route gespeichert"), value: String(localized: "keine Route (GPS-Berechtigung auf der Watch?)"), status: .missing)]
         }
-        let accuracy = route.medianAccuracy.map { " · Genauigkeit ~\(Int($0.rounded())) m" } ?? ""
+        let accuracy = route.medianAccuracy.map { String(localized: " · Genauigkeit ~\(Int($0.rounded())) m") } ?? ""
         let share = route.speedShare ?? 0
         let speed: Line = switch share {
-        case completeSpeedShare...: Line(label: "GPS-Geschwindigkeit", value: "in \(Int((share * 100).rounded())) % der Punkte", status: .ok)
-        case 0: Line(label: "GPS-Geschwindigkeit", value: "nicht in der Route gespeichert – keine Sprintwerte möglich", status: .missing)
-        default: Line(label: "GPS-Geschwindigkeit", value: "nur in \(Int((share * 100).rounded())) % der Punkte", status: .missing)
+        case completeSpeedShare...: Line(label: "GPS-Geschwindigkeit", value: String(localized: "in \(Int((share * 100).rounded())) % der Punkte"), status: .ok)
+        case 0: Line(label: "GPS-Geschwindigkeit", value: String(localized: "nicht in der Route gespeichert – keine Sprintwerte möglich"), status: .missing)
+        default: Line(label: "GPS-Geschwindigkeit", value: String(localized: "nur in \(Int((share * 100).rounded())) % der Punkte"), status: .missing)
         }
-        return [Line(label: "Route gespeichert", value: "ja · \(route.points) Punkte\(accuracy)", status: .ok), speed]
+        return [Line(label: String(localized: "Route gespeichert"), value: String(localized: "ja · \(route.points) Punkte\(accuracy)"), status: .ok), speed]
     }
 
     private static func timelineLine(session: ActivitySession, timeline: MatchTimeline?) -> Line {
-        guard session.kind.isMatch else { return Line(label: "Timeline", value: "nur bei Spielen", status: .notNeeded) }
-        guard let timeline else { return Line(label: "Timeline", value: "noch nicht angekommen", status: .missing) }
+        guard session.kind.isMatch else { return Line(label: String(localized: "Timeline"), value: String(localized: "nur bei Spielen"), status: .notNeeded) }
+        guard let timeline else { return Line(label: String(localized: "Timeline"), value: String(localized: "noch nicht angekommen"), status: .missing) }
         let kinds = timeline.cleanedEvents.map { title($0.kind) }.joined(separator: ", ")
-        return Line(label: "Timeline", value: "angekommen · \(kinds.isEmpty ? "keine gültigen Zeitpunkte" : kinds)"
-                    + (timeline.isComplete ? "" : " · unvollständig"), status: timeline.isComplete ? .ok : .missing)
+        return Line(label: String(localized: "Timeline"), value: String(localized: "angekommen · \(kinds.isEmpty ? String(localized: "keine gültigen Zeitpunkte") : kinds)")
+                    + (timeline.isComplete ? "" : String(localized: " · unvollständig")), status: timeline.isComplete ? .ok : .missing)
     }
 
     private static func speedLine(_ entry: SprintStore.Entry?) -> Line {
-        guard let entry else { return Line(label: "Sprint-Auswertung", value: "noch nicht berechnet", status: .pending) }
+        guard let entry else { return Line(label: "Sprint-Auswertung", value: String(localized: "noch nicht berechnet"), status: .pending) }
         return entry.maxSpeed.map {
-            Line(label: "Sprint-Auswertung", value: "max \(($0 * 3.6).formatted(.number.precision(.fractionLength(1)))) km/h", status: .ok)
-        } ?? Line(label: "Sprint-Auswertung", value: "keine GPS-Geschwindigkeit", status: .missing)
+            Line(label: "Sprint-Auswertung", value: String(localized: "max \(($0 * 3.6).formatted(.number.precision(.fractionLength(1)))) km/h"), status: .ok)
+        } ?? Line(label: "Sprint-Auswertung", value: String(localized: "keine GPS-Geschwindigkeit"), status: .missing)
     }
 
     static func title(_ kind: MatchTimeline.Event.Kind) -> String {
         switch kind {
-        case .warmupStart: "Aufwärmen"
-        case .matchStart: "Anpfiff"
-        case .firstHalfEnd: "Halbzeit"
-        case .secondHalfStart: "2. Halbzeit"
-        case .matchEnd: "Abpfiff"
-        case .pause: "Pause"
-        case .custom: "Ereignis"
+        case .warmupStart: String(localized: "Aufwärmen")
+        case .matchStart: String(localized: "Anpfiff")
+        case .firstHalfEnd: String(localized: "Halbzeit")
+        case .secondHalfStart: String(localized: "2. Halbzeit")
+        case .matchEnd: String(localized: "Abpfiff")
+        case .pause: String(localized: "Pause")
+        case .custom: String(localized: "Ereignis")
         }
     }
 }

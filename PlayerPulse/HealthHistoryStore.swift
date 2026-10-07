@@ -83,17 +83,17 @@ final class HealthHistoryStore {
     /// Relevante Sportarten; alles andere (Gehen, Yoga, Mind & Body …) zählt nicht als Training.
     nonisolated static func kind(_ type: HKWorkoutActivityType) -> (HistoricalWorkout.Sport, String)? {
         switch type {
-        case .soccer: (.football, "Fußball")
-        case .running: (.running, "Laufen")
-        case .cycling: (.other, "Radfahren")
+        case .soccer: (.football, String(localized: "Fußball"))
+        case .running: (.running, String(localized: "Laufen"))
+        case .cycling: (.other, String(localized: "Radfahren"))
         case .highIntensityIntervalTraining: (.other, "HIIT")
-        case .functionalStrengthTraining, .traditionalStrengthTraining: (.other, "Krafttraining")
-        case .crossTraining, .mixedCardio: (.other, "Ausdauertraining")
-        case .swimming: (.other, "Schwimmen")
-        case .rowing: (.other, "Rudern")
-        case .elliptical: (.other, "Crosstrainer")
-        case .hiking: (.other, "Wandern")
-        case .tennis, .squash, .badminton, .basketball, .handball, .volleyball, .hockey: (.other, "Ballsport")
+        case .functionalStrengthTraining, .traditionalStrengthTraining: (.other, String(localized: "Krafttraining"))
+        case .crossTraining, .mixedCardio: (.other, String(localized: "Ausdauertraining"))
+        case .swimming: (.other, String(localized: "Schwimmen"))
+        case .rowing: (.other, String(localized: "Rudern"))
+        case .elliptical: (.other, String(localized: "Crosstrainer"))
+        case .hiking: (.other, String(localized: "Wandern"))
+        case .tennis, .squash, .badminton, .basketball, .handball, .volleyball, .hockey: (.other, String(localized: "Ballsport"))
         default: nil
         }
     }
@@ -110,7 +110,7 @@ final class HealthHistoryStore {
             start: workout.startDate,
             duration: workout.duration,
             sport: sport,
-            activityName: sport == .running && indoor ? "Laufen (drinnen)" : name,
+            activityName: sport == .running && indoor ? String(localized: "Laufen (drinnen)") : name,
             isIndoor: indoor,
             distance: distance,
             energy: workout.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie()),

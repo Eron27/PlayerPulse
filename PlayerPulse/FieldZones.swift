@@ -47,9 +47,9 @@ nonisolated enum FieldZones {
 
         func title(oriented: Bool) -> String {
             switch self {
-            case .low: oriented ? "eigenes Drittel" : "Drittel Tor A"
-            case .middle: "mittleres Drittel"
-            case .high: oriented ? "Angriffsdrittel" : "Drittel Tor B"
+            case .low: oriented ? String(localized: "eigenes Drittel") : String(localized: "Drittel Tor A")
+            case .middle: String(localized: "mittleres Drittel")
+            case .high: oriented ? String(localized: "Angriffsdrittel") : String(localized: "Drittel Tor B")
             }
         }
     }
@@ -60,11 +60,11 @@ nonisolated enum FieldZones {
 
         var title: String {
             switch self {
-            case .left: "linker Flügel"
-            case .leftHalfSpace: "linker Halbraum"
-            case .center: "Mitte"
-            case .rightHalfSpace: "rechter Halbraum"
-            case .right: "rechter Flügel"
+            case .left: String(localized: "linker Flügel")
+            case .leftHalfSpace: String(localized: "linker Halbraum")
+            case .center: String(localized: "Mitte")
+            case .rightHalfSpace: String(localized: "rechter Halbraum")
+            case .right: String(localized: "rechter Flügel")
             }
         }
     }
@@ -194,9 +194,9 @@ nonisolated struct TrainerShareCard: Equatable, Sendable {
         let percent: Int
     }
 
-    static let disclaimer = "GPS-basierte Bewegungsverteilung (Apple Watch, 1 Hz, ±3–10 m): wo und wie lange – keine exakte Position, keine Bewertung."
+    static let disclaimer = String(localized: "GPS-basierte Bewegungsverteilung (Apple Watch, 1 Hz, ±3–10 m): wo und wie lange – keine exakte Position, keine Bewertung.")
     /// Was im Bild steckt – vor dem Teilen gezeigt (der Platzname ist frei und kann einen Ort verraten).
-    static let contents = "Enthält Datum und Uhrzeit, Platzname, ggf. Gegner und Position, Heatmap und Zeitanteile – keine GPS-Koordinaten, keine Herz- oder Gesundheitswerte."
+    static let contents = String(localized: "Enthält Datum und Uhrzeit, Platzname, ggf. Gegner und Position, Heatmap und Zeitanteile – keine GPS-Koordinaten, keine Herz- oder Gesundheitswerte.")
 
     let title: String
     let date: String
@@ -215,20 +215,20 @@ nonisolated struct TrainerShareCard: Equatable, Sendable {
         guard quality.rating != .insufficient, zones.seconds > 0 else { return nil }
         minutes = Int((zones.seconds / 60).rounded())
         let opponent = session.football?.opponent?.trimmingCharacters(in: .whitespaces).nilIfEmptyShare.map { " gegen \($0)" } ?? ""
-        title = (session.kind.isFootball ? session.kind.sessionType.title : session.title) + opponent + " · \(period) · \(minutes) min"
+        title = (session.kind.isFootball ? session.kind.sessionType.title : session.title) + opponent + String(localized: " · \(period) · \(minutes) min")
         date = session.start.formatted(.dateTime.weekday(.wide).day().month(.wide).year().hour().minute())
         pitchName = pitch.name
         position = session.football?.position?.trimmingCharacters(in: .whitespaces).nilIfEmptyShare
             .map { code in PlayerProfile.positionTitles[code].map { "\(code) · \($0)" } ?? code }
-        orientation = oriented ? "Angriff nach oben, beide Halbzeiten gleich ausgerichtet" : "Platz wie kalibriert (Tor B oben), links/rechts mit Blick auf Tor B"
-        top = oriented ? "gegnerisches Tor · Angriff ↑" : "Tor B"
-        bottom = oriented ? "eigenes Tor" : "Tor A"
+        orientation = oriented ? String(localized: "Angriff nach oben, beide Halbzeiten gleich ausgerichtet") : String(localized: "Platz wie kalibriert (Tor B oben), links/rechts mit Blick auf Tor B")
+        top = oriented ? String(localized: "gegnerisches Tor · Angriff ↑") : String(localized: "Tor B")
+        bottom = oriented ? String(localized: "eigenes Tor") : String(localized: "Tor A")
         thirds = FieldZones.Third.allCases.reversed().map { Row(label: $0.title(oriented: oriented), percent: zones.thirdPercents[$0.rawValue]) }
         // Korridore nur auf dem Großfeld (auf kleineren Plätzen schmaler als der GPS-Fehler).
         lanes = pitch.isFullSize
             ? FieldZones.Lane.allCases.map { Row(label: $0.title, percent: zones.lanePercents[$0.rawValue]) }
             : []
-        self.quality = "GPS-Qualität \(quality.rating.title)"
+        self.quality = String(localized: "GPS-Qualität \(quality.rating.title)")
     }
 }
 

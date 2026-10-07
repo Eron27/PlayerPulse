@@ -77,7 +77,7 @@ struct WorkoutDisplayView: View {
                             Spacer()
                             Menu {
                                 ForEach(display.pages.indices.filter { $0 != page }, id: \.self) { target in
-                                    Button(display.isFull(target) ? "Seite \(target + 1) (voll)" : "Auf Seite \(target + 1) verschieben",
+                                    Button(display.isFull(target) ? String(localized: "Seite \(target + 1) (voll)") : String(localized: "Auf Seite \(target + 1) verschieben"),
                                            systemImage: "arrow.right.doc.on.clipboard") {
                                         update { $0 = $0.moving(field, toPage: target) }
                                     }
@@ -97,7 +97,7 @@ struct WorkoutDisplayView: View {
                     if !display.isFull(page), !display.unused.isEmpty {
                         Menu {
                             ForEach(display.unused, id: \.self) { field in
-                                Button(field.isSprint ? "\(field.title) – vorläufig" : field.title, systemImage: field.symbol) {
+                                Button(field.isSprint ? String(localized: "\(field.title) – vorläufig") : field.title, systemImage: field.symbol) {
                                     update { $0.pages[page].append(field) }
                                 }
                             }
@@ -107,7 +107,7 @@ struct WorkoutDisplayView: View {
                     }
                 } header: {
                     HStack {
-                        Text(page == 0 ? "Seite 1 · Startseite" : "Seite \(page + 1)")
+                        Text(page == 0 ? String(localized: "Seite 1 · Startseite") : "Seite \(page + 1)")
                         Spacer()
                         Menu {
                             if page > 0 {
@@ -126,7 +126,7 @@ struct WorkoutDisplayView: View {
                         .accessibilityLabel("Seite \(page + 1) ordnen oder löschen")
                     }
                 } footer: {
-                    Text("\(display.pages[page].count) von \(WorkoutDisplay.maxFieldsPerPage) Werten" + (display.isFull(page) ? " – Seite voll" : ""))
+                    Text(String(localized: "\(display.pages[page].count) von \(WorkoutDisplay.maxFieldsPerPage) Werten") + (display.isFull(page) ? String(localized: " – Seite voll") : ""))
                 }
             }
             Section {
@@ -160,7 +160,7 @@ private struct FieldLabel: View {
     var body: some View {
         HStack(spacing: 8) {
             Label(field.title, systemImage: field.symbol)
-            if field.isSprint { StatusChip(status: .moderate, title: "vorläufig", symbol: "hourglass") }
+            if field.isSprint { StatusChip(status: .moderate, title: String(localized: "vorläufig"), symbol: "hourglass") }
         }
     }
 }
@@ -172,7 +172,7 @@ private struct WatchPagePreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(index == 0 ? "1 · START" : "\(index + 1)")
+            Text(index == 0 ? String(localized: "1 · START") : "\(index + 1)")
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(index == 0 ? .green : .gray)
             ForEach(Array(fields.enumerated()), id: \.element) { position, field in
@@ -191,6 +191,6 @@ private struct WatchPagePreview: View {
         .overlay(RoundedRectangle(cornerRadius: 28).stroke(.gray.opacity(0.5), lineWidth: 2))
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Seite \(index + 1)\(index == 0 ? ", Startseite" : ""): \(fields.map(\.title).joined(separator: ", "))")
+        .accessibilityLabel("Seite \(index + 1)\(index == 0 ? String(localized: ", Startseite") : ""): \(fields.map(\.title).joined(separator: ", "))")
     }
 }

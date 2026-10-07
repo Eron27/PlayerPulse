@@ -9,9 +9,9 @@ nonisolated struct PlayerProfile: Codable, Equatable {
 
         var title: String {
             switch self {
-            case .right: "Rechts"
-            case .left: "Links"
-            case .both: "Beidfüßig"
+            case .right: String(localized: "Rechts")
+            case .left: String(localized: "Links")
+            case .both: String(localized: "Beidfüßig")
             }
         }
     }
@@ -22,12 +22,12 @@ nonisolated struct PlayerProfile: Codable, Equatable {
 
         var title: String {
             switch self {
-            case .endurance: "Ausdauer"
-            case .speed: "Schnelligkeit"
-            case .strength: "Kraft"
-            case .technique: "Technik"
-            case .tactics: "Taktik"
-            case .recovery: "Regeneration"
+            case .endurance: String(localized: "Ausdauer")
+            case .speed: String(localized: "Schnelligkeit")
+            case .strength: String(localized: "Kraft")
+            case .technique: String(localized: "Technik")
+            case .tactics: String(localized: "Taktik")
+            case .recovery: String(localized: "Regeneration")
             }
         }
     }
@@ -50,9 +50,9 @@ nonisolated struct PlayerProfile: Codable, Equatable {
 
     /// Feste Kürzel wie bei den Spielen (E17), mit Klartext für die Anzeige.
     static let positionTitles = [
-        "TW": "Torwart", "IV": "Innenverteidiger", "RV": "Rechter Verteidiger", "LV": "Linker Verteidiger",
-        "ZDM": "Defensives Mittelfeld", "ZM": "Zentrales Mittelfeld", "ZOM": "Offensives Mittelfeld",
-        "RM": "Rechtes Mittelfeld", "LM": "Linkes Mittelfeld", "ST": "Stürmer", "LA": "Linksaußen", "RA": "Rechtsaußen",
+        "TW": String(localized: "Torwart"), "IV": String(localized: "Innenverteidiger"), "RV": String(localized: "Rechter Verteidiger"), "LV": String(localized: "Linker Verteidiger"),
+        "ZDM": String(localized: "Defensives Mittelfeld"), "ZM": String(localized: "Zentrales Mittelfeld"), "ZOM": String(localized: "Offensives Mittelfeld"),
+        "RM": String(localized: "Rechtes Mittelfeld"), "LM": String(localized: "Linkes Mittelfeld"), "ST": String(localized: "Stürmer"), "LA": String(localized: "Linksaußen"), "RA": String(localized: "Rechtsaußen"),
     ]
 
     var name: String?

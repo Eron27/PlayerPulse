@@ -3,7 +3,7 @@ import Testing
 @testable import PlayerPulse
 
 // Phase 5.6 (E29): ActivitySession.merge setzt jede Einheit genau einmal zusammen – Datenintegrität, Verknüpfen von Spielen
-// ohne Uhr (E20), keine Doppelzählung und was daraus für Belastung und Bereitschaft folgt.
+// ohne Uhr (E20), keine Doppelzählung und was daraus für Belastung und Tagesform folgt.
 // Fester Zeitpunkt wie in RecoveryTests: Mittwoch 28.10.2026 12:00 MEZ, Kalender Europe/Berlin. „Tag d“ = d Tage vor heute.
 
 private let berlin: Calendar = {
@@ -372,7 +372,7 @@ struct SessionMergeMatchLinkTests {
     }
 }
 
-// MARK: - Folgen für die Bereitschaft
+// MARK: - Folgen für die Tagesform
 
 struct SessionMergeReadinessTests {
     /// Gleichmäßige HF-Woche um 5 Uhr (weit weg von allen Spielfenstern unten): Belastungsfaktor mit Status.

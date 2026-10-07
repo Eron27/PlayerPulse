@@ -10,7 +10,7 @@ nonisolated enum LoadMetric: Equatable, CaseIterable {
         switch self {
         case .heartRate: "HF-Belastung"
         case .sessionRPE: "Session-RPE"
-        case .minutes: "Trainingsminuten"
+        case .minutes: String(localized: "Trainingsminuten")
         }
     }
 }
@@ -36,9 +36,9 @@ nonisolated struct LoadAnalysis {
 
         var title: String {
             switch self {
-            case .recovery: "Erholung"
-            case .normal: "Normal"
-            case .high: "Hohe Belastung"
+            case .recovery: String(localized: "Erholung")
+            case .normal: String(localized: "Normal")
+            case .high: String(localized: "Hohe Belastung")
             }
         }
     }
@@ -127,25 +127,25 @@ nonisolated struct LoadAnalysis {
     var explanation: String {
         guard let status else {
             if historyDays == 0 {
-                return "Noch keine gemessene Belastung. Der Status erscheint nach 2 Wochen Training."
+                return String(localized: "Noch keine gemessene Belastung. Der Status erscheint nach 2 Wochen Training.")
             }
             let remaining = Self.minimumBaselineWeeks * 7 - historyDays
-            return "Noch zu wenig Daten: Der Status vergleicht deine letzten 7 Tage mit deinem Wochenschnitt und erscheint in \(remaining) \(remaining == 1 ? "Tag" : "Tagen")."
+            return String(localized: "Noch zu wenig Daten: Der Status vergleicht deine letzten 7 Tage mit deinem Wochenschnitt und erscheint in \(remaining) \(remaining == 1 ? String(localized: "Tag") : String(localized: "Tagen")).")
         }
         guard let percent else {
-            return "In deinem Vergleichszeitraum gab es keine Belastung – du startest ausgeruht."
+            return String(localized: "In deinem Vergleichszeitraum gab es keine Belastung – du startest ausgeruht.")
         }
-        let level = "Die letzten 7 Tage liegen bei \(percent) % deines Wochenschnitts"
-            + (isProvisional ? " (vorläufig, Basis \(baselineWeeks) Wochen)" : "")
+        let level = String(localized: "Die letzten 7 Tage liegen bei \(percent) % deines Wochenschnitts")
+            + (isProvisional ? String(localized: " (vorläufig, Basis \(baselineWeeks) Wochen)") : "")
         switch status {
         case .recovery:
-            return level + " – eine ruhige Phase, in der sich dein Körper erholen kann."
+            return level + String(localized: " – eine ruhige Phase, in der sich dein Körper erholen kann.")
         case .normal:
-            return level + " – im Bereich deines Üblichen (PlayerPulse-Grenzen \(Self.recoveryBelow)–\(Self.highAbove) %)."
+            return level + String(localized: " – im Bereich deines Üblichen (PlayerPulse-Grenzen \(Self.recoveryBelow)–\(Self.highAbove) %).")
         case .high where previous == 0:
-            return level + ". Nach einer Pause wirkt schon eine normale Woche rechnerisch wie ein großer Sprung."
+            return level + String(localized: ". Nach einer Pause wirkt schon eine normale Woche rechnerisch wie ein großer Sprung.")
         case .high:
-            return level + " – deutlich über deinem Üblichen (PlayerPulse-Grenze \(Self.highAbove) %). Ein Grund, auf die Erholung zu achten – keine Verletzungsprognose."
+            return level + String(localized: " – deutlich über deinem Üblichen (PlayerPulse-Grenze \(Self.highAbove) %). Ein Grund, auf die Erholung zu achten – keine Verletzungsprognose.")
         }
     }
 }
@@ -197,7 +197,7 @@ nonisolated struct FootballLoad {
          minutes].compactMap { $0 }
     }
 
-    /// Grundlage für Status und Bereitschaft: die erste Messgröße mit Status.
+    /// Grundlage für Status und Tagesform: die erste Messgröße mit Status.
     var primary: LoadAnalysis? {
         candidates.first { $0.status != nil }
     }
@@ -215,28 +215,28 @@ nonisolated struct FootballLoad {
     /// Warum diese Messgröße angezeigt wird – Transparenz statt Mischwert. nil ohne Belastung.
     var basis: String? {
         guard let shown else { return nil }
-        let rating = sessions == 0 ? "noch keine Fußballeinheiten in 28 Tagen" : "\(rated) von \(sessions) Einheiten (28 T) bewertet"
+        let rating = sessions == 0 ? String(localized: "noch keine Fußballeinheiten in 28 Tagen") : String(localized: "\(rated) von \(sessions) Einheiten (28 T) bewertet")
         if shown.metric == .sessionRPE {
-            return "Session-RPE = RPE × Minuten inkl. Aufwärmen · \(rating)"
+            return String(localized: "Session-RPE = RPE × Minuten inkl. Aufwärmen · \(rating)")
         }
-        let what = shown.metric == .heartRate ? "HF-Belastung: nur PlayerPulse-Einheiten mit Uhr" : "Trainingsminuten aller Workouts aus Apple Health"
+        let what = shown.metric == .heartRate ? String(localized: "HF-Belastung: nur PlayerPulse-Einheiten mit Uhr") : String(localized: "Trainingsminuten aller Workouts aus Apple Health")
         let why = ratedShare >= Self.minimumRatedShare
-            ? "Session-RPE hat noch keine 2 Wochen Verlauf"
-            : "Session-RPE ab \(Int(Self.minimumRatedShare * 100)) % bewerteter Einheiten – \(rating)"
+            ? String(localized: "Session-RPE hat noch keine 2 Wochen Verlauf")
+            : String(localized: "Session-RPE ab \(Int(Self.minimumRatedShare * 100)) % bewerteter Einheiten – \(rating)")
         let heartRateGap = shown.metric == .minutes && sessions > 0 && measuredShare < Self.minimumRatedShare
-            ? " · HF nur bei \(measured) von \(sessions) Einheiten gemessen" : ""
+            ? String(localized: " · HF nur bei \(measured) von \(sessions) Einheiten gemessen") : ""
         return "\(what) · \(why)\(heartRateGap)"
     }
 
     /// „Ergänzend, nicht verrechnet: HF-Belastung 312 · Trainingsminuten 245 min“; nil ohne weitere Messgrößen.
     var supplementaryText: String? {
         guard !supplementary.isEmpty else { return nil }
-        return "Ergänzend, nicht verrechnet: " + supplementary.map { analysis in
+        return String(localized: "Ergänzend, nicht verrechnet: ") + supplementary.map { analysis in
             let value = Format.load(analysis.acute)
             return switch analysis.metric {
-            case .sessionRPE: "Session-RPE \(value) (\(ratedShare >= Self.minimumRatedShare ? "noch kurzer Verlauf" : "unvollständig"))"
+            case .sessionRPE: String(localized: "Session-RPE \(value) (\(ratedShare >= Self.minimumRatedShare ? String(localized: "noch kurzer Verlauf") : String(localized: "unvollständig")))")
             case .heartRate: "HF-Belastung \(value)"
-            case .minutes: "Trainingsminuten \(value) min"
+            case .minutes: String(localized: "Trainingsminuten \(value) min")
             }
         }.joined(separator: " · ")
     }

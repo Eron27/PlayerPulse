@@ -56,9 +56,9 @@ extension PerformanceFactorKind {
     /// Dieselben Toleranzen wie `tolerance(for:)` – hier nur als Text.
     var toleranceText: String {
         switch self {
-        case .aerobic: "Cardio-Fitness ±3,0 ml/kg/min"
-        case .trainingBase: "Trainingszeit ±10 %"
-        case .speed: "Spitzengeschwindigkeit ±5 %"
+        case .aerobic: String(localized: "Cardio-Fitness ±3,0 ml/kg/min")
+        case .trainingBase: String(localized: "Trainingszeit ±10 %")
+        case .speed: String(localized: "Spitzengeschwindigkeit ±5 %")
         }
     }
 }
@@ -76,17 +76,17 @@ extension PerformanceReport {
     /// „Vor 12 Monaten 46,0 → jetzt 48,5 ml/kg/min (höher)“ – mit Toleranz, sonst „etwa gleich“.
     func yearLine(_ kind: PerformanceFactorKind) -> String? {
         guard let stats = stats[kind], let now = stats.now else { return nil }
-        guard let old = stats.yearAgo else { return "Jetzt \(kind.format(now)) – noch kein Wert von vor 12 Monaten" }
+        guard let old = stats.yearAgo else { return String(localized: "Jetzt \(kind.format(now)) – noch kein Wert von vor 12 Monaten") }
         let delta = now - old
-        let word = abs(delta) <= kind.tolerance(for: now) ? "etwa gleich" : delta > 0 ? "höher" : "niedriger"
-        return "Vor 12 Monaten \(kind.format(old)) → jetzt \(kind.format(now)) (\(word))"
+        let word = abs(delta) <= kind.tolerance(for: now) ? String(localized: "etwa gleich") : delta > 0 ? String(localized: "höher") : String(localized: "niedriger")
+        return String(localized: "Vor 12 Monaten \(kind.format(old)) → jetzt \(kind.format(now)) (\(word))")
     }
 
     /// „Mit Daten: Ausdauer, Schnelligkeit · fehlt: Trainingszeit“ – nur Darstellung der vorhandenen Faktoren.
     var basisLine: String {
         let present = PerformanceFactorKind.allCases.filter { kind in current.factors.contains { $0.kind == kind } }.map(\.title)
         let missing = PerformanceFactorKind.allCases.filter { current.missing[$0] != nil }.map(\.title)
-        return ["\(present.count) von \(PerformanceFactorKind.allCases.count) Faktoren mit Daten" + (present.isEmpty ? "" : ": " + present.joined(separator: ", ")),
+        return [String(localized: "\(present.count) von \(PerformanceFactorKind.allCases.count) Faktoren mit Daten") + (present.isEmpty ? "" : ": " + present.joined(separator: ", ")),
                 missing.isEmpty ? nil : "fehlt: " + missing.joined(separator: ", ")].compactMap { $0 }.joined(separator: " · ")
     }
 }
@@ -100,22 +100,19 @@ struct PerformanceHero: View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             if current.score != nil {
                 MetricHeader(value: current.displayScore.map(String.init) ?? "–", unit: "/ 100",
-                             title: "Athletic Performance Index", subtitle: current.score.map(PerformanceIntelligence.band))
+                             title: String(localized: "Athletic Performance Index"), subtitle: current.score.map(PerformanceIntelligence.band))
                 ChipRow {
                     if let change = report.change(weeks: 13) {
                         let trend = PerformanceTrend(delta: change)
-                        StatusChip(title: "90 Tage: \(trend.title)", symbol: trend.symbol)
+                        StatusChip(title: String(localized: "90 Tage: \(trend.title)"), symbol: trend.symbol)
                     }
                     ConfidenceLabel(confidence: current.confidence, coverage: current.coverage)
                 }
-                Text("Zeitraum: gegenüber deinen letzten 12 Monaten · 50 = dein Übliches · nur mit dir selbst verglichen")
-                    .font(.ppFootnote)
-                    .foregroundStyle(Palette.textSecondary)
             } else {
                 // Auch ohne Index: Die Faktoren unten zeigen, was fehlt und warum.
-                EmptyHint(.notEnoughPersonalData, title: "Noch kein Performance Index",
+                EmptyHint(.notEnoughPersonalData, title: String(localized: "Noch kein Performance Index"),
                           message: (PerformanceFactorKind.allCases.compactMap { current.missing[$0] }.first ?? "")
-                            + " Gebraucht werden mindestens zwei Faktoren mit etwa 3–4 Monaten Verlauf, davon Cardio-Fitness (VO₂max) oder Sprints mit GPS.")
+                            + String(localized: " Gebraucht werden mindestens zwei Faktoren mit etwa 3–4 Monaten Verlauf, davon Cardio-Fitness (VO₂max) oder Sprints mit GPS."))
             }
             Text(report.basisLine).font(.ppFootnote).foregroundStyle(Palette.textSecondary)
         }
@@ -140,7 +137,7 @@ struct PerformanceFactorSummary: View {
                     .accessibilityValue(PerformanceIntelligence.band(factor.percentile))
                 ChipRow {
                     StatusChip(title: PerformanceIntelligence.band(factor.percentile), symbol: "chart.bar.xaxis")
-                    if factor.provisional { StatusChip(status: .moderate, title: "vorläufig", symbol: "hourglass") }
+                    if factor.provisional { StatusChip(status: .moderate, title: String(localized: "vorläufig"), symbol: "hourglass") }
                 }
                 Text("Anteil am Index \(Int((factor.weight * 100).rounded())) % · \(factor.comparisonTitle)")
                     .font(.ppFootnote)
@@ -177,15 +174,13 @@ struct PerformanceDetailView: View {
                         .font(.ppSecondary)
                 }
                 if let age {
-                    LabeledContent("Alter", value: "\(age) Jahre – fließt nicht ein")
+                    LabeledContent("Alter", value: String(localized: "\(age) Jahre – fließt nicht ein"))
                 }
-            } footer: {
-                Text(ScoreExplanation.disclaimer)
             }
             if report.history.contains(where: { $0.score != nil }) {
                 Section {
                     indexChart
-                    ForEach([(4, "Index ~30 Tage"), (13, "Index ~90 Tage")], id: \.0) { weeks, title in
+                    ForEach([(4, String(localized: "Index ~30 Tage")), (13, String(localized: "Index ~90 Tage"))], id: \.0) { weeks, title in
                         LabeledContent(title) {
                             if let change = report.change(weeks: weeks) {
                                 let trend = PerformanceTrend(delta: change)
@@ -204,8 +199,8 @@ struct PerformanceDetailView: View {
                 } footer: {
                     Text("Linie: dein Index je Woche · gestrichelt: 50 = dein Übliches"
                          + (report.history.contains { $0.score != nil && $0.sources != current.sources }
-                            ? " · grau: andere Faktoren oder Quellen – nicht direkt vergleichbar" : "")
-                         + " · blass: vorläufige Datenbasis.")
+                            ? String(localized: " · grau: andere Faktoren oder Quellen – nicht direkt vergleichbar") : "")
+                         + String(localized: " · blass: vorläufige Datenbasis."))
                 }
             }
             // „Was treibt deinen Index?“ – je Faktor ein Block; der Index selbst ist über ein Jahr nicht vergleichbar
@@ -219,8 +214,8 @@ struct PerformanceDetailView: View {
                         .foregroundStyle(kind.metric.color)
                 } footer: {
                     let factor = current.factors.first { $0.kind == kind }
-                    Text([factor.map { $0.source == .proxy ? "Quelle: \(kind.measure) – \(kind.source)." : "Quelle: Standardisierter Test (\($0.measure)) – ersetzt hier die Uhr-Schätzung." },
-                          "Messgrenze: innerhalb von \(kind.toleranceText) gilt ein Wert als gleich."]
+                    Text([factor.map { $0.source == .proxy ? String(localized: "Quelle: \(kind.measure) – \(kind.source).") : String(localized: "Quelle: Standardisierter Test (\($0.measure)) – ersetzt hier die Uhr-Schätzung.") },
+                          String(localized: "Messgrenze: innerhalb von \(kind.toleranceText) gilt ein Wert als gleich.")]
                         .compactMap { $0 }.joined(separator: " "))
                 }
             }
@@ -253,35 +248,13 @@ struct PerformanceDetailView: View {
                     }
                 }
             }
-            Section("Erklärung") {
-                Text(explanation.meaning).font(.ppSecondary)
-                DisclosureGroup("Wie wird er berechnet?") { Text(explanation.calculation).font(.ppFootnote) }
-                DisclosureGroup("Warum kann er schwanken?") { Text(explanation.fluctuation).font(.ppFootnote) }
-                DisclosureGroup("Datenquellen") {
-                    ForEach(explanation.dataSources, id: \.self) { Text($0).font(.ppFootnote) }
-                }
-                DisclosureGroup("Wissenschaftliche Grundlage") {
-                    ForEach(explanation.references, id: \.citation) { reference in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(reference.supports).font(.ppFootnote)
-                            Text(reference.citation).font(.caption2).foregroundStyle(Palette.textSecondary)
-                        }
-                    }
-                }
-                DisclosureGroup("Grenzen") {
-                    ForEach(explanation.limitations, id: \.self) { Text($0).font(.ppFootnote) }
-                }
-                DisclosureGroup("Methode v\(PerformanceIntelligence.methodVersion)") {
-                    ForEach(PerformanceIntelligence.methodChanges, id: \.self) { Text($0).font(.ppFootnote) }
-                }
-            }
         }
         .navigationTitle("Performance Index")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             InfoButton(explanation: explanation, context: current.displayScore.map { score in
                 MetricContext(value: "\(score) / 100", status: current.score.map(PerformanceIntelligence.band),
-                              usual: "50 = dein Übliches der letzten 12 Monate",
+                              usual: String(localized: "50 = dein Übliches der letzten 12 Monate"),
                               caution: current.confidence == .good ? nil : "Datenbasis \(current.confidence.title)")
             })
         }
@@ -293,20 +266,20 @@ struct PerformanceDetailView: View {
         let sources = report.current.sources
         let points = report.history.filter { $0.score != nil }
         return Chart {
-            RuleMark(y: .value("Dein Übliches", 50))
+            RuleMark(y: .value(String(localized: "Dein Übliches"), 50))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
                 .foregroundStyle(Palette.textSecondary)
             ForEach(points, id: \.date) { snapshot in
-                LineMark(x: .value("Woche", snapshot.date), y: .value("Index", snapshot.score ?? 0))
+                LineMark(x: .value(String(localized: "Woche"), snapshot.date), y: .value(String(localized: "Index"), snapshot.score ?? 0))
                     .foregroundStyle(MetricKind.performance.color)
-                PointMark(x: .value("Woche", snapshot.date), y: .value("Index", snapshot.score ?? 0))
+                PointMark(x: .value(String(localized: "Woche"), snapshot.date), y: .value(String(localized: "Index"), snapshot.score ?? 0))
                     .foregroundStyle((snapshot.sources == sources ? MetricKind.performance.color : Palette.chartHistory)
                         .opacity(snapshot.confidence == .provisional ? 0.35 : 1))
                     .symbolSize(snapshot.date == points.last?.date ? 60 : 16)
             }
         }
         .chartYScale(domain: 0...100)
-        .chartContainer(.large, label: "Wöchentlicher Verlauf des Performance Index, letzte 52 Wochen")
+        .chartContainer(.large, label: String(localized: "Wöchentlicher Verlauf des Performance Index, letzte 52 Wochen"))
     }
 
     /// Rohwert je Woche (12 Monate) mit deinem Üblichen (Median) als Linie; aktueller Wert hervorgehoben. Unter 2 Wochen
@@ -318,26 +291,26 @@ struct PerformanceDetailView: View {
             let usual = report.stats[kind]?.baseline
             Chart {
                 if let usual {
-                    RuleMark(y: .value("Dein Übliches", usual))
+                    RuleMark(y: .value(String(localized: "Dein Übliches"), usual))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
                         .foregroundStyle(Palette.textSecondary)
                 }
                 ForEach(raw, id: \.date) { point in
-                    LineMark(x: .value("Woche", point.date), y: .value(kind.title, point.value))
+                    LineMark(x: .value(String(localized: "Woche"), point.date), y: .value(kind.title, point.value))
                         .foregroundStyle(kind.metric.color)
                 }
                 if let last = raw.last {
-                    PointMark(x: .value("Woche", last.date), y: .value(kind.title, last.value))
+                    PointMark(x: .value(String(localized: "Woche"), last.date), y: .value(kind.title, last.value))
                         .foregroundStyle(kind.metric.color)
                         .symbolSize(60)
                 }
             }
             .chartYScale(domain: .automatic(includesZero: false))
-            .chartContainer(.medium, label: "\(kind.proxyTitle) je Woche, letzte 12 Monate")
+            .chartContainer(.medium, label: String(localized: "\(kind.proxyTitle) je Woche, letzte 12 Monate"))
             if let stats = report.stats[kind] {
                 StatRow {
-                    Stat(label: "Dein Übliches (Median)", value: stats.baseline.map(kind.format) ?? "–")
-                    Stat(label: "Bestwert 12 Monate", value: stats.best.map(kind.format) ?? "–")
+                    Stat(label: String(localized: "Dein Übliches (Median)"), value: stats.baseline.map(kind.format) ?? "–")
+                    Stat(label: String(localized: "Bestwert 12 Monate"), value: stats.best.map(kind.format) ?? "–")
                 }
             }
         }
@@ -350,7 +323,7 @@ struct ConfidenceLabel: View {
     let coverage: Double
 
     var body: some View {
-        StatusChip(status: confidence == .good ? .neutral : .moderate, title: "Datenbasis \(confidence.title) · \(Int((coverage * 100).rounded())) % der Faktoren",
+        StatusChip(status: confidence == .good ? .neutral : .moderate, title: String(localized: "Datenbasis \(confidence.title) · \(Int((coverage * 100).rounded())) % der Faktoren"),
                    symbol: confidence == .good ? "checkmark.seal" : confidence == .limited ? "exclamationmark.circle" : "hourglass")
     }
 }

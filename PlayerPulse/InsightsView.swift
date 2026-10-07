@@ -42,13 +42,13 @@ struct InsightsView: View {
             if report.shown.isEmpty && report.buildingUp {
                 // Wie auf „Heute“: im Aufbau ist nicht „nichts Auffälliges“ (Phase 12.9).
                 Section {
-                    EmptyHint(.buildingUp, title: "Hinweise im Aufbau",
-                              message: "Erste Hinweise nach etwa 1–2 Wochen mit Uhr – PlayerPulse vergleicht nur mit deinem eigenen Verlauf.")
+                    EmptyHint(.buildingUp, title: String(localized: "Hinweise im Aufbau"),
+                              message: String(localized: "Erste Hinweise nach etwa 1–2 Wochen mit Uhr – PlayerPulse vergleicht nur mit deinem eigenen Verlauf."))
                 }
             } else if report.shown.isEmpty {
                 Section {
-                    EmptyHint(icon: "checkmark.circle", title: "Nichts Auffälliges",
-                              message: "PlayerPulse zeigt nur Hinweise, wenn ein Wert deutlich von deinem eigenen Verlauf abweicht – sonst bleibt es hier ruhig.")
+                    EmptyHint(icon: "checkmark.circle", title: String(localized: "Nichts Auffälliges"),
+                              message: String(localized: "PlayerPulse zeigt nur Hinweise, wenn ein Wert deutlich von deinem eigenen Verlauf abweicht – sonst bleibt es hier ruhig."))
                 }
             } else {
                 Section {
@@ -81,8 +81,6 @@ struct InsightsView: View {
                 Text("Hinweise vergleichen nur mit deinem eigenen Verlauf – nicht mit anderen Spielern, Profis oder Altersgruppen. Sie unterstützen deine Planung, ersetzen aber weder Trainer noch ärztlichen Rat.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-            } footer: {
-                Text(ScoreExplanation.disclaimer)
             }
         }
         .navigationTitle("Heute für dich")
@@ -144,8 +142,6 @@ struct InsightDetailView: View {
             }
             Section {
                 NavigationLink("Zu den Daten") { destination }
-            } footer: {
-                Text(ScoreExplanation.disclaimer)
             }
         }
         .navigationTitle(insight.domain.title)

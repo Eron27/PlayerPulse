@@ -359,7 +359,7 @@ struct DashboardSectionTests {
         #expect(layout.isVisible(.performance))
     }
 
-    /// „Heute“ ist Pflicht – auch wenn alte Dateien Bereitschaft/Insights ausgeblendet haben.
+    /// „Heute“ ist Pflicht – auch wenn alte Dateien Tagesform/Insights ausgeblendet haben.
     @Test func todayAlwaysVisibleAndNotHideable() {
         let layout = DashboardLayout(order: DashboardCard.allCases, hidden: [.insights, .readiness, .wellness])
         #expect(layout.isVisible(.today))

@@ -267,7 +267,7 @@ struct ReadinessScoreTests {
         #expect(readiness(health: health()).score != nil) // drei Health-Faktoren ohne Training
     }
 
-    /// Ein auffälliger Faktor deckelt auf „Mittlere Bereitschaft“, auch wenn das Mittel höher läge.
+    /// Ein auffälliger Faktor deckelt auf „Mittlere Tagesform“, auch wenn das Mittel höher läge.
     @Test func attentionFactorCapsScore() throws {
         let r = readiness(steady, ratings: rate(steady, 5), health: health(restingHR: 62))
         #expect(r.factor(.restingHR)?.rating == .attention)
@@ -286,9 +286,9 @@ struct ReadinessScoreTests {
     }
 
     @Test func statusTitles() {
-        #expect(Readiness.Status.good.title == "Gute Bereitschaft")
-        #expect(Readiness.Status.moderate.title == "Mittlere Bereitschaft")
-        #expect(Readiness.Status.low.title == "Niedrige Bereitschaft")
+        #expect(Readiness.Status.good.title == "Gute Tagesform")
+        #expect(Readiness.Status.moderate.title == "Mittlere Tagesform")
+        #expect(Readiness.Status.low.title == "Niedrige Tagesform")
     }
 
     /// Status folgt allein dem Score: ≥ 75 gut, ≥ 50 mittel, sonst niedrig – geprüft über ein Raster, das die Grenzwerte
@@ -618,7 +618,7 @@ struct MatchPenaltyTests {
         #expect(factor.detail.contains("Spiel vor 12 h"))
     }
 
-    /// Spiel < 24 h: Faktor auffällig mit eigenem Hinweis → Score gedeckelt, nie „Gute Bereitschaft“.
+    /// Spiel < 24 h: Faktor auffällig mit eigenem Hinweis → Score gedeckelt, nie „Gute Tagesform“.
     @Test func matchWithin24hCapsReadiness() throws {
         let r = readiness(steady + [session(endedHoursAgo: 12)], ratings: [:], health: health())
         let factor = try #require(r.factor(.load))
@@ -634,7 +634,7 @@ struct MatchPenaltyTests {
     }
 
     /// Ohne Belastungsstatus (neue Nutzer, Einheiten ohne HF und RPE) erzeugt ein Spiel < 24 h trotzdem einen auffälligen
-    /// Belastungsfaktor – der Tag nach dem Spiel ist nie „gute Bereitschaft“.
+    /// Belastungsfaktor – der Tag nach dem Spiel ist nie „gute Tagesform“.
     @Test func matchWithin24hWithoutLoadHistory() {
         let r = readiness([session(endedHoursAgo: 12)], health: health())
         #expect(r.factor(.load)?.rating == .attention)

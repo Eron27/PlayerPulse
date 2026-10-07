@@ -67,7 +67,7 @@ struct ExplanationsTests {
         #expect(ScoreExplanation.disclaimer.contains("Keine medizinische Diagnose"))
     }
 
-    /// Bereitschaft sagt ausdrücklich, was sie NICHT erkennt.
+    /// Tagesform sagt ausdrücklich, was sie NICHT erkennt.
     @Test func readinessStatesItsLimits() {
         #expect(Explanations.readiness(nil).limitations.contains { $0.hasPrefix("Keine Diagnose") })
         #expect(Explanations.load(nil).limitations.contains { $0.hasPrefix("Keine Verletzungsprognose") })

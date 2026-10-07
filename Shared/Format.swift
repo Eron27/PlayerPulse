@@ -6,7 +6,7 @@ nonisolated enum Format {
     }
 
     static func minutes(_ seconds: TimeInterval) -> String {
-        "\(Int(seconds / 60)) min"
+        String(localized: "\(Int(seconds / 60)) min")
     }
 
     /// m/s → „23,4“ (km/h, eine Nachkommastelle).
@@ -15,7 +15,7 @@ nonisolated enum Format {
     }
 
     static func bpm(_ value: Double?) -> String {
-        value.map { "\(Int($0)) bpm" } ?? "–"
+        value.map { String(localized: "\(Int($0)) bpm") } ?? "–"
     }
 
     /// nil = nicht gemessen (z. B. ohne HF-Daten) → „–“, nicht 0.

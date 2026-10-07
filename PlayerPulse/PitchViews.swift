@@ -29,7 +29,8 @@ struct RouteMap: View {
     @State private var camera = MapCameraPosition.automatic
 
     var body: some View {
-        Map(position: $camera, interactionModes: [.pan, .zoom, .rotate]) {
+        // Ohne Drehen (Phase 12.11): Richtungspfeile und Spielfeld bleiben lesbar ausgerichtet.
+        Map(position: $camera, interactionModes: [.pan, .zoom]) {
             if let pitch {
                 PitchOverlay(pitch: pitch)
                 ForEach(Array(PitchGeometry.markings(pitch).dropFirst().enumerated()), id: \.offset) { _, line in
@@ -64,9 +65,14 @@ struct RouteMap: View {
                     .stroke(HeatmapCanvas.sprintColor.opacity(active ? 1 : 0.3),
                             style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
                 if active, let start = track.points.first, let end = track.points.last {
+                    // Ende = Pfeilspitze in Laufrichtung – wie auf dem Spielfeld, nicht mit dem Positionsmarker zu verwechseln.
                     Annotation("", coordinate: end.position.coordinate) {
-                        Circle().fill(.white).stroke(.black.opacity(0.7), lineWidth: 2).frame(width: 10, height: 10)
-                            .accessibilityLabel("Ende Sprint \(track.number)")
+                        Image(systemName: "arrowtriangle.up.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.8), radius: 1.5)
+                            .rotationEffect(Self.heading(track))
+                            .accessibilityLabel(Text("Ende Sprint \(track.number)"))
                     }
                     if selected == track.number || sprints.count == 1, let index = track.peakIndex {
                         Annotation("", coordinate: track.points[index].position.coordinate) {
@@ -95,7 +101,7 @@ struct RouteMap: View {
                 }
             }
             if let current {
-                Annotation("Position", coordinate: current.coordinate) {
+                Annotation(String(localized: "Position"), coordinate: current.coordinate) {
                     ReplayMarker()
                 }
                 .annotationTitles(.hidden)
@@ -109,8 +115,18 @@ struct RouteMap: View {
         // E63: Auswahl → auf diesen Sprint zoomen; „Alle“ → wieder alles.
         .task(id: selected) {
             let track = sprints.first { $0.number == selected }
-            camera = track?.isDrawable == true ? Self.camera(for: track) : frame.map { .rect($0) } ?? .automatic
+            withAnimation(.smooth) {
+                camera = track?.isDrawable == true ? Self.camera(for: track) : frame.map { .rect($0) } ?? .automatic
+            }
         }
+    }
+
+    /// Laufrichtung am Ende (letzte zwei Punkte, Norden = oben) – die Karte ist nicht drehbar, Norden bleibt oben.
+    static func heading(_ track: SprintTrack) -> Angle {
+        guard track.points.count >= 2 else { return .zero }
+        let a = MKMapPoint(track.points[track.points.count - 2].position.coordinate)
+        let b = MKMapPoint(track.points[track.points.count - 1].position.coordinate)
+        return .radians(atan2(b.x - a.x, a.y - b.y))
     }
 
     /// Ausschnitt um die Sprint-Strecke (mit Rand, mindestens ~60 m); ohne Sprint automatisch.
@@ -150,10 +166,10 @@ struct PitchOverlay: MapContent {
                                   PitchGeometry.geo(along: 0, across: pitch.width / 2, pitch: pitch)].map(\.coordinate))
             .stroke(.white, lineWidth: 1)
         Annotation("", coordinate: PitchGeometry.geo(along: pitch.length / 2, across: 0, pitch: pitch).coordinate) {
-            GoalLabel(text: "Tor B")
+            GoalLabel(text: String(localized: "Tor B"))
         }
         Annotation("", coordinate: PitchGeometry.geo(along: -pitch.length / 2, across: 0, pitch: pitch).coordinate) {
-            GoalLabel(text: "Tor A")
+            GoalLabel(text: String(localized: "Tor A"))
         }
     }
 }
@@ -263,8 +279,8 @@ struct PitchPickerView: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(pitch.name).font(.headline)
-                Text([pitch.place, "\(Int(pitch.length.rounded())) × \(Int(pitch.width.rounded())) m",
-                      distance.map { $0 <= Self.nearby ? "in der Nähe" : "\(($0 / 1000).formatted(.number.precision(.fractionLength(1)))) km entfernt" }]
+                Text([pitch.place, String(localized: "\(Int(pitch.length.rounded())) × \(Int(pitch.width.rounded())) m"),
+                      distance.map { $0 <= Self.nearby ? String(localized: "in der Nähe") : String(localized: "\(($0 / 1000).formatted(.number.precision(.fractionLength(1)))) km entfernt") }]
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -296,8 +312,8 @@ struct PitchEditorView: View {
     @State private var distance: Double
 
     private static let presets: [(title: String, length: Double, width: Double)] = [
-        ("Großfeld 105 × 68 m", 105, 68), ("Großfeld 100 × 64 m", 100, 64), ("Halbes Feld quer 68 × 52 m", 68, 52),
-        ("Kleinfeld 50 × 30 m", 50, 30), ("Trainingsfeld 40 × 25 m", 40, 25),
+        (String(localized: "Großfeld 105 × 68 m"), 105, 68), (String(localized: "Großfeld 100 × 64 m"), 100, 64), (String(localized: "Halbes Feld quer 68 × 52 m"), 68, 52),
+        (String(localized: "Kleinfeld 50 × 30 m"), 50, 30), (String(localized: "Trainingsfeld 40 × 25 m"), 40, 25),
     ]
 
     init(pitch: Pitch, segments: [[GeoPoint]], onSave: @escaping (Pitch) -> Void) {
@@ -348,7 +364,7 @@ struct PitchEditorView: View {
                     // Einhändig drehen: Tippen = 1°, Gedrückthalten wiederholt.
                     Stepper("Ausrichtung \(Int(draft.bearing.rounded()))°", onIncrement: { rotate(by: 1) }, onDecrement: { rotate(by: -1) })
                     Picker("Angriff 1. Halbzeit", selection: $draft.attack) {
-                        Text("offen").tag(AttackDirection?.none)
+                        Text(String(localized: "offen")).tag(AttackDirection?.none)
                         Text("nach oben (Tor B)").tag(AttackDirection?.some(.towardB))
                         Text("nach unten (Tor A)").tag(AttackDirection?.some(.towardA))
                     }
@@ -358,7 +374,7 @@ struct PitchEditorView: View {
             }
             .frame(maxHeight: 340)
         }
-        .navigationTitle(draft.name.isEmpty ? "Neues Spielfeld" : draft.name)
+        .navigationTitle(draft.name.isEmpty ? String(localized: "Neues Spielfeld") : draft.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {

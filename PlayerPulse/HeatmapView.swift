@@ -212,7 +212,7 @@ struct RouteHeatmapSection: View {
                     LabeledContent("Position (eingetragen)", value: PlayerProfile.positionTitles[position].map { "\(position) · \($0)" } ?? position)
                 }
             } else {
-                LoadingState(text: "Berechne Heatmap …")
+                LoadingState(text: String(localized: "Berechne Heatmap …"))
             }
         } header: {
             // Eigener Abschnitt „Raum“ – deutlich vom Rest der Einheit getrennt.
@@ -263,8 +263,8 @@ struct RouteHeatmapSection: View {
                     .frame(maxHeight: 440)
             } else {
                 Text(quality.rating == .insufficient
-                     ? "Für eine Heatmap reichen die GPS-Daten in diesem Zeitraum nicht: \(quality.issues.joined(separator: ", "))."
-                     : "In diesem Zeitraum keine gültigen GPS-Punkte im Platzrahmen.")
+                     ? String(localized: "Für eine Heatmap reichen die GPS-Daten in diesem Zeitraum nicht: \(quality.issues.joined(separator: ", ")).")
+                     : String(localized: "In diesem Zeitraum keine gültigen GPS-Punkte im Platzrahmen."))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -306,12 +306,12 @@ struct RouteHeatmapSection: View {
     }
 
     private var periodTitle: String {
-        guard PlayIntervals(session: session) != nil else { return session.kind.isMatch ? "ganze Aufzeichnung" : "ganze Einheit" }
+        guard PlayIntervals(session: session) != nil else { return session.kind.isMatch ? String(localized: "ganze Aufzeichnung") : String(localized: "ganze Einheit") }
         return switch period {
-        case .play: "beide Halbzeiten"
-        case .firstHalf: "1. Halbzeit"
-        case .secondHalf: "2. Halbzeit"
-        case .warmup: "Aufwärmen"
+        case .play: String(localized: "beide Halbzeiten")
+        case .firstHalf: String(localized: "1. Halbzeit")
+        case .secondHalf: String(localized: "2. Halbzeit")
+        case .warmup: String(localized: "Aufwärmen")
         }
     }
 
@@ -319,12 +319,12 @@ struct RouteHeatmapSection: View {
     /// dann oben das gegnerische, unten das eigene Tor statt „Tor A/B“.
     private func goalLabel(_ goal: String, up: Bool, attack: AttackDirection?, play: PlayIntervals?, normalized: Bool) -> String {
         guard let attack, let play, period != .warmup else { return goal }
-        if normalized { return up ? "gegnerisches Tor · Angriff ↑" + (period == .play ? " (beide Halbzeiten)" : "") : "eigenes Tor" }
+        if normalized { return up ? String(localized: "gegnerisches Tor · Angriff ↑") + (period == .play ? String(localized: " (beide Halbzeiten)") : "") : String(localized: "eigenes Tor") }
         let firstHalfUp = attack == .towardB
         let note: String? = switch period {
-        case .firstHalf: up == firstHalfUp ? "Angriff" : nil
-        case .secondHalf: up != firstHalfUp ? "Angriff" : nil
-        case .play, .warmup: up == firstHalfUp ? "Angriff 1. HZ" : play.secondHalf != nil ? "Angriff 2. HZ" : nil
+        case .firstHalf: up == firstHalfUp ? String(localized: "Angriff") : nil
+        case .secondHalf: up != firstHalfUp ? String(localized: "Angriff") : nil
+        case .play, .warmup: up == firstHalfUp ? String(localized: "Angriff 1. HZ") : play.secondHalf != nil ? String(localized: "Angriff 2. HZ") : nil
         }
         return note.map { "\(goal) · \($0) \(up ? "↑" : "↓")" } ?? goal
     }
@@ -332,7 +332,7 @@ struct RouteHeatmapSection: View {
     @ViewBuilder
     private func pitchRows(pitch: Pitch?, attack: AttackDirection?, play: PlayIntervals?) -> some View {
         LabeledContent("Spielfeld") {
-            Button(pitch.map { $0.name } ?? "festlegen") { picking = true }
+            Button(pitch.map { $0.name } ?? String(localized: "festlegen")) { picking = true }
                 .buttonStyle(.borderless)
         }
         if let pitch, play?.firstHalf != nil {
@@ -340,13 +340,13 @@ struct RouteHeatmapSection: View {
                 get: { attack },
                 set: { PitchStore.shared.assign(session.id, to: pitch.id, attack: $0) }
             )) {
-                Text("unbekannt").tag(AttackDirection?.none)
+                Text(String(localized: "unbekannt")).tag(AttackDirection?.none)
                 Text("Richtung Tor B").tag(AttackDirection?.some(.towardB))
                 Text("Richtung Tor A").tag(AttackDirection?.some(.towardA))
             }
             // Der Platz-Vorschlag gilt erst nach einem bewussten Tipp – die Seitenwahl ist jedes Spiel neu.
             if attack == nil, let suggestion = pitch.attack {
-                Button("Vorschlag übernehmen: Richtung \(suggestion == .towardB ? "Tor B" : "Tor A")") {
+                Button("Vorschlag übernehmen: Richtung \(suggestion == .towardB ? String(localized: "Tor B") : String(localized: "Tor A"))") {
                     PitchStore.shared.assign(session.id, to: pitch.id, attack: suggestion)
                 }
                 .buttonStyle(.borderless)
@@ -373,11 +373,16 @@ struct RouteHeatmapSection: View {
         if !quality.issues.isEmpty {
             Text(quality.issues.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
         }
-        LabeledContent("Gültige GPS-Punkte", value: "\(quality.validPoints)" + (quality.coverage.map { " · \(Self.percent($0)) der Zeit" } ?? ""))
-        LabeledContent("Genauigkeit laut Uhr", value: quality.medianAccuracy.map { "~\(Int($0.rounded())) m (Median)" } ?? "–")
+        // Technische Zahlen eingeklappt (Phase 12.11) – die Note oben reicht für den ersten Blick.
+        DisclosureGroup("GPS-Details") {
+            LabeledContent("Gültige GPS-Punkte", value: quality.coverage.map { "\(quality.validPoints) · \(Self.percent($0))" } ?? "\(quality.validPoints)")
+            LabeledContent("Genauigkeit laut Uhr", value: quality.medianAccuracy.map { String(localized: "~\(Int($0.rounded())) m") } ?? "–")
+            if let onPitchShare {
+                LabeledContent("Im Platzrahmen (±5 m)", value: Self.percent(onPitchShare))
+            }
+        }
         // Kein Teil der GPS-Note: Bank oder Aufwärmen neben dem Platz sind kein GPS-Fehler.
         if let onPitchShare {
-            LabeledContent("Im Platzrahmen (±5 m)", value: "\(Self.percent(onPitchShare)) der GPS-Zeit")
             if onPitchShare < 0.5, period != .warmup {
                 Text("Bank oder Aufwärmen neben dem Platz? Sonst Spielfeld oder Kalibrierung prüfen.")
                     .font(.caption)
@@ -386,20 +391,13 @@ struct RouteHeatmapSection: View {
         }
     }
 
-    private static func percent(_ share: Double) -> String { "\(Int((share * 100).rounded())) %" }
+    private static func percent(_ share: Double) -> String { String(localized: "\(Int((share * 100).rounded())) %") }
 
     private func footer(play: PlayIntervals?, hasPitch: Bool) -> String {
-        var parts = ["Räumlicher Trend aus 1-Hz-GPS (meist ±3–10 m, 4 m geglättet) – keine exakte Position und keine taktische Bewertung.",
-                     "Pausen zählen nie."]
-        if play != nil {
-            parts.append("„Spiel“ = beide Halbzeiten ohne Aufwärmen, Halbzeitpause und Zeit nach dem Abpfiff. Bankzeiten lassen sich aus den Daten nicht ableiten.")
-        } else if session.kind.isMatch {
-            parts.append("Ohne Anpfiff-Zeitpunkt: ganze Aufzeichnung inkl. Aufwärmen.")
-        }
-        if hasPitch {
-            parts.append("Punkte bis 5 m außerhalb der Linien zählen am Rand, weiter draußen nicht. Tor A/B wie beim Anlegen des Spielfelds (B oben).")
-        }
-        return parts.joined(separator: " ")
+        // Kurz (Phase 12.11) – Genauigkeit, Glättung und Randregel stehen im ⓘ der GPS-Qualität.
+        if play != nil { return String(localized: "Räumlicher Trend aus GPS – keine exakte Position, keine taktische Bewertung. „Spiel“ = beide Halbzeiten.") }
+        if session.kind.isMatch { return String(localized: "Räumlicher Trend aus GPS – ohne Anpfiff-Zeitpunkt die ganze Aufzeichnung.") }
+        return String(localized: "Räumlicher Trend aus GPS – keine exakte Position, keine taktische Bewertung.")
     }
 
     /// Bereits erkannte Sprints des gewählten Zeitraums (E61) – aus dem Sprintbericht, nie neu erkannt.
@@ -415,19 +413,19 @@ struct RouteHeatmapSection: View {
     @ViewBuilder
     private func sprintChips(_ tracks: [SprintTrack], efforts: [SprintEffort]) -> some View {
         if tracks.isEmpty {
-            EmptyHint(icon: "bolt.slash", title: "Keine Sprints in diesem Zeitraum",
-                      message: "Gezeigt werden nur bereits erkannte Sprints – keine werden ergänzt.")
+            EmptyHint(icon: "bolt.slash", title: String(localized: "Keine Sprints in diesem Zeitraum"),
+                      message: String(localized: "Gezeigt werden nur bereits erkannte Sprints – keine werden ergänzt."))
         } else {
             let fastest = SprintTrack.fastest(tracks)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Spacing.xs) {
-                    FilterChip(title: "Alle", isSelected: selected == nil) { selected = nil }
+                    FilterChip(title: String(localized: "Alle"), isSelected: selected == nil) { selected = nil }
                     ForEach(tracks, id: \.number) { track in
                         FilterChip(title: track.number == fastest ? "\(track.number) ⚡︎" : "\(track.number)", isSelected: selected == track.number) {
                             selected = selected == track.number ? nil : track.number
                         }
-                        .accessibilityLabel(track.summary + (track.number == fastest ? ", schnellster" : "")
-                                            + (track.isDrawable ? "" : ", Strecke nicht verfügbar"))
+                        .accessibilityLabel(track.summary + (track.number == fastest ? String(localized: ", schnellster") : "")
+                                            + (track.isDrawable ? "" : String(localized: ", Strecke nicht verfügbar")))
                     }
                 }
             }
@@ -439,11 +437,8 @@ struct RouteHeatmapSection: View {
                         replaying = ReplayRequest(efforts: efforts, focus: shown.number)
                     }
                 }
-            } else {
-                Text("\(tracks.count) \(tracks.count == 1 ? "Sprint" : "Sprints") · ⚡︎ = schnellster · Ring = Start, Pfeil = Richtung und Ende")
-                    .font(.ppFootnote.monospacedDigit())
-                    .foregroundStyle(Palette.textSecondary)
             }
+            SprintLegend()
         }
     }
 
@@ -485,8 +480,8 @@ struct ZoneBreakdown: View {
                         column(Self.short(lane), percent: zones.lanePercents[lane.rawValue])
                     }
                 }
-                Text((oriented ? "Links/rechts aus Sicht der eigenen Angriffsrichtung." : "Links/rechts mit Blick auf Tor B.")
-                     + " Korridore auf 10 % gerundet (ein Halbraum ist nur ~11 m breit).")
+                Text((oriented ? String(localized: "Links/rechts aus Sicht der eigenen Angriffsrichtung.") : String(localized: "Links/rechts mit Blick auf Tor B."))
+                     + String(localized: " Korridore auf 10 % gerundet (ein Halbraum ist nur ~11 m breit)."))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -533,11 +528,11 @@ struct ZoneBreakdown: View {
 
     static func short(_ lane: FieldZones.Lane) -> String {
         switch lane {
-        case .left: "Flügel L"
-        case .leftHalfSpace: "Halbraum L"
-        case .center: "Mitte"
-        case .rightHalfSpace: "Halbraum R"
-        case .right: "Flügel R"
+        case .left: String(localized: "Flügel L")
+        case .leftHalfSpace: String(localized: "Halbraum L")
+        case .center: String(localized: "Mitte")
+        case .rightHalfSpace: String(localized: "Halbraum R")
+        case .right: String(localized: "Flügel R")
         }
     }
 }
@@ -568,14 +563,14 @@ struct HeatmapLegend: View {
     var body: some View {
         VStack(spacing: 3) {
             HStack(spacing: 6) {
-                Text("wenig")
+                Text(String(localized: "wenig"))
                 LinearGradient(colors: [0.05, 0.3, 0.55, 0.8, 1].map(HeatmapCanvas.color), startPoint: .leading, endPoint: .trailing)
                     .frame(height: 6)
                     .clipShape(.capsule)
-                Text("viel")
+                Text(String(localized: "viel"))
             }
             Text("hell = länger dort (relativ zu dieser Ansicht) · \(minutes) min auf dem Platz erfasst"
-                 + (showsCenter ? " · ◎ Schwerpunkt (Mittelwert – kann zwischen zwei Bereichen liegen)" : ""))
+                 + (showsCenter ? String(localized: " · ◎ Schwerpunkt (Mittelwert – kann zwischen zwei Bereichen liegen)") : ""))
                 .multilineTextAlignment(.center)
         }
         .font(.caption2)
@@ -670,9 +665,9 @@ struct HeatmapCanvas: View {
         .aspectRatio(pitch.width / pitch.length, contentMode: .fit)
         .clipShape(.rect(cornerRadius: 6))
         .accessibilityLabel(sprints.isEmpty || showsHeat
-            ? "Heatmap: relative Aufenthaltsdichte auf dem Spielfeld \(pitch.name)"
-            : "\(sprints.count) \(sprints.count == 1 ? "Sprint" : "Sprints") auf dem Spielfeld eingezeichnet"
-                + (sprints.first { $0.number == selected }.map { ", ausgewählt: \($0.summary)" } ?? ""))
+            ? String(localized: "Heatmap: relative Aufenthaltsdichte auf dem Spielfeld \(pitch.name)")
+            : String(localized: "\(sprints.count) \(sprints.count == 1 ? String(localized: "Sprint") : String(localized: "Sprints")) auf dem Spielfeld eingezeichnet")
+                + (sprints.first { $0.number == selected }.map { String(localized: ", ausgewählt: \($0.summary)") } ?? ""))
     }
 
     /// Sprintstrecken (E61): nur die GPS-Punkte im Zeitfenster des Sprints, nicht geklemmt – außerhalb schneidet der Rand.
@@ -774,7 +769,7 @@ struct HalfComparisonSection: View {
                     } else if let comparison {
                         halves(comparison, pitch: pitch)
                     } else {
-                        LoadingState(text: "Berechne Halbzeitvergleich …")
+                        LoadingState(text: String(localized: "Berechne Halbzeitvergleich …"))
                     }
                 }
                 .task(id: Key(pitch: pitch, attack: attack)) {
@@ -794,8 +789,8 @@ struct HalfComparisonSection: View {
 
     private func halves(_ comparison: HalfComparison, pitch: Pitch) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            half("1. HZ", comparison.first, pitch: pitch)
-            half("2. HZ", comparison.second, pitch: pitch)
+            half(String(localized: "1. HZ"), comparison.first, pitch: pitch)
+            half(String(localized: "2. HZ"), comparison.second, pitch: pitch)
         }
         .padding(.vertical, 4)
     }
@@ -826,7 +821,7 @@ struct HalfComparisonSection: View {
                 ZoneTable.Row(title: lane.title, values: sides.map { Self.cell($0.zones.lanePercents[lane.rawValue], $0) }, dividerBefore: index == 0)
             }
         }
-        return ZoneTable(columns: ["1. HZ", "2. HZ", "Gesamt"], rows: rows)
+        return ZoneTable(columns: [String(localized: "1. HZ"), String(localized: "2. HZ"), String(localized: "Gesamt")], rows: rows)
     }
 
     private static func cell(_ percent: Int, _ side: HalfComparison.Side) -> String {

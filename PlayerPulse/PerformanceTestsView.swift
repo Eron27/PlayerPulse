@@ -41,15 +41,15 @@ struct PerformanceTestsView: View {
             Section {
                 VStack(alignment: .leading, spacing: Spacing.s) {
                     if let latest = summary.latest, let result = latest.test.result {
-                        MetricHeader(value: latest.test.type.format(result), title: "Letzter Test · \(latest.test.type.title)",
+                        MetricHeader(value: latest.test.type.format(result), title: String(localized: "Letzter Test · \(latest.test.type.title)"),
                                      subtitle: "\(latest.test.date.formatted(date: .abbreviated, time: .omitted)) · \(latest.test.date.formatted(.relative(presentation: .named)))")
                         ChipRow {
                             if let change = latest.series.previous { ChangeChip(type: latest.test.type, change: change) }
-                            StatusChip(title: "\(summary.withData.count) von \(PerformanceTestType.allCases.count) Testreihen mit Daten", symbol: "list.bullet")
+                            StatusChip(title: String(localized: "\(summary.withData.count) von \(PerformanceTestType.allCases.count) Testreihen mit Daten"), symbol: "list.bullet")
                         }
                     } else {
-                        EmptyHint(.noData, title: "Noch kein Leistungstest",
-                                  message: "30-m-Sprint, Submax-Lauf oder Yo-Yo-Test – standardisiert gemessen, nur mit dir selbst verglichen.")
+                        EmptyHint(.noData, title: String(localized: "Noch kein Leistungstest"),
+                                  message: String(localized: "30-m-Sprint, Submax-Lauf oder Yo-Yo-Test – standardisiert gemessen, nur mit dir selbst verglichen."))
                     }
                     // Erfassen sichtbar oben statt unter langen Inhalten.
                     newTestMenu
@@ -79,16 +79,14 @@ struct PerformanceTestsView: View {
                             // Ein Symbol, ein Titel, ein Satz – kein zweites Leer-Symbol.
                             VStack(alignment: .leading, spacing: 2) {
                                 Label(type.title, systemImage: type.symbol).font(.ppTitle)
-                                Text(store.tests(type).isEmpty ? "Noch kein Test – Protokoll und Erklärung ansehen" : "Noch kein vollständiger Test")
+                                Text(store.tests(type).isEmpty ? String(localized: "Noch kein Test – Protokoll und Erklärung ansehen") : String(localized: "Noch kein vollständiger Test"))
                                     .font(.ppFootnote)
                                     .foregroundStyle(Palette.textSecondary)
                             }
                         }
                     }
                 } header: {
-                    Text(summary.withData.isEmpty ? "Tests" : "Weitere Tests")
-                } footer: {
-                    Text(ScoreExplanation.disclaimer)
+                    Text(summary.withData.isEmpty ? String(localized: "Tests") : String(localized: "Weitere Tests"))
                 }
             }
         }
@@ -107,7 +105,7 @@ struct PerformanceTestsView: View {
     private var newTestMenu: some View {
         Menu {
             ForEach(PerformanceTestType.allCases) { type in
-                Button(type == .submaxRun ? "Submax-Lauf manuell eintragen" : "\(type.title) eintragen", systemImage: type.symbol) {
+                Button(type == .submaxRun ? String(localized: "Submax-Lauf manuell eintragen") : "\(type.title) eintragen", systemImage: type.symbol) {
                     newTest = type
                 }
             }
@@ -127,7 +125,7 @@ private struct TestSummaryRow: View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             Label(type.title, systemImage: type.symbol).font(.ppTitle)
             if let current = series.first, let latest = current.latest, let result = latest.result {
-                MetricHeader(value: type.format(result), title: "Letzter Test",
+                MetricHeader(value: type.format(result), title: String(localized: "Letzter Test"),
                              subtitle: "\(latest.date.formatted(date: .abbreviated, time: .omitted)) · \(latest.date.formatted(.relative(presentation: .named)))")
                 ChipRow {
                     if let change = current.previous { ChangeChip(type: type, change: change) }
@@ -135,7 +133,7 @@ private struct TestSummaryRow: View {
                 }
                 StatRow {
                     Stat(label: type.bestTitle, value: current.best?.result.map(type.format) ?? "–")
-                    Stat(label: "Gültige Tests", value: "\(current.tests.count)")
+                    Stat(label: String(localized: "Gültige Tests"), value: "\(current.tests.count)")
                 }
                 if let conditions = TestConditions.summary(latest) {
                     Label(conditions, systemImage: "cloud.sun").font(.ppFootnote).foregroundStyle(Palette.textSecondary)
@@ -167,7 +165,7 @@ private struct SeriesChip: View {
     let series: TestSeries
 
     var body: some View {
-        StatusChip(title: "\(series.method.title) · Protokoll v\(series.protocolVersion)", symbol: "ruler")
+        StatusChip(title: String(localized: "\(series.method.title) · Protokoll v\(series.protocolVersion)"), symbol: "ruler")
     }
 }
 
@@ -175,7 +173,7 @@ private struct SeriesChip: View {
 enum TestConditions {
     static func summary(_ test: PerformanceTest) -> String? {
         let parts = [test.surface?.title, test.wind?.title, test.temperature.map { "\($0) °C" },
-                     test.rested.map { $0 ? "ausgeruht" : "nicht ausgeruht" }].compactMap { $0 }
+                     test.rested.map { $0 ? String(localized: "ausgeruht") : String(localized: "nicht ausgeruht") }].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
@@ -214,8 +212,8 @@ struct TestTypeView: View {
         List {
             if all.isEmpty {
                 Section {
-                    EmptyHint(icon: type.symbol, title: "Noch kein \(type.title)",
-                              message: "Protokoll und Erklärung stehen unten. Eingetragen wird oben über „+“.")
+                    EmptyHint(icon: type.symbol, title: String(localized: "Noch kein \(type.title)"),
+                              message: String(localized: "Protokoll und Erklärung stehen unten. Eingetragen wird oben über „+“."))
                 }
             }
             ForEach(TestSeries.make(all)) { series in
@@ -273,7 +271,7 @@ private struct SeriesStats: View {
         let type = series.type
         if let latest = series.latest, let result = latest.result {
             VStack(alignment: .leading, spacing: 10) {
-                MetricHeader(value: type.format(result), title: "Letzter Test",
+                MetricHeader(value: type.format(result), title: String(localized: "Letzter Test"),
                              subtitle: "\(latest.date.formatted(date: .abbreviated, time: .omitted)) · \(latest.date.formatted(.relative(presentation: .named)))")
                 ChipRow {
                     QualityLabel(quality: latest.quality)
@@ -288,13 +286,13 @@ private struct SeriesStats: View {
                 LabeledContent("Ø über 30 m", value: Format.kmh(speed) + " km/h")
             }
             if let drop = latest.validRecoveryDrop {
-                LabeledContent("HF-Erholung", value: "\(Int(drop.rounded())) bpm")
+                LabeledContent("HF-Erholung", value: String(localized: "\(Int(drop.rounded())) bpm"))
             }
         }
         if let best = series.best, let value = best.result {
             LabeledContent(type.bestTitle, value: "\(type.format(value)) · \(best.date.formatted(date: .abbreviated, time: .omitted))")
         }
-        ForEach([(30, "Seit ~30 Tagen"), (90, "Seit ~90 Tagen")], id: \.0) { days, title in
+        ForEach([(30, String(localized: "Seit ~30 Tagen")), (90, String(localized: "Seit ~90 Tagen"))], id: \.0) { days, title in
             LabeledContent(title) {
                 if let change = series.change(days: days) {
                     ChangeLabel(type: type, change: change)
@@ -318,13 +316,13 @@ private struct SeriesChart: View {
 
     var body: some View {
         Chart(series.tests.filter { $0.result != nil }) { test in
-            LineMark(x: .value("Datum", test.date), y: .value(series.type.resultTitle, test.result ?? 0))
+            LineMark(x: .value(String(localized: "Datum"), test.date), y: .value(series.type.resultTitle, test.result ?? 0))
                 .foregroundStyle(MetricKind.performance.color)
-            PointMark(x: .value("Datum", test.date), y: .value(series.type.resultTitle, test.result ?? 0))
+            PointMark(x: .value(String(localized: "Datum"), test.date), y: .value(series.type.resultTitle, test.result ?? 0))
                 .foregroundStyle(MetricKind.performance.color)
         }
         .chartYScale(domain: .automatic(includesZero: false, reversed: series.type == .sprint30))
-        .chartContainer(.regular, label: "Verlauf \(series.type.title), \(series.title)")
+        .chartContainer(.regular, label: String(localized: "Verlauf \(series.type.title), \(series.title)"))
     }
 }
 
@@ -338,7 +336,7 @@ private struct TestRow: View {
                 Spacer()
                 Text(test.date.formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(.secondary)
             }
-            Text(test.incompleteReason.map { "Nicht im Vergleich: \($0)" } ?? "\(test.method.title) · \(test.quality.level.title)")
+            Text(test.incompleteReason.map { String(localized: "Nicht im Vergleich: \($0)") } ?? "\(test.method.title) · \(test.quality.level.title)")
                 .font(.caption)
                 .foregroundStyle(test.isComparable ? Palette.textSecondary : StatusLevel.moderate.color)
             if let conditions = TestConditions.summary(test) {
@@ -373,7 +371,7 @@ struct TestDetailView: View {
                         ForEach(Array(test.attempts.enumerated()), id: \.offset) { index, time in
                             LabeledContent("Versuch \(index + 1)",
                                            value: time.formatted(.number.precision(.fractionLength(2))) + " s"
-                                               + (PerformanceTest.attemptRange.contains(time) ? "" : " – nicht gewertet"))
+                                               + (PerformanceTest.attemptRange.contains(time) ? "" : String(localized: " – nicht gewertet")))
                         }
                         if let typical = test.typicalAttempt {
                             LabeledContent("Typischer Versuch (Median)", value: type.format(typical))
@@ -382,7 +380,7 @@ struct TestDetailView: View {
                             LabeledContent("Ø über 30 m", value: Format.kmh(speed) + " km/h")
                         }
                     case .submaxRun:
-                        LabeledContent("HF-Erholung (60 s)", value: test.validRecoveryDrop.map { "\(Int($0.rounded())) bpm" } ?? "–")
+                        LabeledContent("HF-Erholung (60 s)", value: test.validRecoveryDrop.map { String(localized: "\(Int($0.rounded())) bpm") } ?? "–")
                     case .yoyoIR1, .yoyoIR2:
                         if let level = test.level, !level.isEmpty { LabeledContent("Stufe", value: level) }
                     }
@@ -405,11 +403,11 @@ struct TestDetailView: View {
                         }
                         // HF-Erholung schwankt stark (typischer Fehler ~25 %): nur nebeneinander, ohne Bewertung.
                         if type == .submaxRun, let now = test.validRecoveryDrop, let old = previous.validRecoveryDrop {
-                            LabeledContent("HF-Erholung", value: "\(Int(now.rounded())) statt \(Int(old.rounded())) bpm · schwankt stark")
+                            LabeledContent("HF-Erholung", value: String(localized: "\(Int(now.rounded())) statt \(Int(old.rounded())) bpm · schwankt stark"))
                         }
                     }
                     if let best = series?.best, let value = best.result {
-                        LabeledContent(type.bestTitle, value: best.id == test.id ? "dieser Test" : "\(type.format(value)) · \(best.date.formatted(date: .abbreviated, time: .omitted))")
+                        LabeledContent(type.bestTitle, value: best.id == test.id ? String(localized: "dieser Test") : "\(type.format(value)) · \(best.date.formatted(date: .abbreviated, time: .omitted))")
                     }
                     ForEach(earlier.suffix(5).reversed()) { old in
                         LabeledContent(old.date.formatted(date: .abbreviated, time: .omitted), value: old.result.map(type.format) ?? "–")
@@ -430,14 +428,14 @@ struct TestDetailView: View {
                         if let surface = test.surface { LabeledContent("Untergrund", value: surface.title) }
                         if let wind = test.wind { LabeledContent("Wind", value: wind.title) }
                         if let temperature = test.temperature { LabeledContent("Temperatur", value: "\(temperature) °C") }
-                        if let rested = test.rested { LabeledContent("Ausgeruht", value: rested ? "ja" : "nein") }
+                        if let rested = test.rested { LabeledContent("Ausgeruht", value: rested ? String(localized: "ja") : String(localized: "nein")) }
                         if let note = test.note, !note.isEmpty { Text(note).font(.ppSecondary) }
                     }
                 }
                 // 5. Messmethode und Qualität
                 Section("Messmethode") {
                     LabeledContent("Protokoll", value: "v\(test.protocolVersion)")
-                    LabeledContent("Messung", value: test.method.title + (test.method.isAutomatic ? " · automatisch" : " · manuell eingetragen"))
+                    LabeledContent("Messung", value: test.method.title + (test.method.isAutomatic ? String(localized: " · automatisch") : String(localized: " · manuell eingetragen")))
                     QualityLabel(quality: test.quality)
                     ForEach(test.quality.reasons, id: \.self) { Text($0).font(.ppFootnote) }
                 }
@@ -460,10 +458,10 @@ struct TestDetailView: View {
                     dismiss()
                 }
             } message: {
-                Text(test.method.isAutomatic ? "Das Workout bleibt in Apple Health; der Test wird nicht erneut übernommen." : "Das lässt sich nicht rückgängig machen.")
+                Text(test.method.isAutomatic ? String(localized: "Das Workout bleibt in Apple Health; der Test wird nicht erneut übernommen.") : String(localized: "Das lässt sich nicht rückgängig machen."))
             }
         } else {
-            EmptyHint(.noData, title: "Test gelöscht", message: "Dieser Test existiert nicht mehr.").padding()
+            EmptyHint(.noData, title: String(localized: "Test gelöscht"), message: String(localized: "Dieser Test existiert nicht mehr.")).padding()
         }
     }
 }
@@ -568,7 +566,7 @@ struct TestForm: View {
                     TextField("Belastungs-HF (Ø letzte 60 s, bpm)", text: $exerciseHR).keyboardType(.numberPad).disabled(automatic)
                     TextField("HF-Erholung nach 60 s (bpm, optional)", text: $recoveryDrop).keyboardType(.numberPad).disabled(automatic)
                 } footer: {
-                    Text(automatic ? "Von der Watch gemessen – nicht änderbar." : "Eigene Messung (z. B. Brustgurt) – als „manuell erfasst“ eigene Reihe.")
+                    Text(automatic ? String(localized: "Von der Watch gemessen – nicht änderbar.") : String(localized: "Eigene Messung (z. B. Brustgurt) – als „manuell erfasst“ eigene Reihe."))
                 }
             case .yoyoIR1, .yoyoIR2:
                 Section {

@@ -66,7 +66,7 @@ struct DesignTokenSemanticsTests {
     }
 
     /// Messgrößen untereinander verschieden und keine ist eine Statusfarbe – außer Belastung = Marke (bewusst, E50).
-    /// Phase 12.3: Performance hat eine eigene Farbe, nicht Status „gut“ und nicht Bereitschaft (Erholung).
+    /// Phase 12.3: Performance hat eine eigene Farbe, nicht Status „gut“ und nicht Tagesform (Erholung).
     @Test func metricColorsAreDistinctAndNotStatus() {
         let metrics = MetricKind.allCases.map(\.pair)
         #expect(Set(metrics.map(\.dark)).count == MetricKind.allCases.count)

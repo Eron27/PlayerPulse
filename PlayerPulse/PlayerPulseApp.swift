@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, WCSessionDelegate {
             return
         }
         let (what, changed) = Thread.isMainThread ? save() : DispatchQueue.main.sync(execute: save)
-        Log.sync.info("Empfangen: \(what, privacy: .public)\(changed ? "" : " (unverändert)", privacy: .public)")
+        Log.sync.info("Empfangen: \(what, privacy: .public)\(changed ? "" : String(localized: " (unverändert)"), privacy: .public)")
     }
 
     /// Sensor-Prototyp (E41): Messdatei der Watch in den Gerätetest-Ordner – synchron, danach löscht WatchConnectivity sie.

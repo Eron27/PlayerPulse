@@ -7,12 +7,12 @@ nonisolated enum SessionTag: String, Codable, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .technique: "Technik"
-        case .tactics: "Taktik"
-        case .endurance: "Ausdauer"
-        case .recovery: "Regeneration"
-        case .individual: "Individuell"
-        case .team: "Mannschaftstraining"
+        case .technique: String(localized: "Technik")
+        case .tactics: String(localized: "Taktik")
+        case .endurance: String(localized: "Ausdauer")
+        case .recovery: String(localized: "Regeneration")
+        case .individual: String(localized: "Individuell")
+        case .team: String(localized: "Mannschaftstraining")
         }
     }
 }
@@ -21,7 +21,7 @@ nonisolated enum SessionTag: String, Codable, CaseIterable, Sendable {
 /// Schlüssel = `ActivitySession.id`. RPE steht weiter im FeedbackStore, Spieldaten im MatchRecord, der Platz im PitchStore.
 nonisolated struct SessionNote: Codable, Equatable, Sendable {
     /// Korrektur der Art – nur zwischen Mannschaftstraining und Individuell: Das ändert nur die Aufteilung der Belastung,
-    /// nicht Spiel-Logik, Sprints oder Bereitschaft (E43). Spiele korrigiert man über die Spieldaten.
+    /// nicht Spiel-Logik, Sprints oder Tagesform (E43). Spiele korrigiert man über die Spieldaten.
     enum Kind: String, Codable, CaseIterable, Sendable {
         case teamTraining, individual
 
@@ -217,7 +217,7 @@ struct SessionEditForm: View {
                     Section {
                         Picker("Platz", selection: $pitchID) {
                             Text("–").tag(UUID?.none)
-                            ForEach(PitchStore.shared.pitches) { Text($0.name.isEmpty ? "Spielfeld" : $0.name).tag(UUID?.some($0.id)) }
+                            ForEach(PitchStore.shared.pitches) { Text($0.name.isEmpty ? String(localized: "Spielfeld") : $0.name).tag(UUID?.some($0.id)) }
                         }
                     } footer: {
                         Text("Neue Spielfelder legst du in der Heatmap der Einheit an.")
@@ -246,6 +246,8 @@ struct SessionEditForm: View {
     }
 
     private func save() {
+        // Kurze Bestätigung beim Speichern (Phase 12.11) – der Moment, in dem etwas festgehalten wird.
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
         SessionNoteStore.shared.save(note)
         if session.kind.isFootball, rpe != session.rating?.rpe {
             if let rpe {
@@ -299,7 +301,7 @@ struct SessionEditForm: View {
         }
     }
 
-    private static let anchors = [1: "sehr leicht", 3: "moderat", 5: "schwer", 7: "sehr schwer", 10: "maximal"]
+    private static let anchors = [1: String(localized: "sehr leicht"), 3: String(localized: "moderat"), 5: String(localized: "schwer"), 7: String(localized: "sehr schwer"), 10: String(localized: "maximal")]
 
     static func rpeTitle(_ value: Int) -> String {
         anchors[value].map { "\(value) – \($0)" } ?? "\(value)"

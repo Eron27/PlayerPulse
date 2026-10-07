@@ -328,7 +328,7 @@ struct HealthHistoryTests {
         #expect(merged(matches: [match(day(1, 15), sessionMinutes: 100)], history: [watch]).count == 2)
     }
 
-    // MARK: Ausschnitt für die Bereitschaft
+    // MARK: Ausschnitt für die Tagesform
 
     private func long() -> HealthHistory {
         let workouts = (0..<400).reversed().filter { !$0.isMultiple(of: 4) }.map { workout(day($0, 18), minutes: Double(40 + $0 % 50)) }
@@ -350,7 +350,7 @@ struct HealthHistoryTests {
         #expect(recent.workouts == full.workouts)
     }
 
-    /// Die Bereitschaft ist mit dem Ausschnitt dieselbe wie mit der kompletten Historie – auch für die 7 Trend-Tage,
+    /// Die Tagesform ist mit dem Ausschnitt dieselbe wie mit der kompletten Historie – auch für die 7 Trend-Tage,
     /// die das Dashboard mit demselben (heute geschnittenen) Ausschnitt rechnet.
     @Test func recentGivesSameReadiness() {
         let full = long()

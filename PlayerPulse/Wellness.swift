@@ -8,43 +8,43 @@ nonisolated enum WellnessItem: String, CaseIterable, Codable {
 
     var title: String {
         switch self {
-        case .fatigue: "Müdigkeit"
-        case .sleepQuality: "Schlafqualität"
-        case .soreness: "Muskelkater"
-        case .stress: "Stress"
-        case .mood: "Stimmung"
+        case .fatigue: String(localized: "Müdigkeit")
+        case .sleepQuality: String(localized: "Schlafqualität")
+        case .soreness: String(localized: "Muskelkater")
+        case .stress: String(localized: "Stress")
+        case .mood: String(localized: "Stimmung")
         }
     }
 
     /// Bedeutung von 1.
     var lowAnchor: String {
         switch self {
-        case .fatigue: "sehr müde"
-        case .sleepQuality: "sehr schlecht"
-        case .soreness: "stark"
-        case .stress: "sehr gestresst"
-        case .mood: "sehr schlecht"
+        case .fatigue: String(localized: "sehr müde")
+        case .sleepQuality: String(localized: "sehr schlecht")
+        case .soreness: String(localized: "stark")
+        case .stress: String(localized: "sehr gestresst")
+        case .mood: String(localized: "sehr schlecht")
         }
     }
 
     /// Bedeutung von 5.
     var highAnchor: String {
         switch self {
-        case .fatigue: "ausgeruht"
-        case .sleepQuality: "sehr gut"
-        case .soreness: "keiner"
-        case .stress: "entspannt"
-        case .mood: "sehr gut"
+        case .fatigue: String(localized: "ausgeruht")
+        case .sleepQuality: String(localized: "sehr gut")
+        case .soreness: String(localized: "keiner")
+        case .stress: String(localized: "entspannt")
+        case .mood: String(localized: "sehr gut")
         }
     }
 
     var lowHint: String {
         switch self {
-        case .fatigue: "Müdigkeit erhöht"
-        case .sleepQuality: "Schlafqualität niedrig"
-        case .soreness: "Muskelkater erhöht"
-        case .stress: "Stress erhöht"
-        case .mood: "Stimmung niedrig"
+        case .fatigue: String(localized: "Müdigkeit erhöht")
+        case .sleepQuality: String(localized: "Schlafqualität niedrig")
+        case .soreness: String(localized: "Muskelkater erhöht")
+        case .stress: String(localized: "Stress erhöht")
+        case .mood: String(localized: "Stimmung niedrig")
         }
     }
 }

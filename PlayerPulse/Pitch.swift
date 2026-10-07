@@ -47,7 +47,7 @@ nonisolated struct Pitch: Codable, Hashable, Identifiable, Sendable {
         pitch.bearing = bearing.truncatingRemainder(dividingBy: 360) + (bearing < 0 ? 360 : 0)
         if pitch.bearing >= 360 { pitch.bearing = 0 }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        pitch.name = trimmed.isEmpty ? "Spielfeld" : trimmed
+        pitch.name = trimmed.isEmpty ? String(localized: "Spielfeld") : trimmed
         pitch.place = place?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         return pitch
     }

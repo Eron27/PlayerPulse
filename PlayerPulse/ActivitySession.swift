@@ -11,9 +11,9 @@ nonisolated struct ActivitySession: Identifiable, Equatable {
         var title: String {
             switch self {
             case .playerPulse: "PlayerPulse"
-            case .appleWatch: "Apple Watch"
-            case .otherApp: "andere App"
-            case .manual: "manuell"
+            case .appleWatch: String(localized: "Apple Watch")
+            case .otherApp: String(localized: "andere App")
+            case .manual: String(localized: "manuell")
             }
         }
 
@@ -181,7 +181,7 @@ nonisolated extension ActivitySession {
         let match = match.sanitized
         self.init(
             id: match.id, source: .manual, kind: match.type == .friendly ? .friendly : .match, start: match.date,
-            duration: match.sessionMinutes.map { Double($0) * 60 }, title: "Spiel ohne Uhr", isIndoor: false,
+            duration: match.sessionMinutes.map { Double($0) * 60 }, title: String(localized: "Spiel ohne Uhr"), isIndoor: false,
             distance: nil, energy: nil, heartRate: nil, hasRoute: false,
             rating: match.rpe.map { Rating(rpe: $0, source: .phone) },
             football: FootballDetails(match), workoutID: nil, matchID: match.id

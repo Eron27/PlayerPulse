@@ -64,7 +64,7 @@ struct MotionPrototypeSection: View {
             ForEach(MotionPrototypeMode.allCases.filter { $0 != .off }, id: \.self) { mode in
                 let values = files.compactMap { $0.recording.mode == mode ? $0.recording.batteryPerHour : nil }
                 if !values.isEmpty {
-                    LabeledContent("\(mode.title): Akku", value: "Ø \(Self.decimal(values.reduce(0, +) / Double(values.count))) %/h aus \(values.count)")
+                    LabeledContent("\(mode.title): Akku", value: String(localized: "Ø \(Self.decimal(values.reduce(0, +) / Double(values.count))) %/h aus \(values.count)"))
                 }
             }
             ForEach(files, id: \.url) { file in
@@ -90,18 +90,18 @@ struct MotionPrototypeSection: View {
 
     private static func lines(_ recording: MotionRecording) -> [String] {
         var lines = [
-            "Dauer \(recording.duration.map { "\(Int($0 / 60)) min" } ?? "–") · Akku \(recording.batteryPerHour.map { decimal($0) + " %/h" } ?? "–") · CPU \(recording.cpuSeconds.map { "\(Int($0.rounded())) s" } ?? "–")",
-            "GPS-Sekunden \(Set(recording.speeds.map(\.second)).count) · HF-Werte \(recording.heartRates.count)",
+            String(localized: "Dauer \(recording.duration.map { String(localized: "\(Int($0 / 60)) min") } ?? "–") · Akku \(recording.batteryPerHour.map { decimal($0) + " %/h" } ?? "–") · CPU \(recording.cpuSeconds.map { String(localized: "\(Int($0.rounded())) s") } ?? "–")"),
+            String(localized: "GPS-Sekunden \(Set(recording.speeds.map(\.second)).count) · HF-Werte \(recording.heartRates.count)"),
         ]
         if let motion = recording.motion {
-            lines.append("Motion \(motion.effectiveRate.map { decimal($0) } ?? "–") von \(Int(motion.requestedRate)) Hz · \(motion.seconds.count) s · Lücken \(motion.gaps) (längste \(decimal(motion.longestGap)) s) · verworfen \(motion.outOfOrder + motion.invalid)")
+            lines.append(String(localized: "Motion \(motion.effectiveRate.map { decimal($0) } ?? "–") von \(Int(motion.requestedRate)) Hz · \(motion.seconds.count) s · Lücken \(motion.gaps) (längste \(decimal(motion.longestGap)) s) · verworfen \(motion.outOfOrder + motion.invalid)"))
             let minute = MotionComparison.correlation(MotionComparison.minutePairs(recording))
             let speed = MotionComparison.correlation(MotionComparison.pairs(recording, speedChange: false))
             let change = MotionComparison.correlation(MotionComparison.pairs(recording, speedChange: true))
-            lines.append("Ø |a| ↔ GPS-Tempo je Minute r = \(minute.map { decimal($0, digits: 2) } ?? "–") · je Sekunde r = \(speed.map { decimal($0, digits: 2) } ?? "–"), mit |Δ Tempo| r = \(change.map { decimal($0, digits: 2) } ?? "–")")
+            lines.append(String(localized: "Ø |a| ↔ GPS-Tempo je Minute r = \(minute.map { decimal($0, digits: 2) } ?? "–") · je Sekunde r = \(speed.map { decimal($0, digits: 2) } ?? "–"), mit |Δ Tempo| r = \(change.map { decimal($0, digits: 2) } ?? "–")"))
         }
         let available = recording.availability.filter(\.value).keys.sorted().joined(separator: ", ")
-        if !available.isEmpty { lines.append("Verfügbar: \(available)") }
+        if !available.isEmpty { lines.append(String(localized: "Verfügbar: \(available)")) }
         return lines
     }
 
@@ -161,17 +161,17 @@ struct SensorValidationView: View {
                 Section {
                     Chart {
                         ForEach(metricsA.minutes, id: \.minute) { minute in
-                            LineMark(x: .value("Minute", minute.minute), y: .value("g", minute.intensity), series: .value("Einheit", "A"))
-                                .foregroundStyle(by: .value("Einheit", "A"))
+                            LineMark(x: .value(String(localized: "Minute"), minute.minute), y: .value("g", minute.intensity), series: .value(String(localized: "Einheit"), "A"))
+                                .foregroundStyle(by: .value(String(localized: "Einheit"), "A"))
                         }
                         if let metricsB {
                             ForEach(metricsB.minutes, id: \.minute) { minute in
-                                LineMark(x: .value("Minute", minute.minute), y: .value("g", minute.intensity), series: .value("Einheit", "B"))
-                                    .foregroundStyle(by: .value("Einheit", "B"))
+                                LineMark(x: .value(String(localized: "Minute"), minute.minute), y: .value("g", minute.intensity), series: .value(String(localized: "Einheit"), "B"))
+                                    .foregroundStyle(by: .value(String(localized: "Einheit"), "B"))
                             }
                         }
                     }
-                    .chartContainer(.large, label: "Bewegungsintensität pro Minute, Einheit A und B")
+                    .chartContainer(.large, label: String(localized: "Bewegungsintensität pro Minute, Einheit A und B"))
                 } header: {
                     Text("Kandidat: Bewegungsintensität pro Minute")
                 } footer: {
@@ -201,6 +201,6 @@ struct SensorValidationView: View {
     }
 
     private static func title(_ recording: MotionRecording) -> String {
-        "\(recording.start.formatted(date: .abbreviated, time: .shortened)) · \(Int(((recording.duration ?? 0) / 60).rounded())) min"
+        String(localized: "\(recording.start.formatted(date: .abbreviated, time: .shortened)) · \(Int(((recording.duration ?? 0) / 60).rounded())) min")
     }
 }

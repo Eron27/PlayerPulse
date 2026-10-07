@@ -99,7 +99,7 @@ nonisolated enum StatusLevel: Sendable, CaseIterable {
 /// Messgrößen – Farben für Diagramme und Symbole einer Größe. KEINE Statusfarben: Eine korallene HF-Linie heißt nicht „schlecht“.
 nonisolated enum MetricKind: Sendable, CaseIterable {
     case load, heartRate, speed, recovery, wellness
-    /// Athletic Performance Index (Phase 12.3): eigene Rolle – Rosé, unverwechselbar mit Bereitschaft (Indigo), Status
+    /// Athletic Performance Index (Phase 12.3): eigene Rolle – Rosé, unverwechselbar mit Tagesform (Indigo), Status
     /// „gut“ (Smaragd), Belastung (Lime) und Herzfrequenz (Koralle).
     case performance
 
@@ -172,7 +172,7 @@ nonisolated enum TouchTarget {
 
 /// Textstufen – alle skalieren mit Dynamic Type (Textstile, keine Pixelgrößen). Zahlen gerundet und gleich breit.
 extension Font {
-    /// Hauptkennzahl einer Ansicht (Bereitschaft, Index, Belastung).
+    /// Hauptkennzahl einer Ansicht (Tagesform, Index, Belastung).
     static let ppHero = Font.system(.largeTitle, design: .rounded).weight(.bold).monospacedDigit()
     /// Kennzahl in einer Karte.
     static let ppMetric = Font.system(.title2, design: .rounded).weight(.semibold).monospacedDigit()

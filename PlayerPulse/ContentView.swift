@@ -77,20 +77,20 @@ struct DataContainer<Content: View>: View {
         if let error = store.errorMessage, health.history.isEmpty {
             // Phase 12.5: eigener Grund „Datenquelle nicht verfügbar“ – nicht „keine Daten“.
             CenteredEmptyState {
-                EmptyHint(.sourceUnavailable, title: "Apple Health nicht lesbar", message: UserMessage.health(error),
-                          action: ("Erneut versuchen", { Task { await store.observe() } }))
+                EmptyHint(.sourceUnavailable, title: String(localized: "Apple Health nicht lesbar"), message: UserMessage.health(error),
+                          action: (String(localized: "Erneut versuchen"), { Task { await store.observe() } }))
                 Link("Health-App öffnen", destination: URL(string: "x-apple-health://")!).frame(minHeight: TouchTarget.minimum)
             }
         } else {
             switch DataState.of(trainingsLoaded: store.isLoaded || store.errorMessage != nil, hasTrainings: !store.trainings.isEmpty, historyLoaded: health.isLoaded,
                                 hasHistory: !health.history.isEmpty, hasMatches: !MatchStore.shared.matches.isEmpty) {
             case .loading:
-                LoadingState(text: "Lade Apple-Health-Daten …")
+                LoadingState(text: String(localized: "Lade Apple-Health-Daten …"))
             case .empty:
                 // Apple verrät nicht, ob Lesen erlaubt ist – deshalb beide Möglichkeiten offen benennen.
                 CenteredEmptyState {
-                    EmptyHint(.noData, title: "Noch keine Daten – oder keine Freigabe",
-                              message: "PlayerPulse nutzt deine Apple-Health-Daten: Workouts, Schlaf, Ruhepuls, HRV. Starte ein Training mit „Fußball starten“ auf der Apple Watch – oder erlaube in der Health-App unter Profil › Apps › PlayerPulse den Lesezugriff.")
+                    EmptyHint(.noData, title: String(localized: "Noch keine Daten – oder keine Freigabe"),
+                              message: String(localized: "PlayerPulse nutzt deine Apple-Health-Daten: Workouts, Schlaf, Ruhepuls, HRV. Starte ein Training mit „Fußball starten“ auf der Apple Watch – oder erlaube in der Health-App unter Profil › Apps › PlayerPulse den Lesezugriff."))
                     Link("Health-App öffnen", destination: URL(string: "x-apple-health://")!).frame(minHeight: TouchTarget.minimum)
                 }
             case .ready:

@@ -45,6 +45,7 @@ struct WellnessSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Speichern") {
                         WellnessStore.shared.save(WellnessEntry(day: day, values: values))
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
                         dismiss()
                     }
                 }

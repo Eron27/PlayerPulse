@@ -14,8 +14,8 @@ nonisolated enum PerformanceTestType: String, Codable, CaseIterable, Identifiabl
         switch self {
         case .sprint30: "30-m-Sprint"
         case .submaxRun: "Submax-Lauf"
-        case .yoyoIR1: "Yo-Yo IR1"
-        case .yoyoIR2: "Yo-Yo IR2"
+        case .yoyoIR1: String(localized: "Yo-Yo IR1")
+        case .yoyoIR2: String(localized: "Yo-Yo IR2")
         }
     }
 
@@ -70,26 +70,26 @@ nonisolated enum PerformanceTestType: String, Codable, CaseIterable, Identifiabl
 
     var resultTitle: String {
         switch self {
-        case .sprint30: "Bestzeit"
+        case .sprint30: String(localized: "Bestzeit")
         case .submaxRun: "Belastungs-HF"
-        case .yoyoIR1, .yoyoIR2: "Distanz"
+        case .yoyoIR1, .yoyoIR2: String(localized: "Distanz")
         }
     }
 
     /// Beim Submax-Lauf bewusst kein „Bestwert“: Eine niedrige HF kann auch Müdigkeit bedeuten.
     var bestTitle: String {
         switch self {
-        case .sprint30: "Bestzeit"
-        case .submaxRun: "Niedrigste Belastungs-HF"
-        case .yoyoIR1, .yoyoIR2: "Bestwert"
+        case .sprint30: String(localized: "Bestzeit")
+        case .submaxRun: String(localized: "Niedrigste Belastungs-HF")
+        case .yoyoIR1, .yoyoIR2: String(localized: "Bestwert")
         }
     }
 
     func format(_ value: Double) -> String {
         switch self {
         case .sprint30: value.formatted(.number.precision(.fractionLength(2))) + " s"
-        case .submaxRun: "\(Int(value.rounded())) bpm"
-        case .yoyoIR1, .yoyoIR2: "\(Int(value.rounded())) m"
+        case .submaxRun: String(localized: "\(Int(value.rounded())) bpm")
+        case .yoyoIR1, .yoyoIR2: String(localized: "\(Int(value.rounded())) m")
         }
     }
 
@@ -100,9 +100,9 @@ nonisolated enum PerformanceTestType: String, Codable, CaseIterable, Identifiabl
 
     var comparabilityHint: String {
         switch self {
-        case .sprint30: "Vergleiche den Wert möglichst unter ähnlichen Bedingungen. Wind, Untergrund, Schuhe, Müdigkeit und Messmethode können das Ergebnis beeinflussen."
-        case .submaxRun: "Vergleiche den Wert möglichst unter ähnlichen Bedingungen: gleiche Tageszeit, ausgeruht, ähnliche Temperatur. Hitze, Müdigkeit, Flüssigkeit, Koffein und der Sitz der Uhr beeinflussen die Herzfrequenz."
-        case .yoyoIR1, .yoyoIR2: "Vergleiche den Wert möglichst unter ähnlichen Bedingungen. Untergrund, Schuhe, Müdigkeit, Temperatur, Audioquelle und Streckenmarkierung können das Ergebnis beeinflussen."
+        case .sprint30: String(localized: "Vergleiche den Wert möglichst unter ähnlichen Bedingungen. Wind, Untergrund, Schuhe, Müdigkeit und Messmethode können das Ergebnis beeinflussen.")
+        case .submaxRun: String(localized: "Vergleiche den Wert möglichst unter ähnlichen Bedingungen: gleiche Tageszeit, ausgeruht, ähnliche Temperatur. Hitze, Müdigkeit, Flüssigkeit, Koffein und der Sitz der Uhr beeinflussen die Herzfrequenz.")
+        case .yoyoIR1, .yoyoIR2: String(localized: "Vergleiche den Wert möglichst unter ähnlichen Bedingungen. Untergrund, Schuhe, Müdigkeit, Temperatur, Audioquelle und Streckenmarkierung können das Ergebnis beeinflussen.")
         }
     }
 
@@ -110,27 +110,27 @@ nonisolated enum PerformanceTestType: String, Codable, CaseIterable, Identifiabl
     var protocolSteps: [String] {
         switch self {
         case .sprint30: [
-            "Aufwärmen: 5 min einlaufen, 3 Steigerungsläufe – ausgeruht testen, nicht nach Training oder Spiel.",
-            "Stehender Start aus Schrittstellung, vorderer Fuß 0,5 m hinter der Startlinie, kein Anlaufen.",
-            "30 m durchsprinten – die Zeit endet an der 30-m-Linie.",
-            "3 Versuche, dazwischen mindestens 3 Minuten Pause.",
-            "Messung: Lichtschranke. Handstoppung ist deutlich ungenauer und bildet eine eigene Reihe.",
+            String(localized: "Aufwärmen: 5 min einlaufen, 3 Steigerungsläufe – ausgeruht testen, nicht nach Training oder Spiel."),
+            String(localized: "Stehender Start aus Schrittstellung, vorderer Fuß 0,5 m hinter der Startlinie, kein Anlaufen."),
+            String(localized: "30 m durchsprinten – die Zeit endet an der 30-m-Linie."),
+            String(localized: "3 Versuche, dazwischen mindestens 3 Minuten Pause."),
+            String(localized: "Messung: Lichtschranke. Handstoppung ist deutlich ungenauer und bildet eine eigene Reihe."),
         ]
         case .submaxRun: [
-            "Zwei Hütchen, 20 m mit dem Maßband abgemessen (1 m Fehler = 5 % Tempo) – immer gleicher Ort, Untergrund, Schuhe.",
-            "Vor jeder intensiven Belastung, ähnliche Tageszeit, mindestens 48 h nach dem letzten Spiel.",
-            "Auf der Watch: Leistungstest › Submax-Lauf.",
-            "Nach 10 s Countdown 5 Minuten hin und her laufen: Bei jedem Tippen der Uhr am nächsten Hütchen sein (9 km/h, locker).",
-            "Direkt nach dem Lauf hinsetzen und sitzen bleiben – die Watch beendet den Test nach 75 s selbst.",
-            "Kein Maximaltest. Uhr fest am Handgelenk.",
+            String(localized: "Zwei Hütchen, 20 m mit dem Maßband abgemessen (1 m Fehler = 5 % Tempo) – immer gleicher Ort, Untergrund, Schuhe."),
+            String(localized: "Vor jeder intensiven Belastung, ähnliche Tageszeit, mindestens 48 h nach dem letzten Spiel."),
+            String(localized: "Auf der Watch: Leistungstest › Submax-Lauf."),
+            String(localized: "Nach 10 s Countdown 5 Minuten hin und her laufen: Bei jedem Tippen der Uhr am nächsten Hütchen sein (9 km/h, locker)."),
+            String(localized: "Direkt nach dem Lauf hinsetzen und sitzen bleiben – die Watch beendet den Test nach 75 s selbst."),
+            String(localized: "Kein Maximaltest. Uhr fest am Handgelenk."),
         ]
         case .yoyoIR1, .yoyoIR2: [
-            "Offizielles Protokoll: 2 × 20 m hin und zurück im Takt der Tonsignale, das Tempo steigt stufenweise.",
-            "Nach jeder Strecke 10 s aktive Pause (2 × 5 m gehen oder traben).",
-            "Ende beim zweiten verpassten Signal (das erste ist eine Warnung) oder bei Aufgabe – am besten mit Helfer als Linienrichter.",
-            "Distanz bis einschließlich der letzten rechtzeitig geschafften Strecke notieren – immer gleich zählen; Stufe optional.",
-            "Audio aus offizieller Quelle – PlayerPulse liefert keins.",
-            "Maximaltest: nur ausgeruht und nach dem Aufwärmen.",
+            String(localized: "Offizielles Protokoll: 2 × 20 m hin und zurück im Takt der Tonsignale, das Tempo steigt stufenweise."),
+            String(localized: "Nach jeder Strecke 10 s aktive Pause (2 × 5 m gehen oder traben)."),
+            String(localized: "Ende beim zweiten verpassten Signal (das erste ist eine Warnung) oder bei Aufgabe – am besten mit Helfer als Linienrichter."),
+            String(localized: "Distanz bis einschließlich der letzten rechtzeitig geschafften Strecke notieren – immer gleich zählen; Stufe optional."),
+            String(localized: "Audio aus offizieller Quelle – PlayerPulse liefert keins."),
+            String(localized: "Maximaltest: nur ausgeruht und nach dem Aufwärmen."),
         ]
         }
     }
@@ -141,11 +141,11 @@ nonisolated enum TestMethod: String, Codable, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .timingGates: "Lichtschranke"
-        case .handTimed: "Handstoppung"
-        case .appleWatch: "Apple Watch (geführt)"
-        case .officialAudio: "Offizielles Audio"
-        case .other: "Andere Messung"
+        case .timingGates: String(localized: "Lichtschranke")
+        case .handTimed: String(localized: "Handstoppung")
+        case .appleWatch: String(localized: "Apple Watch (geführt)")
+        case .officialAudio: String(localized: "Offizielles Audio")
+        case .other: String(localized: "Andere Messung")
         }
     }
 
@@ -158,11 +158,11 @@ nonisolated enum TestSurface: String, Codable, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .grass: "Rasen"
-        case .artificialTurf: "Kunstrasen"
-        case .indoor: "Halle"
-        case .track: "Laufbahn"
-        case .other: "Anderer"
+        case .grass: String(localized: "Rasen")
+        case .artificialTurf: String(localized: "Kunstrasen")
+        case .indoor: String(localized: "Halle")
+        case .track: String(localized: "Laufbahn")
+        case .other: String(localized: "Anderer")
         }
     }
 }
@@ -172,10 +172,10 @@ nonisolated enum TestWind: String, Codable, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .calm: "Windstill"
-        case .headwind: "Gegenwind"
-        case .tailwind: "Rückenwind"
-        case .crosswind: "Seitenwind"
+        case .calm: String(localized: "Windstill")
+        case .headwind: String(localized: "Gegenwind")
+        case .tailwind: String(localized: "Rückenwind")
+        case .crosswind: String(localized: "Seitenwind")
         }
     }
 }
@@ -284,11 +284,11 @@ nonisolated extension PerformanceTest {
     /// Warum ein Test nicht im Vergleich zählt; nil = zählt.
     var incompleteReason: String? {
         if !completed {
-            guard method.isAutomatic else { return "Als unvollständig markiert." }
-            return result == nil ? "Zu wenige Herzfrequenzwerte oder vorzeitig beendet." : "Vorzeitig beendet – der 5-Minuten-Lauf war nicht vollständig."
+            guard method.isAutomatic else { return String(localized: "Als unvollständig markiert.") }
+            return result == nil ? String(localized: "Zu wenige Herzfrequenzwerte oder vorzeitig beendet.") : String(localized: "Vorzeitig beendet – der 5-Minuten-Lauf war nicht vollständig.")
         }
-        if result == nil { return "Kein gültiges Ergebnis eingetragen." }
-        if type == .sprint30, validAttempts.count < Self.minimumAttempts { return "Nur 1 gültiger Versuch – mindestens 2 nötig." }
+        if result == nil { return String(localized: "Kein gültiges Ergebnis eingetragen.") }
+        if type == .sprint30, validAttempts.count < Self.minimumAttempts { return String(localized: "Nur 1 gültiger Versuch – mindestens 2 nötig.") }
         return nil
     }
 
@@ -305,29 +305,29 @@ nonisolated extension PerformanceTest {
         }
         if method == .other || !type.methods.contains(method) {
             level = .manual
-            reasons.append("Eigene Messung ohne festes Protokoll – Genauigkeit unbekannt.")
+            reasons.append(String(localized: "Eigene Messung ohne festes Protokoll – Genauigkeit unbekannt."))
         } else {
             switch method {
-            case .timingGates: reasons.append("Lichtschranke nach festem Protokoll.")
-            case .appleWatch: reasons.append("Von der Watch geführt und gemessen.")
-            case .officialAudio: reasons.append("Offizielles Audio und abgemessene Strecke.")
-            case .handTimed: limit("Handstoppung: im Einzelfall Abweichungen von mehreren Zehntelsekunden, nicht korrigierbar – nur mit anderen Handzeiten vergleichbar.")
+            case .timingGates: reasons.append(String(localized: "Lichtschranke nach festem Protokoll."))
+            case .appleWatch: reasons.append(String(localized: "Von der Watch geführt und gemessen."))
+            case .officialAudio: reasons.append(String(localized: "Offizielles Audio und abgemessene Strecke."))
+            case .handTimed: limit(String(localized: "Handstoppung: im Einzelfall Abweichungen von mehreren Zehntelsekunden, nicht korrigierbar – nur mit anderen Handzeiten vergleichbar."))
             case .other: break
             }
         }
-        if protocolVersion != type.protocolVersion { limit("Ältere Protokollversion v\(protocolVersion) – eigene Reihe.") }
+        if protocolVersion != type.protocolVersion { limit(String(localized: "Ältere Protokollversion v\(protocolVersion) – eigene Reihe.")) }
         if type == .sprint30 {
             let invalid = attempts.count - validAttempts.count
-            if invalid > 0 { reasons.append("\(invalid) Versuch\(invalid == 1 ? "" : "e") außerhalb 3,5–8 s nicht gewertet.") }
+            if invalid > 0 { reasons.append(String(localized: "\(invalid) Versuch\(invalid == 1 ? "" : "e") außerhalb 3,5–8 s nicht gewertet.")) }
             if (1..<Self.plannedAttempts).contains(validAttempts.count) {
-                reasons.append("\(validAttempts.count) statt \(Self.plannedAttempts) gültige Versuche.")
+                reasons.append(String(localized: "\(validAttempts.count) statt \(Self.plannedAttempts) gültige Versuche."))
             }
-            if wind == .headwind || wind == .tailwind { limit("\(wind?.title ?? "Wind") verändert Sprintzeiten spürbar.") }
+            if wind == .headwind || wind == .tailwind { limit(String(localized: "\(wind?.title ?? String(localized: "Wind")) verändert Sprintzeiten spürbar.")) }
         }
         if type == .submaxRun, method == .appleWatch, result != nil, validRecoveryDrop == nil {
-            limit("Keine HF-Werte in der Erholungsminute – nur die Belastungs-HF.")
+            limit(String(localized: "Keine HF-Werte in der Erholungsminute – nur die Belastungs-HF."))
         }
-        if rested == false { limit("Nicht ausgeruht getestet.") }
+        if rested == false { limit(String(localized: "Nicht ausgeruht getestet.")) }
         return TestQuality(level: level, reasons: reasons)
     }
 }
@@ -341,9 +341,9 @@ nonisolated struct TestQuality: Equatable, Sendable {
 
         var title: String {
             switch self {
-            case .standardized: "standardisiert"
-            case .limited: "eingeschränkt vergleichbar"
-            case .manual: "manuell erfasst"
+            case .standardized: String(localized: "standardisiert")
+            case .limited: String(localized: "eingeschränkt vergleichbar")
+            case .manual: String(localized: "manuell erfasst")
             }
         }
 
@@ -381,7 +381,7 @@ nonisolated struct TestSeries: Equatable, Identifiable, Sendable {
     let tests: [PerformanceTest]
 
     var id: String { "\(type.rawValue).v\(protocolVersion).\(method.rawValue)" }
-    var title: String { "\(method.title) · Protokoll v\(protocolVersion)" }
+    var title: String { String(localized: "\(method.title) · Protokoll v\(protocolVersion)") }
     var latest: PerformanceTest? { tests.last }
 
     var best: PerformanceTest? {
@@ -434,11 +434,11 @@ nonisolated extension TestSeries.Assessment {
     /// Submax-Lauf asymmetrisch (Buchheit et al. 2012): gesunken spricht für bessere Ausdauer, gestiegen ist unklar.
     func title(for type: PerformanceTestType) -> String {
         switch (self, type) {
-        case (.same, _): "im Bereich der Messgenauigkeit"
-        case (.better, .submaxRun): "niedriger – spricht für bessere Ausdauer"
-        case (.worse, .submaxRun): "höher – Müdigkeit, Hitze oder Tagesform möglich"
-        case (.better, _): "verbessert"
-        case (.worse, _): "verschlechtert"
+        case (.same, _): String(localized: "im Bereich der Messgenauigkeit")
+        case (.better, .submaxRun): String(localized: "niedriger – spricht für bessere Ausdauer")
+        case (.worse, .submaxRun): String(localized: "höher – Müdigkeit, Hitze oder Tagesform möglich")
+        case (.better, _): String(localized: "verbessert")
+        case (.worse, _): String(localized: "verschlechtert")
         }
     }
 }
@@ -565,22 +565,22 @@ final class PerformanceTestStore {
 
 nonisolated extension PerformanceTestType {
     /// Phase 12.6: warum unter ähnlichen Bedingungen wiederholen – für alle Tests gleich.
-    static let sameConditions = "Wiederhole den Test unter möglichst gleichen Bedingungen (Untergrund, Schuhe, Aufwärmen, Tageszeit, ausgeruht) – nur dann zeigt ein Unterschied eine echte Veränderung und nicht die Tagesform."
+    static let sameConditions = String(localized: "Wiederhole den Test unter möglichst gleichen Bedingungen (Untergrund, Schuhe, Aufwärmen, Tageszeit, ausgeruht) – nur dann zeigt ein Unterschied eine echte Veränderung und nicht die Tagesform.")
 
     /// Übersicht „Leistungstests“ (ⓘ der Testliste, Phase 12.6) – fasst nur zusammen, was die einzelnen Tests erklären.
     static let overviewExplanation = ScoreExplanation(
-        title: "Leistungstests",
-        meaning: "Standardisierte Tests messen eine Fähigkeit unter festen Bedingungen: 30-m-Sprint (Schnelligkeit), Yo-Yo IR1 und IR2 (wiederholte intensive Läufe), Submax-Lauf (Reaktion von Herz und Kreislauf auf eine feste, lockere Belastung).",
-        calculation: "Du führst den Test nach seinem Protokoll durch und trägst das Ergebnis ein; den Submax-Lauf führt und misst die Watch. Jede Messmethode und Protokollversion bildet eine eigene Reihe – verglichen wird nur Gleiches.",
+        title: String(localized: "Leistungstests"),
+        meaning: String(localized: "Standardisierte Tests messen eine Fähigkeit unter festen Bedingungen: 30-m-Sprint (Schnelligkeit), Yo-Yo IR1 und IR2 (wiederholte intensive Läufe), Submax-Lauf (Reaktion von Herz und Kreislauf auf eine feste, lockere Belastung)."),
+        calculation: String(localized: "Du führst den Test nach seinem Protokoll durch und trägst das Ergebnis ein; den Submax-Lauf führt und misst die Watch. Jede Messmethode und Protokollversion bildet eine eigene Reihe – verglichen wird nur Gleiches."),
         used: [], missing: [],
-        influences: ["Untergrund, Schuhe, Wetter", "Aufwärmen, Müdigkeit, Tageszeit", "Messmethode"],
-        dataSources: ["Deine eingetragenen Ergebnisse", "Herzfrequenz der Apple Watch beim Submax-Lauf"],
-        fluctuation: "Jeder Test hat eine eigene Grenze, oberhalb der eine Veränderung als echt gilt – sie steht beim jeweiligen Test.",
+        influences: [String(localized: "Untergrund, Schuhe, Wetter"), String(localized: "Aufwärmen, Müdigkeit, Tageszeit"), String(localized: "Messmethode")],
+        dataSources: [String(localized: "Deine eingetragenen Ergebnisse"), String(localized: "Herzfrequenz der Apple Watch beim Submax-Lauf")],
+        fluctuation: String(localized: "Jeder Test hat eine eigene Grenze, oberhalb der eine Veränderung als echt gilt – sie steht beim jeweiligen Test."),
         references: [],
-        limitations: ["Keine Normwerte und keine Profivergleiche – nur dein eigener Verlauf.", "Keine Gesundheitsaussage."],
-        usage: "30-m-Sprint mit Lichtschranke und Yo-Yo IR1 mit offiziellem Audio können im Performance Index die Uhr-Schätzung ihres Faktors ersetzen; Submax-Lauf und Yo-Yo IR2 bleiben eigener Verlauf.",
+        limitations: [String(localized: "Keine Normwerte und keine Profivergleiche – nur dein eigener Verlauf."), String(localized: "Keine Gesundheitsaussage.")],
+        usage: String(localized: "30-m-Sprint mit Lichtschranke und Yo-Yo IR1 mit offiziellem Audio können im Performance Index die Uhr-Schätzung ihres Faktors ersetzen; Submax-Lauf und Yo-Yo IR2 bleiben eigener Verlauf."),
         reliability: sameConditions,
-        assessment: "Nur gegen deine eigenen Tests derselben Art und Methode."
+        assessment: String(localized: "Nur gegen deine eigenen Tests derselben Art und Methode.")
         // Herkunft gemischt (Submax misst die Watch) – steht beim jeweiligen Test.
     )
 
@@ -589,86 +589,86 @@ nonisolated extension PerformanceTestType {
         case .sprint30:
             ScoreExplanation(
                 title: "30-m-Sprint",
-                meaning: "Misst deine lineare Schnelligkeit: Beschleunigung aus dem Stand und Tempo bis 30 m. Kurze Antritte und Sprints entscheiden im Fußball viele Situationen – Zweikämpfe, Tiefenläufe, Rückwärtsbewegung.",
-                calculation: "Stehender Start aus Schrittstellung, vorderer Fuß 0,5 m hinter der Startlinie; 3 Versuche mit mindestens 3 Minuten Pause nach dem Aufwärmen. Gewertet wird die Bestzeit, dazu der typische Versuch (Median) und die mittlere Geschwindigkeit über 30 m (30 m ÷ Zeit – keine Spitzengeschwindigkeit).",
+                meaning: String(localized: "Misst deine lineare Schnelligkeit: Beschleunigung aus dem Stand und Tempo bis 30 m. Kurze Antritte und Sprints entscheiden im Fußball viele Situationen – Zweikämpfe, Tiefenläufe, Rückwärtsbewegung."),
+                calculation: String(localized: "Stehender Start aus Schrittstellung, vorderer Fuß 0,5 m hinter der Startlinie; 3 Versuche mit mindestens 3 Minuten Pause nach dem Aufwärmen. Gewertet wird die Bestzeit, dazu der typische Versuch (Median) und die mittlere Geschwindigkeit über 30 m (30 m ÷ Zeit – keine Spitzengeschwindigkeit)."),
                 used: [], missing: [],
-                influences: ["Messmethode (Lichtschranke oder Hand)", "Startposition und Auslösung der Zeit", "Wind", "Untergrund und Schuhe", "Aufwärmen, Müdigkeit, Temperatur"],
-                dataSources: ["Von dir eingetragene Zeiten – je Test mit Messmethode und Protokollversion"],
-                fluctuation: "Mit Lichtschranke gilt eine Veränderung ab etwa 0,08 s als echt, darunter liegt sie im Bereich der Messgenauigkeit. Handzeiten schwanken viel stärker – erst ab etwa 0,35 s. Verglichen werden nur Tests mit derselben Methode und derselben Protokollversion.",
+                influences: [String(localized: "Messmethode (Lichtschranke oder Hand)"), String(localized: "Startposition und Auslösung der Zeit"), String(localized: "Wind"), String(localized: "Untergrund und Schuhe"), String(localized: "Aufwärmen, Müdigkeit, Temperatur")],
+                dataSources: [String(localized: "Von dir eingetragene Zeiten – je Test mit Messmethode und Protokollversion")],
+                fluctuation: String(localized: "Mit Lichtschranke gilt eine Veränderung ab etwa 0,08 s als echt, darunter liegt sie im Bereich der Messgenauigkeit. Handzeiten schwanken viel stärker – erst ab etwa 0,35 s. Verglichen werden nur Tests mit derselben Methode und derselben Protokollversion."),
                 references: [
-                    .init(citation: "Haugen T, Buchheit M. Sports Med 2016;46(5):641–56", supports: "Methodik der Sprintmessung: Lichtschranke und Hochgeschwindigkeitsvideo genau, Handzeit über kurze Strecken meiden"),
-                    .init(citation: "Altmann S et al. PLoS One 2019;14(8):e0220982", supports: "Sprinttests mit Lichtschranke bei erwachsenen Fußballern gut wiederholbar"),
-                    .init(citation: "Hetzler RK et al. J Strength Cond Res 2008;22(6):1969–76", supports: "Handstoppung: im Mittel kleine, im Einzelfall große Abweichungen, nicht korrigierbar"),
-                    .init(citation: "Haugen TA et al. Int J Sports Physiol Perform 2014;9(3):432–41", supports: "Schnelligkeit ist im Fußball leistungsrelevant (Profis, Lichtschranke)"),
+                    .init(citation: String(localized: "Haugen T, Buchheit M. Sports Med 2016;46(5):641–56"), supports: String(localized: "Methodik der Sprintmessung: Lichtschranke und Hochgeschwindigkeitsvideo genau, Handzeit über kurze Strecken meiden")),
+                    .init(citation: String(localized: "Altmann S et al. PLoS One 2019;14(8):e0220982"), supports: String(localized: "Sprinttests mit Lichtschranke bei erwachsenen Fußballern gut wiederholbar")),
+                    .init(citation: String(localized: "Hetzler RK et al. J Strength Cond Res 2008;22(6):1969–76"), supports: String(localized: "Handstoppung: im Mittel kleine, im Einzelfall große Abweichungen, nicht korrigierbar")),
+                    .init(citation: String(localized: "Haugen TA et al. Int J Sports Physiol Perform 2014;9(3):432–41"), supports: String(localized: "Schnelligkeit ist im Fußball leistungsrelevant (Profis, Lichtschranke)")),
                 ],
                 limitations: [
-                    "Die GPS-Spitze der Watch (1 Hz) ist keine Zeitmessung – PlayerPulse rechnet sie nie in Sprintzeiten um.",
-                    "Handzeiten nie mit Lichtschranken-Zeiten vergleichen – deshalb getrennte Reihen.",
-                    "Zeitmessung per Zeitlupenvideo ist eine spätere Erweiterung.",
-                    "Keine Normwerte und keine Profivergleiche – nur dein eigener Verlauf.",
+                    String(localized: "Die GPS-Spitze der Watch (1 Hz) ist keine Zeitmessung – PlayerPulse rechnet sie nie in Sprintzeiten um."),
+                    String(localized: "Handzeiten nie mit Lichtschranken-Zeiten vergleichen – deshalb getrennte Reihen."),
+                    String(localized: "Zeitmessung per Zeitlupenvideo ist eine spätere Erweiterung."),
+                    String(localized: "Keine Normwerte und keine Profivergleiche – nur dein eigener Verlauf."),
                 ],
-                usage: "Mit Lichtschranke ersetzt der Test im Performance Index die GPS-Schätzung des Faktors Schnelligkeit (letzter Test höchstens 90 Tage alt, mindestens 3 frühere vergleichbare Tests). Handzeiten bleiben eigener Verlauf.",
-                reliability: "Mit Lichtschranke gut wiederholbar, per Hand deutlich ungenauer. \(Self.sameConditions)",
-                assessment: "Nur gegen deine eigenen Tests derselben Methode: Unterschiede bis 0,08 s (Lichtschranke) bzw. 0,35 s (Hand) gelten als gleich, größere als echte Veränderung.",
+                usage: String(localized: "Mit Lichtschranke ersetzt der Test im Performance Index die GPS-Schätzung des Faktors Schnelligkeit (letzter Test höchstens 90 Tage alt, mindestens 3 frühere vergleichbare Tests). Handzeiten bleiben eigener Verlauf."),
+                reliability: String(localized: "Mit Lichtschranke gut wiederholbar, per Hand deutlich ungenauer. \(Self.sameConditions)"),
+                assessment: String(localized: "Nur gegen deine eigenen Tests derselben Methode: Unterschiede bis 0,08 s (Lichtschranke) bzw. 0,35 s (Hand) gelten als gleich, größere als echte Veränderung."),
                 origin: .selfReported
             )
         case .submaxRun:
             ScoreExplanation(
                 title: "Submax-Lauf",
-                meaning: "Zeigt, wie dein Herz-Kreislauf-System auf eine feste, lockere Laufbelastung reagiert. Sinkt die Herzfrequenz bei gleichem Tempo über Wochen, passt das meist zu besserer Ausdauer. Kurz, nicht erschöpfend und oft wiederholbar – auch in der Saison.",
-                calculation: "Die Watch führt: 10 s Countdown, 5 Minuten Pendellauf über 20 m bei 9 km/h (bei jedem Tippen der Uhr am nächsten Hütchen), danach sofort hinsetzen und sitzen bleiben, bis die Uhr nach 75 s beendet. Belastungs-HF = Mittel der letzten 60 s des Laufs; HF-Erholung = Belastungs-HF minus Mittel der HF 55–65 s nach Laufende.",
+                meaning: String(localized: "Zeigt, wie dein Herz-Kreislauf-System auf eine feste, lockere Laufbelastung reagiert. Sinkt die Herzfrequenz bei gleichem Tempo über Wochen, passt das meist zu besserer Ausdauer. Kurz, nicht erschöpfend und oft wiederholbar – auch in der Saison."),
+                calculation: String(localized: "Die Watch führt: 10 s Countdown, 5 Minuten Pendellauf über 20 m bei 9 km/h (bei jedem Tippen der Uhr am nächsten Hütchen), danach sofort hinsetzen und sitzen bleiben, bis die Uhr nach 75 s beendet. Belastungs-HF = Mittel der letzten 60 s des Laufs; HF-Erholung = Belastungs-HF minus Mittel der HF 55–65 s nach Laufende."),
                 used: [], missing: [],
-                influences: ["Hitze und Luftfeuchtigkeit", "Flüssigkeit und Koffein", "Müdigkeit, Schlaf, Stress, Krankheit", "Tageszeit", "Takt eingehalten?", "Sitz der Uhr (optische Messung)"],
-                dataSources: ["Herzfrequenz der Apple Watch während des geführten Tests (Apple Health)"],
-                fluctuation: "Die Belastungs-HF ist von Test zu Test recht stabil: Veränderungen über 3 % gelten als echt. Ist sie gesunken, spricht das für bessere Ausdauer; ist sie gestiegen, ist das unklar – Müdigkeit, Hitze, Flüssigkeit oder Tagesform sind möglich, ein Leistungsverlust ist damit nicht belegt. Die HF-Erholung schwankt stark (typischer Fehler um 25 %) – nur als Verlauf, ohne Bewertung.",
+                influences: [String(localized: "Hitze und Luftfeuchtigkeit"), String(localized: "Flüssigkeit und Koffein"), String(localized: "Müdigkeit, Schlaf, Stress, Krankheit"), String(localized: "Tageszeit"), String(localized: "Takt eingehalten?"), String(localized: "Sitz der Uhr (optische Messung)")],
+                dataSources: [String(localized: "Herzfrequenz der Apple Watch während des geführten Tests (Apple Health)")],
+                fluctuation: String(localized: "Die Belastungs-HF ist von Test zu Test recht stabil: Veränderungen über 3 % gelten als echt. Ist sie gesunken, spricht das für bessere Ausdauer; ist sie gestiegen, ist das unklar – Müdigkeit, Hitze, Flüssigkeit oder Tagesform sind möglich, ein Leistungsverlust ist damit nicht belegt. Die HF-Erholung schwankt stark (typischer Fehler um 25 %) – nur als Verlauf, ohne Bewertung."),
                 references: [
-                    .init(citation: "Buchheit M et al. Eur J Appl Physiol 2012;112(2):711–23", supports: "Hochtrainierte junge Fußballer, 5 min bei 9 km/h: Veränderungen der Belastungs-HF über 3 % aussagekräftig"),
-                    .init(citation: "Buchheit M. Front Physiol 2014;5:73", supports: "HF im Gleichgewicht nach 3–4 min; Einflüsse; HF-Erholung deutlich unzuverlässiger"),
-                    .init(citation: "Shushan T et al. Sports Med Open 2023 (doi 10.1186/s40798-023-00564-w)", supports: "Submax-Tests im Teamsport: Belastungs-HF gut wiederholbar (ICC 0,88), Protokollformat ohne großen Einfluss"),
+                    .init(citation: String(localized: "Buchheit M et al. Eur J Appl Physiol 2012;112(2):711–23"), supports: String(localized: "Hochtrainierte junge Fußballer, 5 min bei 9 km/h: Veränderungen der Belastungs-HF über 3 % aussagekräftig")),
+                    .init(citation: String(localized: "Buchheit M. Front Physiol 2014;5:73"), supports: String(localized: "HF im Gleichgewicht nach 3–4 min; Einflüsse; HF-Erholung deutlich unzuverlässiger")),
+                    .init(citation: String(localized: "Shushan T et al. Sports Med Open 2023 (doi 10.1186/s40798-023-00564-w)"), supports: String(localized: "Submax-Tests im Teamsport: Belastungs-HF gut wiederholbar (ICC 0,88), Protokollformat ohne großen Einfluss")),
                 ],
                 limitations: [
-                    "Feldvariante als Pendellauf statt auf der Laufbahn – ihre Wiederholbarkeit ist nicht eigens untersucht.",
-                    "Kein Belastungs-EKG, keine Gesundheitsaussage – nur dein persönlicher Verlauf.",
-                    "Nicht im Performance Index: reagiert auch auf Tagesform und Hitze und würde neben der Ausdauer doppelt zählen.",
-                    "Die optische HF-Messung am Handgelenk reagiert bei schnellem HF-Abfall verzögert – ein Grund, die HF-Erholung nicht zu bewerten.",
+                    String(localized: "Feldvariante als Pendellauf statt auf der Laufbahn – ihre Wiederholbarkeit ist nicht eigens untersucht."),
+                    String(localized: "Kein Belastungs-EKG, keine Gesundheitsaussage – nur dein persönlicher Verlauf."),
+                    String(localized: "Nicht im Performance Index: reagiert auch auf Tagesform und Hitze und würde neben der Ausdauer doppelt zählen."),
+                    String(localized: "Die optische HF-Messung am Handgelenk reagiert bei schnellem HF-Abfall verzögert – ein Grund, die HF-Erholung nicht zu bewerten."),
                 ],
-                usage: "Nur dein eigener Verlauf unter Leistungstests – nicht im Performance Index.",
-                reliability: "Die Belastungs-HF ist gut wiederholbar, die HF-Erholung schwankt stark. \(Self.sameConditions)",
-                assessment: "Belastungs-HF: Unterschiede bis 3 % gelten als gleich, größere als echte Veränderung. Die HF-Erholung wird nicht bewertet.",
+                usage: String(localized: "Nur dein eigener Verlauf unter Leistungstests – nicht im Performance Index."),
+                reliability: String(localized: "Die Belastungs-HF ist gut wiederholbar, die HF-Erholung schwankt stark. \(Self.sameConditions)"),
+                assessment: String(localized: "Belastungs-HF: Unterschiede bis 3 % gelten als gleich, größere als echte Veränderung. Die HF-Erholung wird nicht bewertet."),
                 origin: .measured
             )
         case .yoyoIR1, .yoyoIR2:
             ScoreExplanation(
                 title: title,
                 meaning: self == .yoyoIR1
-                    ? "Misst, wie oft du intensiv laufen und dich in kurzen Pausen erholen kannst – typisch für Fußball. Das Ergebnis hängt mit der Laufleistung im Spiel zusammen."
-                    : "Wie IR1, aber mit höherem Starttempo – stärker die Fähigkeit zu wiederholten, sehr intensiven Läufen (größerer anaerober Anteil).",
-                calculation: "Offizielles Protokoll: 2 × 20 m hin und zurück im Takt der Tonsignale mit steigendem Tempo, dazwischen 10 s aktive Pause. Ende beim zweiten verpassten Signal. Eingetragen werden die Distanz und optional die Stufe.",
+                    ? String(localized: "Misst, wie oft du intensiv laufen und dich in kurzen Pausen erholen kannst – typisch für Fußball. Das Ergebnis hängt mit der Laufleistung im Spiel zusammen.")
+                    : String(localized: "Wie IR1, aber mit höherem Starttempo – stärker die Fähigkeit zu wiederholten, sehr intensiven Läufen (größerer anaerober Anteil)."),
+                calculation: String(localized: "Offizielles Protokoll: 2 × 20 m hin und zurück im Takt der Tonsignale mit steigendem Tempo, dazwischen 10 s aktive Pause. Ende beim zweiten verpassten Signal. Eingetragen werden die Distanz und optional die Stufe."),
                 used: [], missing: [],
-                influences: ["Motivation und Tagesform", "Untergrund und Schuhe", "Audioquelle und Streckenmarkierung", "Temperatur", "Aufwärmen"],
-                dataSources: ["Von dir eingetragene Distanz – offizielles Audio oder andere Durchführung als eigene Reihe"],
+                influences: [String(localized: "Motivation und Tagesform"), String(localized: "Untergrund und Schuhe"), String(localized: "Audioquelle und Streckenmarkierung"), String(localized: "Temperatur"), String(localized: "Aufwärmen")],
+                dataSources: [String(localized: "Von dir eingetragene Distanz – offizielles Audio oder andere Durchführung als eigene Reihe")],
                 fluctuation: self == .yoyoIR1
-                    ? "Von Test zu Test schwankt die Distanz um etwa 5–7 %: Veränderungen über 10 % gelten als echt. In der Vorbereitung sind deutlich größere Sprünge möglich."
-                    : "Von Test zu Test schwankt die Distanz um etwa 7–10 %: Veränderungen über 15 % gelten als echt. IR1 und IR2 sind nicht austauschbar – eigene Reihen.",
+                    ? String(localized: "Von Test zu Test schwankt die Distanz um etwa 5–7 %: Veränderungen über 10 % gelten als echt. In der Vorbereitung sind deutlich größere Sprünge möglich.")
+                    : String(localized: "Von Test zu Test schwankt die Distanz um etwa 7–10 %: Veränderungen über 15 % gelten als echt. IR1 und IR2 sind nicht austauschbar – eigene Reihen."),
                 references: [
-                    .init(citation: "Krustrup P et al. Med Sci Sports Exerc 2003;35(4):697–705", supports: "Yo-Yo IR1: Wiederholbarkeit (CV 4,9 %), Zusammenhang mit intensiven Läufen im Spiel"),
-                    .init(citation: "Fanchini M et al. J Sports Sci 2014;32(20):1950–7", supports: "Junge Fußballer: IR1 und IR2 ähnlich wiederholbar, aber nicht austauschbar; IR1 reagiert stärker auf Training"),
-                    .init(citation: "Krustrup P et al. Med Sci Sports Exerc 2006;38(9):1666–73", supports: "Yo-Yo IR2: Protokoll und Wiederholbarkeit"),
-                    .init(citation: "Bangsbo J et al. Sports Med 2008;38(1):37–51", supports: "Protokoll und Einsatz von IR1/IR2 in Spielsportarten"),
+                    .init(citation: String(localized: "Krustrup P et al. Med Sci Sports Exerc 2003;35(4):697–705"), supports: String(localized: "Yo-Yo IR1: Wiederholbarkeit (CV 4,9 %), Zusammenhang mit intensiven Läufen im Spiel")),
+                    .init(citation: String(localized: "Fanchini M et al. J Sports Sci 2014;32(20):1950–7"), supports: String(localized: "Junge Fußballer: IR1 und IR2 ähnlich wiederholbar, aber nicht austauschbar; IR1 reagiert stärker auf Training")),
+                    .init(citation: String(localized: "Krustrup P et al. Med Sci Sports Exerc 2006;38(9):1666–73"), supports: String(localized: "Yo-Yo IR2: Protokoll und Wiederholbarkeit")),
+                    .init(citation: String(localized: "Bangsbo J et al. Sports Med 2008;38(1):37–51"), supports: String(localized: "Protokoll und Einsatz von IR1/IR2 in Spielsportarten")),
                 ],
                 limitations: [
-                    "PlayerPulse liefert kein Audio – nutze eine offizielle Quelle.",
-                    "Keine Umrechnung in VO₂max: Die Formeln stammen aus speziellen Stichproben und haben einen großen Schätzfehler.",
-                    "Maximaltest – nur ausgeruht und nach dem Aufwärmen.",
-                    "Keine Normwerte – nur dein eigener Verlauf.",
+                    String(localized: "PlayerPulse liefert kein Audio – nutze eine offizielle Quelle."),
+                    String(localized: "Keine Umrechnung in VO₂max: Die Formeln stammen aus speziellen Stichproben und haben einen großen Schätzfehler."),
+                    String(localized: "Maximaltest – nur ausgeruht und nach dem Aufwärmen."),
+                    String(localized: "Keine Normwerte – nur dein eigener Verlauf."),
                 ],
                 usage: self == .yoyoIR1
-                    ? "Mit offiziellem Audio ersetzt der Test im Performance Index die VO₂max-Schätzung des Faktors Ausdauer (letzter Test höchstens 90 Tage alt, mindestens 3 frühere vergleichbare Tests)."
-                    : "Nur dein eigener Verlauf unter Leistungstests – nicht im Performance Index.",
-                reliability: "Wiederholbar, wenn Ablauf und Audio gleich bleiben; Motivation und Tagesform wirken stark mit. \(Self.sameConditions)",
+                    ? String(localized: "Mit offiziellem Audio ersetzt der Test im Performance Index die VO₂max-Schätzung des Faktors Ausdauer (letzter Test höchstens 90 Tage alt, mindestens 3 frühere vergleichbare Tests).")
+                    : String(localized: "Nur dein eigener Verlauf unter Leistungstests – nicht im Performance Index."),
+                reliability: String(localized: "Wiederholbar, wenn Ablauf und Audio gleich bleiben; Motivation und Tagesform wirken stark mit. \(Self.sameConditions)"),
                 assessment: self == .yoyoIR1
-                    ? "Nur gegen deine eigenen Tests: Unterschiede bis 10 % gelten als gleich, größere als echte Veränderung."
-                    : "Nur gegen deine eigenen Tests: Unterschiede bis 15 % gelten als gleich, größere als echte Veränderung.",
+                    ? String(localized: "Nur gegen deine eigenen Tests: Unterschiede bis 10 % gelten als gleich, größere als echte Veränderung.")
+                    : String(localized: "Nur gegen deine eigenen Tests: Unterschiede bis 15 % gelten als gleich, größere als echte Veränderung."),
                 origin: .selfReported
             )
         }

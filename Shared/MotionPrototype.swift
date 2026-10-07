@@ -13,9 +13,9 @@ nonisolated enum MotionPrototypeMode: String, Codable, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .off: "Aus"
-        case .baseline: "A: GPS + HF"
-        case .motion: "B: + Bewegungssensoren"
+        case .off: String(localized: "Aus")
+        case .baseline: String(localized: "A: GPS + HF")
+        case .motion: String(localized: "B: + Bewegungssensoren")
         }
     }
 

@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// In PlayerPulse ausgeblendete Workouts (z. B. fremde Workouts, die nicht zum Training gehören). Apple Health bleibt
-/// unverändert; ausgeblendet heißt: in Liste, Belastung, Basislinie und Bereitschaft ignoriert, jederzeit wieder einblendbar.
+/// unverändert; ausgeblendet heißt: in Liste, Belastung, Basislinie und Tagesform ignoriert, jederzeit wieder einblendbar.
 @Observable
 final class HiddenWorkouts {
     static let shared = HiddenWorkouts()

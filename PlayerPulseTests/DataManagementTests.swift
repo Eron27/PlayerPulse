@@ -95,12 +95,12 @@ struct HealthHistoryIsEmptyTests {
     }
 }
 
-/// Wer (noch) nicht mit PlayerPulse aufzeichnet, bekommt trotzdem Bereitschaft, Belastung und Basislinie aus Health.
+/// Wer (noch) nicht mit PlayerPulse aufzeichnet, bekommt trotzdem Tagesform, Belastung und Basislinie aus Health.
 struct HealthWithoutPlayerPulseTests {
     /// Nur Laufen aus Apple Fitness, jeden Tag 45 min, 5 Wochen.
     private let runs = (0...34).map { workout($0, minutes: 45) }
 
-    /// Nur Schlaf + Ruhepuls: Bereitschaft ohne Belastung (Faktor fehlt, nie 0) – genug Abdeckung für einen Score.
+    /// Nur Schlaf + Ruhepuls: Tagesform ohne Belastung (Faktor fehlt, nie 0) – genug Abdeckung für einen Score.
     @Test func readinessFromSleepAndRestingHROnly() throws {
         let health = RecoveryData(sleepHours: series(0...28, 8), restingHR: series(0...28, 50))
         let r = Readiness(trainings: [], ratings: [:], health: health, now: now, calendar: berlin)

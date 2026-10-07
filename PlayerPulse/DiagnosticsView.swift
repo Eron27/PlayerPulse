@@ -19,8 +19,8 @@ struct DiagnosticsView: View {
         List {
             if checks.isEmpty {
                 Section {
-                    EmptyHint(.noData, title: "Noch keine PlayerPulse-Einheit",
-                              message: "Starte auf der Watch „Fußball starten“, beende die Einheit und prüfe danach hier.")
+                    EmptyHint(.noData, title: String(localized: "Noch keine PlayerPulse-Einheit"),
+                              message: String(localized: "Starte auf der Watch „Fußball starten“, beende die Einheit und prüfe danach hier."))
                 }
             }
             ForEach(checks, id: \.title) { check in
@@ -46,7 +46,7 @@ struct DiagnosticsView: View {
             Section {
                 Button("Bericht kopieren", systemImage: "doc.on.doc") {
                     UIPasteboard.general.string = (checks.map { DeviceCheck.report(title: $0.title, lines: $0.lines) }
-                        + [DeviceCheck.report(title: "Verbindung", lines: Self.connection)]).joined(separator: "\n\n")
+                        + [DeviceCheck.report(title: String(localized: "Verbindung"), lines: Self.connection)]).joined(separator: "\n\n")
                 }
             } footer: {
                 Text("RPE und Timeline kommen per WatchConnectivity – das kann nach dem Training einige Minuten dauern. Nach unten ziehen zum Aktualisieren.")
@@ -93,11 +93,11 @@ struct DiagnosticsView: View {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         return [
-            line("Apple Health verfügbar", HKHealthStore.isHealthDataAvailable()),
-            line("Watch gekoppelt", session?.isPaired),
-            line("PlayerPulse auf der Watch", session?.isWatchAppInstalled),
-            line("Verbindung aktiv", session.map { $0.activationState == .activated }),
-            line("Watch gerade erreichbar", session?.isReachable),
+            line(String(localized: "Apple Health verfügbar"), HKHealthStore.isHealthDataAvailable()),
+            line(String(localized: "Watch gekoppelt"), session?.isPaired),
+            line(String(localized: "PlayerPulse auf der Watch"), session?.isWatchAppInstalled),
+            line(String(localized: "Verbindung aktiv"), session.map { $0.activationState == .activated }),
+            line(String(localized: "Watch gerade erreichbar"), session?.isReachable),
             DeviceCheck.Line(label: "App-Version", value: "\(version) (\(build))", status: .ok),
         ]
     }
@@ -122,10 +122,10 @@ struct DiagnosticsView: View {
     /// VoiceOver: Status in Worten statt Symbolname (Phase 12.9).
     private static func label(_ status: DeviceCheck.Status) -> String {
         switch status {
-        case .ok: "in Ordnung"
-        case .missing: "fehlt"
-        case .pending: "ausstehend"
-        case .notNeeded: "nicht nötig"
+        case .ok: String(localized: "in Ordnung")
+        case .missing: String(localized: "fehlt")
+        case .pending: String(localized: "ausstehend")
+        case .notNeeded: String(localized: "nicht nötig")
         }
     }
 }

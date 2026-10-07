@@ -5,10 +5,10 @@ nonisolated enum BaselineWindow: CaseIterable, Hashable {
 
     var title: String {
         switch self {
-        case .days30: "30 T"
-        case .days90: "90 T"
-        case .months12: "12 M"
-        case .all: "Alle"
+        case .days30: String(localized: "30 T")
+        case .days90: String(localized: "90 T")
+        case .months12: String(localized: "12 M")
+        case .all: String(localized: "Alle")
         }
     }
 
@@ -163,9 +163,9 @@ nonisolated struct WeekComparison: Equatable {
     /// „Trainingszeit“ statt „Belastung“: In PlayerPulse meint Belastung RPE oder HF (E4/E5), das hier ist reiner Umfang.
     var text: String {
         switch level {
-        case .above: "In den letzten 7 Tagen liegt deine Trainingszeit über deinem Durchschnitt (+\(percent) %)."
-        case .below: "In den letzten 7 Tagen liegt deine Trainingszeit unter deinem Durchschnitt (−\(percent) %)."
-        case .usual: "In den letzten 7 Tagen liegt deine Trainingszeit im üblichen Bereich."
+        case .above: String(localized: "In den letzten 7 Tagen liegt deine Trainingszeit über deinem Durchschnitt (+\(percent) %).")
+        case .below: String(localized: "In den letzten 7 Tagen liegt deine Trainingszeit unter deinem Durchschnitt (−\(percent) %).")
+        case .usual: String(localized: "In den letzten 7 Tagen liegt deine Trainingszeit im üblichen Bereich.")
         }
     }
 }

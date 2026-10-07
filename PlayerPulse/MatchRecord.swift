@@ -10,8 +10,8 @@ nonisolated struct MatchRecord: Codable, Equatable, Identifiable {
 
         var title: String {
             switch self {
-            case .starter: "Startelf"
-            case .bench: "Bank"
+            case .starter: String(localized: "Startelf")
+            case .bench: String(localized: "Bank")
             }
         }
     }
@@ -26,9 +26,9 @@ nonisolated struct MatchRecord: Codable, Equatable, Identifiable {
 
         var title: String {
             switch self {
-            case .win: "Sieg"
-            case .draw: "Unentschieden"
-            case .loss: "Niederlage"
+            case .win: String(localized: "Sieg")
+            case .draw: String(localized: "Unentschieden")
+            case .loss: String(localized: "Niederlage")
             }
         }
     }

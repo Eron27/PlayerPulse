@@ -312,12 +312,12 @@ enum EmptyReason: CaseIterable {
 
     var label: String {
         switch self {
-        case .noData: "Noch keine Daten"
-        case .missingToday: "Heute fehlt der Wert"
-        case .notEnoughPersonalData: "Noch zu wenig persönliche Daten"
-        case .permission: "Freigabe fehlt"
-        case .sourceUnavailable: "Datenquelle nicht verfügbar"
-        case .buildingUp: "Im Aufbau"
+        case .noData: String(localized: "Noch keine Daten")
+        case .missingToday: String(localized: "Heute fehlt der Wert")
+        case .notEnoughPersonalData: String(localized: "Noch zu wenig persönliche Daten")
+        case .permission: String(localized: "Freigabe fehlt")
+        case .sourceUnavailable: String(localized: "Datenquelle nicht verfügbar")
+        case .buildingUp: String(localized: "Im Aufbau")
         }
     }
 }
@@ -373,7 +373,7 @@ struct EmptyHint: View {
 
 /// Einheitlicher Ladezustand: immer mit Text, was gerade lädt (VoiceOver liest ihn mit).
 struct LoadingState: View {
-    var text = "Lade Daten …"
+    var text = String(localized: "Lade Daten …")
 
     var body: some View {
         ProgressView(text)
@@ -413,7 +413,7 @@ extension View {
 /// kommt fertig berechnet; ohne Bereich kein Band (nichts geschätzt).
 struct NormalBand: ChartContent {
     let range: ClosedRange<Double>
-    var label = "Dein üblicher Bereich"
+    var label = String(localized: "Dein üblicher Bereich")
 
     var body: some ChartContent {
         RectangleMark(yStart: .value(label, range.lowerBound), yEnd: .value(label, range.upperBound))
@@ -447,12 +447,12 @@ struct MiniTrend: View {
         Chart {
             if let band { NormalBand(range: band) }
             ForEach(values, id: \.date) { day in
-                LineMark(x: .value("Tag", day.date, unit: .day), y: .value(label, day.value))
+                LineMark(x: .value(String(localized: "Tag"), day.date, unit: .day), y: .value(label, day.value))
                     .foregroundStyle(metric.color)
                     .interpolationMethod(.monotone)
             }
             if let last = values.last {
-                PointMark(x: .value("Tag", last.date, unit: .day), y: .value(label, last.value))
+                PointMark(x: .value(String(localized: "Tag"), last.date, unit: .day), y: .value(label, last.value))
                     .foregroundStyle(metric.color)
                     .symbolSize(30)
             }
@@ -475,10 +475,10 @@ struct MiniTrend: View {
 
     private var summary: String {
         guard let last = values.last, let low = values.map(\.value).min(), let high = values.map(\.value).max() else {
-            return "keine Werte"
+            return String(localized: "keine Werte")
         }
-        return "\(values.count) Tage mit Wert, zuletzt \(format(last.value)), zwischen \(format(low)) und \(format(high))"
-            + (band.map { ", üblicher Bereich \(format($0.lowerBound)) bis \(format($0.upperBound))" } ?? "")
+        return String(localized: "\(values.count) Tage mit Wert, zuletzt \(format(last.value)), zwischen \(format(low)) und \(format(high))")
+            + (band.map { String(localized: ", üblicher Bereich \(format($0.lowerBound)) bis \(format($0.upperBound))") } ?? "")
     }
 }
 
@@ -491,14 +491,14 @@ enum ChartTone {
 
 /// Nutzerfreundliche Texte statt technischer Fehlermeldungen (E3: nichts verschweigen, aber verständlich).
 enum UserMessage {
-    static let healthLocked = "Apple Health ist gerade nicht lesbar – meist, weil das iPhone gesperrt ist. Entsperren und erneut öffnen."
-    static let healthAccess = "PlayerPulse bekommt keine Daten aus Apple Health. Prüfe in der Health-App unter Profil › Apps › PlayerPulse, welche Daten freigegeben sind."
-    static let noGPS = "Keine GPS-Route für diese Einheit – ohne Standortzugriff auf der Watch oder bei Workouts ohne Route gibt es keine Geschwindigkeit."
-    static let tooLittleHistory = "Noch zu wenig Verlauf – der Wert entsteht, sobald mehr Einheiten bzw. Tage mit Daten vorliegen."
+    static let healthLocked = String(localized: "Apple Health ist gerade nicht lesbar – meist, weil das iPhone gesperrt ist. Entsperren und erneut öffnen.")
+    static let healthAccess = String(localized: "PlayerPulse bekommt keine Daten aus Apple Health. Prüfe in der Health-App unter Profil › Apps › PlayerPulse, welche Daten freigegeben sind.")
+    static let noGPS = String(localized: "Keine GPS-Route für diese Einheit – ohne Standortzugriff auf der Watch oder bei Workouts ohne Route gibt es keine Geschwindigkeit.")
+    static let tooLittleHistory = String(localized: "Noch zu wenig Verlauf – der Wert entsteht, sobald mehr Einheiten bzw. Tage mit Daten vorliegen.")
 
     /// Health-Fehler in Alltagssprache; die technische Meldung nur als Zusatz für Rückfragen.
     static func health(_ error: String) -> String {
-        "\(healthAccess)\n\nTechnischer Hinweis: \(error)"
+        String(localized: "\(healthAccess)\n\nTechnischer Hinweis: \(error)")
     }
 }
 
@@ -533,69 +533,57 @@ struct InfoButton: View {
     }
 }
 
-/// Eine Erklärung vollständig (Phase 12.5, E54) – immer dieselben Fragen in derselben Reihenfolge: Was ist das? · Was bedeutet
-/// dein Wert? · Vergleich mit deinem Verlauf · Wie gemessen/berechnet? · Wofür nutzt PlayerPulse es? · Wie zuverlässig? ·
-/// Was lässt sich nicht ableiten? Fehlt ein Teil, fällt sein Abschnitt weg – nichts wird ergänzt.
+/// Eine Erklärung vollständig (Phase 12.5, E54; Reihenfolge Phase 12.11): zuerst das, was ein Spieler sofort braucht – Was ist
+/// das? · Was bedeutet dein Wert? · Was kann ich tun? · Was lässt sich nicht ableiten? –, Methodik und Datengrundlage
+/// eingeklappt darunter. Fehlt ein Teil, fällt sein Abschnitt weg – nichts wird ergänzt.
 struct ExplanationView: View {
     let explanation: ScoreExplanation
     var context: MetricContext?
 
     var body: some View {
+        let comparison = ExplanationContent.comparison(explanation, context)
         List {
             Section("Was ist das?") {
                 Text(explanation.meaning)
                 // Datenqualität (Phase 12.6): Herkunft immer sichtbar – keine Prozentzahl für „Genauigkeit“.
                 if let origin = explanation.origin {
                     StatusChip(title: origin.title, symbol: origin.symbol)
-                        .accessibilityLabel("Herkunft: \(origin.title)")
+                        .accessibilityLabel(Text("Herkunft: \(origin.title)"))
                 }
             }
-            Section(context.map { $0.isEmpty } == false ? "Was bedeutet dein Wert?" : "Wie ordnet PlayerPulse ein?") {
+            Section(context.map { $0.isEmpty } == false ? String(localized: "Was bedeutet dein Wert?") : String(localized: "Wie ordnet PlayerPulse ein?")) {
                 if let value = context?.value { LabeledContent("Dein Wert", value: value) }
                 if let status = context?.status { LabeledContent("Einordnung", value: status) }
                 if let caution = context?.caution {
                     StatusChip(status: .moderate, title: caution, symbol: "exclamationmark.triangle")
-                        .accessibilityLabel("Hinweis: \(caution)")
+                        .accessibilityLabel(Text("Hinweis: \(caution)"))
                 }
-                Text(ExplanationContent.assessment(explanation)).font(.subheadline)
+                ForEach(comparison, id: \.self) { Text($0).font(.ppSecondary) }
+                Text(ExplanationContent.assessment(explanation)).font(.ppSecondary)
             }
-            Section("Vergleich mit deinem persönlichen Verlauf") {
-                ForEach(ExplanationContent.comparison(explanation, context), id: \.self) { Text($0) }
-                Text(explanation.fluctuation).font(.subheadline)
-            }
-            Section("Wie wird er gemessen bzw. berechnet?") {
-                Text(explanation.calculation).font(.subheadline)
-                ForEach(explanation.used + explanation.dataSources, id: \.self) { Label($0, systemImage: "tray.full").font(.subheadline) }
-            }
-            if !explanation.missing.isEmpty {
-                Section("Fehlt gerade") {
-                    ForEach(explanation.missing, id: \.self) { Text($0).font(.subheadline) }
-                }
-            }
-            if let usage = explanation.usage {
-                Section("Wofür nutzt PlayerPulse das?") { Text(usage).font(.subheadline) }
-            }
-            if !explanation.influences.isEmpty {
-                Section("Was beeinflusst den Wert?") {
-                    ForEach(explanation.influences, id: \.self) { Text($0).font(.subheadline) }
-                }
-            }
-            if let reliability = explanation.reliability {
-                Section("Wie zuverlässig ist das?") { Text(reliability).font(.subheadline) }
+            if let action = explanation.action {
+                Section("Was kann ich tun?") { Text(action).font(.ppSecondary) }
             }
             Section {
-                ForEach(explanation.limitations, id: \.self) { Text($0).font(.subheadline) }
+                ForEach(explanation.limitations, id: \.self) { Text($0).font(.ppSecondary) }
             } header: {
                 Text("Was lässt sich daraus nicht ableiten?")
             } footer: {
                 Text(ScoreExplanation.disclaimer)
             }
-            if !explanation.references.isEmpty {
-                Section("Wissenschaftliche Grundlage") {
+            Section {
+                DisclosureGroup("Methodik und Daten") {
+                    Text(explanation.calculation).font(.ppSecondary)
+                    ForEach(explanation.used + explanation.dataSources, id: \.self) { Label($0, systemImage: "tray.full").font(.ppSecondary) }
+                    ForEach(explanation.missing, id: \.self) { Label($0, systemImage: "minus.circle").font(.ppSecondary) }
+                    if let usage = explanation.usage { LabeledContent("Wofür nutzt PlayerPulse das?") { Text(usage) }.font(.ppSecondary) }
+                    ForEach(explanation.influences, id: \.self) { Label($0, systemImage: "arrow.left.arrow.right").font(.ppSecondary) }
+                    Text(explanation.fluctuation).font(.ppSecondary)
+                    if let reliability = explanation.reliability { Text(reliability).font(.ppSecondary) }
                     ForEach(explanation.references, id: \.citation) { reference in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(reference.supports).font(.subheadline)
-                            Text(reference.citation).font(.caption).foregroundStyle(Palette.textSecondary)
+                            Text(reference.supports).font(.ppSecondary)
+                            Text(reference.citation).font(.ppFootnote).foregroundStyle(Palette.textSecondary)
                         }
                     }
                 }

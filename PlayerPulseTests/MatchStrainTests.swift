@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PlayerPulse
 
-// Phase 7.10 (Bug C, E34): Wie stark ein Spiel/Testspiel die Bereitschaft senkt, richtet sich nach der tatsächlichen Belastung
+// Phase 7.10 (Bug C, E34): Wie stark ein Spiel/Testspiel die Tagesform senkt, richtet sich nach der tatsächlichen Belastung
 // (`MatchStrain`): Session-RPE ≥ 600 AU hoch, ≥ 300 mittel, sonst gering. Ohne RPE: Pflichtspiel hoch (vorsichtig wie bisher),
 // Testspiel nach Spielzeit (Timeline-Nettospielzeit, sonst Dauer) ab 60 min mittel. Trainings nie, Bank (0 min) nie.
 // Abzüge: hoch −25 (< 24 h, auffällig/Deckel) / −15 / −5 bis 72 h; mittel −10 (< 24 h, nicht auffällig) / −5 bis 48 h; gering keiner.
@@ -147,7 +147,7 @@ struct MatchStrainLevelTests {
     }
 }
 
-// MARK: - Wirkung auf die Bereitschaft
+// MARK: - Wirkung auf die Tagesform
 
 struct MatchStrainReadinessTests {
     /// Training – auch sehr hart bewertet – löst nie die Spielregel aus.
@@ -174,7 +174,7 @@ struct MatchStrainReadinessTests {
         #expect(try loadFactor(steady + [recorded(.match, endedHoursAgo: 12)]).detail.contains("Spiel vor 12 h"))
     }
 
-    /// Mittlere Belastung < 24 h: nur −10, NICHT auffällig – kein Deckel, „Gute Bereitschaft“ bleibt möglich.
+    /// Mittlere Belastung < 24 h: nur −10, NICHT auffällig – kein Deckel, „Gute Tagesform“ bleibt möglich.
     @Test func moderateStrainWithin24hIsNotCapped() throws {
         let friendly = recorded(.friendly, endedHoursAgo: 12) // ohne RPE, 90 min
         #expect(try penalty(friendly) == 10)

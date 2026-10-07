@@ -60,7 +60,7 @@ nonisolated struct SprintTrack: Equatable, Sendable {
 
     /// Kurzbeschreibung, z. B. „Sprint 2 · 27,4 km/h · 3 s · 24 m“ – auch für VoiceOver.
     var summary: String {
-        "Sprint \(number) · \(Format.kmh(effort.peakSpeed)) km/h · \(Int(effort.duration.rounded())) s · \(Int(effort.distance.rounded())) m"
+        String(localized: "Sprint \(number) · \(Format.kmh(effort.peakSpeed)) km/h · \(Int(effort.duration.rounded())) s · \(Int(effort.distance.rounded())) m")
     }
 }
 
@@ -70,9 +70,9 @@ nonisolated enum PitchStyle: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .map: "Karte"
-        case .light: "Hell"
-        case .classic: "Klassisch"
+        case .map: String(localized: "Karte")
+        case .light: String(localized: "Hell")
+        case .classic: String(localized: "Klassisch")
         }
     }
 }

@@ -65,18 +65,19 @@ struct MetricTopicTests {
         #expect(Set(DataOrigin.allCases.map(\.symbol)).count == DataOrigin.allCases.count)
     }
 
-    /// Hoch/niedrig nur, wo es eine Regel gibt – reine Anzeigen (HF, Speed, Distanz, Kalorien) haben keine.
+    /// Hoch/niedrig nur, wo es eine Regel gibt – reine Anzeigen (HF, Speed, Distanz, Kalorien) haben keine. Sprints haben
+    /// seit Phase 12.11 ihre Zählregel als Einordnung (Schwelle + gemessenes Abbremsen, E62).
     @Test func assessmentOnlyWhereARuleExists() {
-        for topic in [MetricTopic.heartRate, .speed, .distance, .energy, .topSpeed, .sprints] {
+        for topic in [MetricTopic.heartRate, .speed, .distance, .energy] {
             #expect(topic.explanation?.assessment == nil, "\(topic)")
             #expect(ExplanationContent.assessment(topic.explanation!) == ScoreExplanation.noAssessment)
         }
-        for topic in [MetricTopic.readiness, .load, .sleep, .restingHR, .hrv, .wellness, .performance, .gpsQuality] {
+        for topic in [MetricTopic.readiness, .load, .sleep, .restingHR, .hrv, .wellness, .performance, .gpsQuality, .topSpeed, .sprints] {
             #expect(topic.explanation?.assessment != nil, "\(topic)")
         }
     }
 
-    /// Text und Rechnung laufen nicht auseinander: Zonengrenzen und Bereitschaftsgewichte kommen aus den Konstanten.
+    /// Text und Rechnung laufen nicht auseinander: Zonengrenzen und Tagesform-Gewichte kommen aus den Konstanten.
     @Test func textsUseLiveConstants() throws {
         let zones = try #require(MetricTopic.heartRateZones.explanation)
         for bound in HeartRateZone.lowerBounds {

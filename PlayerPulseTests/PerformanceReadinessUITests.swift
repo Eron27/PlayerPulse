@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PlayerPulse
 
-// Phase 12.3 (E52): reine Darstellungs-Logik für Leistung und Bereitschaft – Mini-Verlauf, Test-Übersicht, Farbrollen.
+// Phase 12.3 (E52): reine Darstellungs-Logik für Leistung und Tagesform – Mini-Verlauf, Test-Übersicht, Farbrollen.
 
 private let noon = Date(timeIntervalSinceReferenceDate: 812_635_200) // 2. Oktober 2026, 14:00 (Berlin)
 
@@ -68,7 +68,7 @@ struct PerformanceColorRoleTests {
         #expect(Set(PerformanceFactorKind.allCases.map(\.symbol)).count == PerformanceFactorKind.allCases.count)
     }
 
-    /// Bereitschaftsfaktoren: eigenes Symbol je Faktor.
+    /// Tagesform-Faktoren: eigenes Symbol je Faktor.
     @Test func readinessFactorSymbolsAreDistinct() {
         #expect(Set(RecoveryFactor.Kind.allCases.map(\.symbol)).count == RecoveryFactor.Kind.allCases.count)
     }

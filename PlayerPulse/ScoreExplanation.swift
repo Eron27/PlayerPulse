@@ -9,7 +9,7 @@ nonisolated struct ScoreExplanation: Equatable, Sendable {
         let supports: String
     }
 
-    static let disclaimer = "Keine medizinische Diagnose – Einordnung für Training und persönliche Entwicklung."
+    static let disclaimer = String(localized: "Keine medizinische Diagnose – Einordnung für Training und persönliche Entwicklung.")
 
     let title: String
     let meaning: String
@@ -33,11 +33,14 @@ nonisolated struct ScoreExplanation: Equatable, Sendable {
     /// Phase 12.6: Wird der Wert gegen deinen eigenen Verlauf eingeordnet? Nur dann fehlt ohne Verlauf etwas – sonst
     /// (feste Regel wie Zonen, reine Anzeige wie Kalorien) erscheint kein „noch nicht genug Daten“.
     var personalBaseline = false
+    /// Phase 12.11: „Was kann ich tun?“ – nur aus vorhandenen Regeln abgeleitet, nie medizinisch oder als Vorgabe. nil = kein
+    /// sinnvoller Hinweis (dann fehlt der Abschnitt).
+    var action: String? = nil
 
     /// Satz, wenn es keine Einordnungsregel gibt.
-    static let noAssessment = "PlayerPulse bewertet diesen Wert aktuell nicht anhand einer festen Grenze."
+    static let noAssessment = String(localized: "PlayerPulse bewertet diesen Wert aktuell nicht anhand einer festen Grenze.")
     /// Satz, wenn es eine persönliche Einordnung gäbe, aber der eigene Verlauf noch fehlt.
-    static let notEnoughPersonalData = "Noch nicht genug persönliche Daten für eine persönliche Einordnung."
+    static let notEnoughPersonalData = String(localized: "Noch nicht genug persönliche Daten für eine persönliche Einordnung.")
 }
 
 /// Woher ein Wert stammt (Phase 12.6, E55) – sichtbar an der Erklärung und in der Health-Übersicht. Bewusst keine
@@ -49,18 +52,18 @@ nonisolated enum DataOrigin: String, CaseIterable, Sendable {
     case healthImported
     /// Eine Schätzung von Apple (VO₂max, Energie, Schlaf, GPS-Genauigkeit – die Geschwindigkeit selbst ist gemessen).
     case appleEstimate
-    /// Von PlayerPulse aus deinen Daten berechnet (Bereitschaft, Index, Sprints, Zonen, Belastung).
+    /// Von PlayerPulse aus deinen Daten berechnet (Tagesform, Index, Sprints, Zonen, Belastung).
     case personalCalculation
     /// Deine eigene Angabe (RPE, Wellness, Tests).
     case selfReported
 
     var title: String {
         switch self {
-        case .measured: "Gemessen (Apple Watch)"
-        case .healthImported: "Aus Apple Health übernommen"
-        case .appleEstimate: "Schätzung von Apple"
-        case .personalCalculation: "Berechnung von PlayerPulse"
-        case .selfReported: "Deine eigene Angabe"
+        case .measured: String(localized: "Gemessen (Apple Watch)")
+        case .healthImported: String(localized: "Aus Apple Health übernommen")
+        case .appleEstimate: String(localized: "Schätzung von Apple")
+        case .personalCalculation: String(localized: "Berechnung von PlayerPulse")
+        case .selfReported: String(localized: "Deine eigene Angabe")
         }
     }
 
@@ -82,7 +85,7 @@ nonisolated enum ExplanationContent {
     static func comparison(_ explanation: ScoreExplanation, _ context: MetricContext?) -> [String] {
         guard let context, !context.isEmpty else { return [] }
         if context.usual != nil || context.range != nil {
-            return [context.usual.map { "Dein Vergleichswert: \($0)" }, context.range.map { "Dein üblicher Bereich: \($0)" }].compactMap { $0 }
+            return [context.usual.map { String(localized: "Dein Vergleichswert: \($0)") }, context.range.map { String(localized: "Dein üblicher Bereich: \($0)") }].compactMap { $0 }
         }
         // Ein Wert ist da, der eigene Verlauf noch nicht – ehrlich sagen statt eine Norm zu erfinden.
         return explanation.personalBaseline && context.value != nil ? [ScoreExplanation.notEnoughPersonalData] : []

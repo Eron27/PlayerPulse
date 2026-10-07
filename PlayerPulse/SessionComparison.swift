@@ -14,8 +14,8 @@ struct ComparisonPicker: View {
             let suggestion = sorted.first { $0.start < session.start && $0.kind.sessionType == session.kind.sessionType }
             List {
                 if others.isEmpty {
-                    EmptyHint(.noData, title: "Noch keine Vergleichseinheit",
-                              message: "Sobald es eine weitere Fußballeinheit gibt, lässt sie sich hier gegenüberstellen.")
+                    EmptyHint(.noData, title: String(localized: "Noch keine Vergleichseinheit"),
+                              message: String(localized: "Sobald es eine weitere Fußballeinheit gibt, lässt sie sich hier gegenüberstellen."))
                 }
                 if let suggestion {
                     Section("Vorschlag · vorherige gleiche Art") { row(suggestion) }
@@ -56,15 +56,15 @@ nonisolated struct SessionMetricComparison: Equatable {
             rows.append(Row(title: title, first: format(a), second: format(b), difference: delta(b - a)))
         }
         func signed(_ value: Double, _ text: String) -> String { (value > 0 ? "+" : value < 0 ? "−" : "±") + text }
-        add("Dauer", first.duration, second.duration, format: Format.minutes) { signed($0, "\(Int(abs($0) / 60)) min") }
-        add("Distanz", first.distance, second.distance, format: Format.km) { signed($0, Format.km(abs($0))) }
-        add("Ø HF", first.heartRate?.average, second.heartRate?.average, format: Format.bpm) { signed($0, Format.bpm(abs($0))) }
+        add(String(localized: "Dauer"), first.duration, second.duration, format: Format.minutes) { signed($0, String(localized: "\(Int(abs($0) / 60)) min")) }
+        add(String(localized: "Distanz"), first.distance, second.distance, format: Format.km) { signed($0, Format.km(abs($0))) }
+        add(String(localized: "Ø HF"), first.heartRate?.average, second.heartRate?.average, format: Format.bpm) { signed($0, Format.bpm(abs($0))) }
         if let a = first.load(.sessionRPE)?.load, let b = second.load(.sessionRPE)?.load {
             add("Session-RPE", a, b, format: Format.load) { signed($0, Format.load(abs($0))) }
         } else {
             add("HF-Belastung", first.heartRate?.load, second.heartRate?.load, format: Format.load) { signed($0, Format.load(abs($0))) }
         }
-        add("Höchstgeschwindigkeit", speeds(first), speeds(second), format: { Format.kmh($0) + " km/h" }) {
+        add(String(localized: "Höchstgeschwindigkeit"), speeds(first), speeds(second), format: { Format.kmh($0) + " km/h" }) {
             signed($0, Format.kmh(abs($0)) + " km/h")
         }
         self.rows = rows
@@ -79,7 +79,7 @@ extension ComparisonPicker {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(ComparisonSide.title(other)).font(.ppTitle)
-                Text(other.start.formatted(date: .abbreviated, time: .shortened) + " · " + (pitch?.name ?? "ohne Spielfeld: nur Kennzahlen"))
+                Text(other.start.formatted(date: .abbreviated, time: .shortened) + " · " + (pitch?.name ?? String(localized: "ohne Spielfeld: nur Kennzahlen")))
                     .font(.ppFootnote)
                     .foregroundStyle(Palette.textSecondary)
             }
@@ -155,7 +155,7 @@ struct SessionComparisonView: View {
             } header: {
                 Text("Raum")
             } footer: {
-                Text(orientationNote + " Farben je Einheit relativ, nicht zwischen den Einheiten geeicht.")
+                Text(orientationNote + String(localized: " Farben je Einheit relativ, nicht zwischen den Einheiten geeicht."))
             }
             if loaded, sessions.allSatisfy({ sides[$0.id]?.zones != nil }) {
                 Section {
@@ -182,7 +182,7 @@ struct SessionComparisonView: View {
             Text(ComparisonSide.title(session)).font(.subheadline.bold())
             Text(session.start.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
             if let side = sides[session.id] {
-                Text("\(side.pitch.name) · \(side.oriented ? "Angriff ↑" : "Tor B oben")")
+                Text("\(side.pitch.name) · \(side.oriented ? String(localized: "Angriff ↑") : String(localized: "Tor B oben"))")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -200,7 +200,7 @@ struct SessionComparisonView: View {
             } else if loaded {
                 Text("Keine Route oder kein Spielfeld").font(.caption).foregroundStyle(.secondary).frame(minHeight: 120)
             } else {
-                LoadingState(text: "Lade Vergleichseinheit …").frame(minHeight: 120)
+                LoadingState(text: String(localized: "Lade Vergleichseinheit …")).frame(minHeight: 120)
             }
         }
         .frame(maxWidth: .infinity)
@@ -227,15 +227,15 @@ struct SessionComparisonView: View {
         } else {
             // Richtungsunabhängige Gruppen, wieder zusammen 100 %.
             let thirds = zones.map { $0.map { ZoneStats.rounded([$0.thirds[0] + $0.thirds[2], $0.thirds[1]]) } }
-            rows.append(row("beide Tor-Drittel", thirds.map { $0?[0] }))
-            rows.append(row("mittleres Drittel", thirds.map { $0?[1] }))
+            rows.append(row(String(localized: "beide Tor-Drittel"), thirds.map { $0?[0] }))
+            rows.append(row(String(localized: "mittleres Drittel"), thirds.map { $0?[1] }))
             if lanes {
                 let groups = zones.map { $0.map { z in
                     ZoneStats.rounded([z.lanes[0] + z.lanes[4], z.lanes[1] + z.lanes[3], z.lanes[2]], step: ZoneStats.laneStep)
                 } }
-                rows.append(row("Flügel (beide)", groups.map { $0?[0] }, dividerBefore: true))
-                rows.append(row("Halbräume (beide)", groups.map { $0?[1] }))
-                rows.append(row("Mitte", groups.map { $0?[2] }))
+                rows.append(row(String(localized: "Flügel (beide)"), groups.map { $0?[0] }, dividerBefore: true))
+                rows.append(row(String(localized: "Halbräume (beide)"), groups.map { $0?[1] }))
+                rows.append(row(String(localized: "Mitte"), groups.map { $0?[2] }))
             }
         }
         return ZoneTable(columns: sessions.map { $0.start.formatted(.dateTime.day().month(.twoDigits)) }, rows: rows)
@@ -248,9 +248,9 @@ struct SessionComparisonView: View {
     /// Unterschiedliche Ausrichtung offen sagen – dann bedeutet oben/unten nicht dasselbe.
     private var orientationNote: String {
         let oriented = sessions.compactMap { sides[$0.id]?.oriented }
-        guard oriented.count == sessions.count else { return "Spiel: beide Halbzeiten; Training: ganze Einheit." }
-        if oriented.allSatisfy({ $0 }) { return "Beide mit Angriff nach oben (Seitenwechsel gedreht). ◎ Aufenthaltszentrum." }
-        if oriented.allSatisfy({ !$0 }) { return "Beide wie kalibriert: Tor B oben, links/rechts mit Blick auf Tor B. ◎ Aufenthaltszentrum." }
-        return "Achtung: Eine Einheit ist nach Angriffsrichtung ausgerichtet, die andere wie kalibriert – oben/unten und links/rechts bedeuten nicht dasselbe. Die Tabelle zeigt deshalb nur richtungsunabhängige Zonen."
+        guard oriented.count == sessions.count else { return String(localized: "Spiel: beide Halbzeiten; Training: ganze Einheit.") }
+        if oriented.allSatisfy({ $0 }) { return String(localized: "Beide mit Angriff nach oben (Seitenwechsel gedreht). ◎ Aufenthaltszentrum.") }
+        if oriented.allSatisfy({ !$0 }) { return String(localized: "Beide wie kalibriert: Tor B oben, links/rechts mit Blick auf Tor B. ◎ Aufenthaltszentrum.") }
+        return String(localized: "Achtung: Eine Einheit ist nach Angriffsrichtung ausgerichtet, die andere wie kalibriert – oben/unten und links/rechts bedeuten nicht dasselbe. Die Tabelle zeigt deshalb nur richtungsunabhängige Zonen.")
     }
 }

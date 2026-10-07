@@ -95,11 +95,11 @@ struct SessionDetailView: View {
             }
             if let position = note?.position { LabeledContent("Position", value: Self.position(position)) }
             if let tags = note?.tags, !tags.isEmpty { LabeledContent("Schwerpunkt", value: tags.map(\.title).joined(separator: ", ")) }
-            if let pitch { LabeledContent("Platz", value: pitch.name.isEmpty ? "Spielfeld" : pitch.name) }
+            if let pitch { LabeledContent("Platz", value: pitch.name.isEmpty ? String(localized: "Spielfeld") : pitch.name) }
             if let text = note?.note { Text(text).font(.subheadline) }
             if session.football == nil && note == nil && pitch == nil {
-                Text(session.kind.isFootball ? "Noch keine eigenen Angaben – über „Ergänzen“ RPE, Schwerpunkt, Position, Platz und Notiz eintragen."
-                                             : "Noch keine eigenen Angaben – über „Ergänzen“ Schwerpunkt und Notiz eintragen.")
+                Text(session.kind.isFootball ? String(localized: "Noch keine eigenen Angaben – über „Ergänzen“ RPE, Schwerpunkt, Position, Platz und Notiz eintragen.")
+                                             : String(localized: "Noch keine eigenen Angaben – über „Ergänzen“ Schwerpunkt und Notiz eintragen."))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -116,8 +116,8 @@ struct SessionDetailView: View {
                 MetricHeader(value: session.duration.map { "\(Int($0 / 60))" } ?? "–", unit: session.duration == nil ? nil : "min",
                              title: session.kind.isFootball ? session.kind.sessionType.title : session.title,
                              subtitle: timeRange)
-                let stats = [session.distance.map { ("Distanz", Format.km($0)) },
-                             session.heartRate?.average.map { ("Ø HF", Format.bpm($0)) },
+                let stats = [session.distance.map { (String(localized: "Distanz"), Format.km($0)) },
+                             session.heartRate?.average.map { (String(localized: "Ø HF"), Format.bpm($0)) },
                              loadSummary.value == "–" ? nil : (loadSummary.label, loadSummary.value)].compactMap { $0 }
                 if !stats.isEmpty {
                     StatRow {
@@ -129,9 +129,9 @@ struct SessionDetailView: View {
             LabeledContent("Quelle", value: session.source.title)
             if let energy = session.energy {
                 HStack {
-                    LabeledContent("Kalorien", value: "\(Int(energy)) kcal")
+                    LabeledContent("Kalorien", value: String(localized: "\(Int(energy)) kcal"))
                     if let explanation = MetricTopic.energy.explanation {
-                        InfoButton(explanation: explanation, context: MetricContext(value: "\(Int(energy)) kcal"))
+                        InfoButton(explanation: explanation, context: MetricContext(value: String(localized: "\(Int(energy)) kcal")))
                     }
                 }
             }
@@ -148,12 +148,12 @@ struct SessionDetailView: View {
         Section {
             let end = session.end ?? .now
             let halftime = timeline.firstHalfEnd.flatMap { first in timeline.secondHalfStart.map { $0.timeIntervalSince(first) } }
-            let stats = [timeline.kickoff.map { ("Anpfiff", $0.formatted(date: .omitted, time: .shortened)) },
-                         timeline.matchEnd.map { ("Abpfiff", $0.formatted(date: .omitted, time: .shortened)) },
-                         timeline.playTime(at: end).map { ("Nettospielzeit", "\(Int(($0 / 60).rounded())) min") },
-                         timeline.warmupDuration.flatMap { $0 > 0 ? ("Aufwärmen", "\(Int(($0 / 60).rounded())) min") : nil },
-                         halftime.map { ("Halbzeitpause", "\(Int(($0 / 60).rounded())) min") },
-                         pauses.isEmpty ? nil : ("Pausen (Watch)", "\(pauses.count) · \(Int((pauses.reduce(0) { $0 + $1.duration } / 60).rounded())) min")]
+            let stats = [timeline.kickoff.map { (String(localized: "Anpfiff"), $0.formatted(date: .omitted, time: .shortened)) },
+                         timeline.matchEnd.map { (String(localized: "Abpfiff"), $0.formatted(date: .omitted, time: .shortened)) },
+                         timeline.playTime(at: end).map { (String(localized: "Nettospielzeit"), String(localized: "\(Int(($0 / 60).rounded())) min")) },
+                         timeline.warmupDuration.flatMap { $0 > 0 ? (String(localized: "Aufwärmen"), String(localized: "\(Int(($0 / 60).rounded())) min")) : nil },
+                         halftime.map { (String(localized: "Halbzeitpause"), String(localized: "\(Int(($0 / 60).rounded())) min")) },
+                         pauses.isEmpty ? nil : (String(localized: "Pausen (Watch)"), String(localized: "\(pauses.count) · \(Int((pauses.reduce(0) { $0 + $1.duration } / 60).rounded())) min"))]
                 .compactMap { $0 }
             if !stats.isEmpty {
                 StatRow { ForEach(stats.prefix(3), id: \.0) { Stat(label: $0.0, value: $0.1) } }
@@ -174,11 +174,11 @@ struct SessionDetailView: View {
     private var heartRateSection: some View {
         Section {
             if session.heartRate == nil {
-                EmptyHint(.noData, title: "Keine HF-Messung", message: "Diese Einheit hat keine Herzfrequenz – z. B. ohne Uhr aufgezeichnet.")
+                EmptyHint(.noData, title: String(localized: "Keine HF-Messung"), message: String(localized: "Diese Einheit hat keine Herzfrequenz – z. B. ohne Uhr aufgezeichnet."))
             } else {
                 StatRow {
-                    Stat(label: "Ø HF", value: Format.bpm(session.heartRate?.average))
-                    Stat(label: "Max HF", value: Format.bpm(session.heartRate?.max))
+                    Stat(label: String(localized: "Ø HF"), value: Format.bpm(session.heartRate?.average))
+                    Stat(label: String(localized: "Max HF"), value: Format.bpm(session.heartRate?.max))
                 }
                 heartRateChart
                 zones(maxHR)
@@ -190,14 +190,15 @@ struct SessionDetailView: View {
                 // Phase 12.6: ⓘ Herzfrequenz im Kopf (Ø, Max, HFmax), ⓘ Zonen direkt an der Zonenleiste.
                 if let heartRate = MetricTopic.heartRate.explanation {
                     InfoButton(explanation: heartRate, context: session.heartRate.map { hr in
-                        MetricContext(value: "Ø \(Format.bpm(hr.average)) · Max \(Format.bpm(hr.max))",
-                                      usual: maxHR.map { "HFmax \(Int($0.value.rounded())) bpm (\($0.source.title))" })
+                        MetricContext(value: String(localized: "Ø \(Format.bpm(hr.average)) · Max \(Format.bpm(hr.max))"),
+                                      usual: maxHR.map { String(localized: "HFmax \(Int($0.value.rounded())) bpm (\($0.source.title))") })
                     })
                 }
             }
         } footer: {
             if let maxHR, session.heartRate != nil {
-                Text("Zonen nach Anteil an HFmax \(Int(maxHR.value.rounded())) bpm (\(maxHR.source.title)): Z1 ab 50 %, Z2 60 %, Z3 70 %, Z4 80 %, Z5 90 %. Lücken über 60 s zählen nicht.")
+                // Schwellen und Lückenregel stehen im ⓘ der Zonen (Phase 12.11).
+                Text("Zonen nach deiner HFmax \(Int(maxHR.value.rounded())) bpm")
             }
         }
     }
@@ -206,13 +207,13 @@ struct SessionDetailView: View {
     private var loadSection: some View {
         Section {
             if session.load(.sessionRPE) == nil && session.heartRate?.load == nil && session.minutes == nil {
-                EmptyHint(.noData, title: "Keine Belastung erfasst",
-                          message: session.rating == nil ? "Weder Bewertung noch HF oder Dauer." : "RPE \(session.rating?.rpe ?? 0)/10 – ohne Dauer keine Session-RPE.")
+                EmptyHint(.noData, title: String(localized: "Keine Belastung erfasst"),
+                          message: session.rating == nil ? String(localized: "Weder Bewertung noch HF oder Dauer.") : String(localized: "RPE \(session.rating?.rpe ?? 0)/10 – ohne Dauer keine Session-RPE."))
             } else {
                 StatRow {
                     Stat(label: "Session-RPE", value: sessionRPE)
                     Stat(label: "HF-Belastung", value: Format.load(session.heartRate?.load))
-                    Stat(label: "Minuten", value: session.minutes.map { "\(Int($0))" } ?? "–")
+                    Stat(label: String(localized: "Minuten"), value: session.minutes.map { "\(Int($0))" } ?? "–")
                 }
             }
             if session.kind.isFootball && session.rating == nil {
@@ -224,7 +225,7 @@ struct SessionDetailView: View {
                 Spacer()
                 InfoButton(explanation: Explanations.rpe, context: MetricContext(
                     value: sessionRPE == "–" ? nil : "Session-RPE \(sessionRPE)",
-                    caution: session.kind.isFootball && session.rating == nil ? "Noch nicht bewertet" : nil))
+                    caution: session.kind.isFootball && session.rating == nil ? String(localized: "Noch nicht bewertet") : nil))
             }
         } footer: {
             Text("Drei verschiedene Messgrößen – nie miteinander verrechnet. Die Wochenbelastung nutzt immer nur eine davon.")
@@ -242,12 +243,12 @@ struct SessionDetailView: View {
             let step = max(1, heartRates.count / 300)
             let points = stride(from: 0, to: heartRates.count, by: step).map { heartRates[$0] }
             Chart(points, id: \.date) { point in
-                LineMark(x: .value("Zeit", point.date), y: .value("HF", point.bpm))
+                LineMark(x: .value(String(localized: "Zeit"), point.date), y: .value("HF", point.bpm))
                     .foregroundStyle(MetricKind.heartRate.color)
                     .interpolationMethod(.monotone)
             }
             .chartYScale(domain: .automatic(includesZero: false))
-            .chartContainer(.regular, label: "Herzfrequenzverlauf, \(Int(heartRates.map(\.bpm).min() ?? 0)) bis \(Int(heartRates.map(\.bpm).max() ?? 0)) bpm")
+            .chartContainer(.regular, label: String(localized: "Herzfrequenzverlauf, \(Int(heartRates.map(\.bpm).min() ?? 0)) bis \(Int(heartRates.map(\.bpm).max() ?? 0)) bpm"))
         }
     }
 
@@ -261,12 +262,12 @@ struct SessionDetailView: View {
     private var loadSummary: (label: String, value: String) {
         if let entry = session.load(.sessionRPE) { return ("Session-RPE", Format.load(entry.load)) }
         if let load = session.heartRate?.load { return ("HF-Belastung", Format.load(load)) }
-        return ("Belastung", "–")
+        return (String(localized: "Belastung"), "–")
     }
 
     private var sessionRPE: String {
         guard let entry = session.load(.sessionRPE), let rpe = session.rating?.rpe, let minutes = session.minutes else { return "–" }
-        return "\(Format.load(entry.load)) (RPE \(rpe) × \(Int(minutes)) min)"
+        return String(localized: "\(Format.load(entry.load)) (RPE \(rpe) × \(Int(minutes)) min)")
     }
 
     @ViewBuilder
@@ -275,27 +276,27 @@ struct SessionDetailView: View {
             if let heartRates {
                 let durations = HeartRateZone.durations(samples: heartRates, maxHR: reference.value)
                 if durations.allSatisfy({ $0 == 0 }) {
-                    EmptyHint(.noData, title: "Keine Zonen", message: "Keine HF-Werte in Apple Health für diese Einheit.")
+                    EmptyHint(.noData, title: String(localized: "Keine Zonen"), message: String(localized: "Keine HF-Werte in Apple Health für diese Einheit."))
                 } else {
                     VStack(alignment: .leading, spacing: Spacing.xs) {
                         HStack {
                             Text("Zeit je Zone").font(.ppSecondary)
                             Spacer()
                             if let zones = MetricTopic.heartRateZones.explanation {
-                                InfoButton(explanation: zones, context: MetricContext(value: "HFmax \(Int(reference.value.rounded())) bpm · \(reference.source.title)"))
+                                InfoButton(explanation: zones, context: MetricContext(value: String(localized: "HFmax \(Int(reference.value.rounded())) bpm · \(reference.source.title)")))
                             }
                         }
                         ZoneShareBar(durations: durations)
                     }
                 }
             } else if unreadable {
-                EmptyHint(.sourceUnavailable, title: "Apple Health gerade nicht lesbar", message: UserMessage.healthLocked)
+                EmptyHint(.sourceUnavailable, title: String(localized: "Apple Health gerade nicht lesbar"), message: UserMessage.healthLocked)
             } else {
-                LoadingState(text: "Lade Herzfrequenz …")
+                LoadingState(text: String(localized: "Lade Herzfrequenz …"))
             }
         } else {
-            EmptyHint(.notEnoughPersonalData, title: "Keine Zonen",
-                      message: "HFmax fehlt – Geburtsdatum in Apple Health oder im Profil eintragen.")
+            EmptyHint(.notEnoughPersonalData, title: String(localized: "Keine Zonen"),
+                      message: String(localized: "HFmax fehlt – Geburtsdatum in Apple Health oder im Profil eintragen."))
         }
     }
 
@@ -309,7 +310,7 @@ struct SessionDetailView: View {
     private var gps: some View {
         if let route {
             if route.isEmpty {
-                EmptyHint(.noData, title: "Keine GPS-Route", message: UserMessage.noGPS)
+                EmptyHint(.noData, title: String(localized: "Keine GPS-Route"), message: UserMessage.noGPS)
             } else {
                 let stats = DeviceCheck.RouteStats(samples: route)
                 let report = sprintReport
@@ -317,11 +318,11 @@ struct SessionDetailView: View {
                 let top = report.map(\.main.maxSpeed) ?? SpeedAnalysis(samples: route).maxSpeed
                 let good = stats.medianAccuracy.map { $0 <= RouteQuality.limitedAccuracy } ?? false
                 VStack(alignment: .leading, spacing: Spacing.xs) {
-                    MetricHeader(value: top.map(Format.kmh) ?? "–", unit: "km/h", title: "Höchstgeschwindigkeit",
-                                 subtitle: report.flatMap { $0.shareOfBest.map { "\(Int(($0 * 100).rounded())) % deiner Bestleistung" } }
-                                    ?? (report?.isSeparated == true ? "nur Spielzeit" : nil))
+                    MetricHeader(value: top.map(Format.kmh) ?? "–", unit: "km/h", title: String(localized: "Höchstgeschwindigkeit"),
+                                 subtitle: report.flatMap { $0.shareOfBest.map { String(localized: "\(Int(($0 * 100).rounded())) % deiner Bestleistung") } }
+                                    ?? (report?.isSeparated == true ? String(localized: "nur Spielzeit") : nil))
                     StatusChip(status: good ? .good : .moderate,
-                               title: "GPS " + (stats.medianAccuracy.map { "~\(Int($0.rounded())) m" } ?? "ohne Genauigkeit") + (good ? " · gut" : " · eingeschränkt"),
+                               title: "GPS " + (stats.medianAccuracy.map { String(localized: "~\(Int($0.rounded())) m") } ?? String(localized: "ohne Genauigkeit")) + (good ? String(localized: " · gut") : String(localized: " · eingeschränkt")),
                                symbol: "location.fill")
                 }
                 .padding(.vertical, Spacing.xxs)
@@ -333,12 +334,12 @@ struct SessionDetailView: View {
                 // Technik eingeklappt.
                 DisclosureGroup {
                     LabeledContent("Routenpunkte", value: "\(stats.points)")
-                    LabeledContent("Mit Geschwindigkeit", value: stats.speedShare.map { "\(Int(($0 * 100).rounded())) %" } ?? "–")
+                    LabeledContent("Mit Geschwindigkeit", value: stats.speedShare.map { String(localized: "\(Int(($0 * 100).rounded())) %") } ?? "–")
                     HStack {
                         Text("Was bedeutet das?")
                         Spacer()
                         InfoButton(explanation: Explanations.gpsQuality, context: stats.medianAccuracy.map {
-                            MetricContext(value: "Median ~\(Int($0.rounded())) m", status: good ? "gut" : "eingeschränkt")
+                            MetricContext(value: String(localized: "Median ~\(Int($0.rounded())) m"), status: good ? "gut" : String(localized: "eingeschränkt"))
                         })
                     }
                 } label: {
@@ -346,9 +347,9 @@ struct SessionDetailView: View {
                 }
             }
         } else if unreadable {
-            EmptyHint(.sourceUnavailable, title: "Apple Health gerade nicht lesbar", message: UserMessage.healthLocked)
+            EmptyHint(.sourceUnavailable, title: String(localized: "Apple Health gerade nicht lesbar"), message: UserMessage.healthLocked)
         } else {
-            LoadingState(text: "Lade GPS-Route …")
+            LoadingState(text: String(localized: "Lade GPS-Route …"))
         }
     }
 

@@ -11,12 +11,12 @@ nonisolated struct HistoryFilter: Equatable {
 
         var title: String {
             switch self {
-            case .all: "Alle"
-            case .training: "Training"
-            case .match: "Spiel"
-            case .friendly: "Testspiel"
-            case .individual: "Individuell"
-            case .otherSport: "Andere Sportarten"
+            case .all: String(localized: "Alle")
+            case .training: String(localized: "Training")
+            case .match: String(localized: "Spiel")
+            case .friendly: String(localized: "Testspiel")
+            case .individual: String(localized: "Individuell")
+            case .otherSport: String(localized: "Andere Sportarten")
             }
         }
 
@@ -138,9 +138,9 @@ struct HistoryView: View {
             DataContainer(store: store, health: health) {
                 if all.isEmpty {
                     CenteredEmptyState {
-                        EmptyHint(.noData, title: "Noch keine Einheiten",
-                                  message: "Workouts aus Apple Health erscheinen hier automatisch – Fußball, Läufe und andere Sportarten. Spiele ohne Uhr trägst du selbst ein.",
-                                  action: ("Spiel ohne Uhr eintragen", { addingMatch = true }))
+                        EmptyHint(.noData, title: String(localized: "Noch keine Einheiten"),
+                                  message: String(localized: "Workouts aus Apple Health erscheinen hier automatisch – Fußball, Läufe und andere Sportarten. Spiele ohne Uhr trägst du selbst ein."),
+                                  action: (String(localized: "Spiel ohne Uhr eintragen"), { addingMatch = true }))
                     }
                 } else {
                     List {
@@ -158,7 +158,9 @@ struct HistoryView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: Spacing.xs) {
                                     ForEach(HistoryFilter.quickCategories) { category in
-                                        FilterChip(title: category.title, isSelected: filter.category == category) { filter.category = category }
+                                        FilterChip(title: category.title, isSelected: filter.category == category) {
+                                            withAnimation(.snappy) { filter.category = category }
+                                        }
                                     }
                                 }
                                 .padding(.horizontal, Spacing.m)
@@ -167,7 +169,7 @@ struct HistoryView: View {
                             .listRowBackground(Color.clear)
                             if filter.isActive || rangeActive {
                                 HStack {
-                                    Text("\(entries.count) \(entries.count == 1 ? "Einheit" : "Einheiten")"
+                                    Text("\(entries.count) \(entries.count == 1 ? String(localized: "Einheit") : String(localized: "Einheiten"))"
                                          + ([rangeActive ? range.title : nil, filter.category == .all ? nil : filter.category.title, filter.tag?.title]
                                             .compactMap { $0 }.map { " · \($0)" }.joined()))
                                         .font(.ppSecondary)
@@ -183,8 +185,8 @@ struct HistoryView: View {
                         }
                         if entries.isEmpty {
                             Section {
-                                EmptyHint(icon: "magnifyingglass", title: "Keine passende Einheit",
-                                          message: "Keine Einheit passt zu Zeitraum, Filter oder Suche – Filter zurücksetzen oder anders suchen.")
+                                EmptyHint(icon: "magnifyingglass", title: String(localized: "Keine passende Einheit"),
+                                          message: String(localized: "Keine Einheit passt zu Zeitraum, Filter oder Suche – Filter zurücksetzen oder anders suchen."))
                             }
                         }
                         ForEach(months) { month in
@@ -204,21 +206,17 @@ struct HistoryView: View {
                                 // Monat groß, darunter Anzahl und – nur wenn jede Einheit eine Dauer hat – die Summe.
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(month.start.formatted(.dateTime.month(.wide).year())).font(.ppTitle).foregroundStyle(Palette.textPrimary)
-                                    Text(["\(month.sessions.count) \(month.sessions.count == 1 ? "Einheit" : "Einheiten")",
+                                    Text(["\(month.sessions.count) \(month.sessions.count == 1 ? String(localized: "Einheit") : String(localized: "Einheiten"))",
                                           month.totalDuration.map(HistoryFilter.Month.format)].compactMap { $0 }.joined(separator: " · "))
                                         .font(.ppFootnote.monospacedDigit())
                                 }
                                 .textCase(nil)
                                 .accessibilityElement(children: .combine)
                                 .accessibilityAddTraits(.isHeader)
-                            } footer: {
-                                if month.id == months.last?.id {
-                                    Text("Nach links wischen: ausblenden oder löschen (nur eigene Einheiten; andere bleiben in Apple Health). Nach rechts: bewerten.")
-                                }
                             }
                         }
                     }
-                    .searchable(text: $filter.query, prompt: "Gegner, Notiz, Position, Schwerpunkt …")
+                    .searchable(text: $filter.query, prompt: String(localized: "Gegner, Notiz, Position, Schwerpunkt …"))
                 }
             }
             .navigationTitle("Training")
@@ -245,7 +243,7 @@ struct HistoryView: View {
                         Button("Eigener Zeitraum …", systemImage: "calendar") { choosingRange = true }
                         if !hidden.isEmpty {
                             Divider()
-                            Button(showHidden ? "Ausgeblendete verbergen" : "Ausgeblendete zeigen (\(hidden.count))",
+                            Button(showHidden ? String(localized: "Ausgeblendete verbergen") : String(localized: "Ausgeblendete zeigen (\(hidden.count))"),
                                    systemImage: showHidden ? "eye.slash" : "eye") { showHidden.toggle() }
                         }
                     } label: {
@@ -306,8 +304,8 @@ struct HistoryView: View {
 
     private func title(_ deletion: PendingDeletion?) -> String {
         switch deletion {
-        case .session(let session): "\(session.title) vom \(session.start.formatted(date: .abbreviated, time: .shortened)) löschen?"
-        case .match(let match): "Spiel vom \(match.date.formatted(date: .abbreviated, time: .shortened)) löschen?"
+        case .session(let session): String(localized: "\(session.title) vom \(session.start.formatted(date: .abbreviated, time: .shortened)) löschen?")
+        case .match(let match): String(localized: "Spiel vom \(match.date.formatted(date: .abbreviated, time: .shortened)) löschen?")
         case nil: ""
         }
     }
@@ -322,7 +320,7 @@ struct HistoryView: View {
                     try await store.delete(session.id)
                     await health.load(force: true)
                 } catch {
-                    deletionError = "Apple Health hat das Löschen abgelehnt. Du kannst die Einheit in der Health-App löschen oder hier ausblenden."
+                    deletionError = String(localized: "Apple Health hat das Löschen abgelehnt. Du kannst die Einheit in der Health-App löschen oder hier ausblenden.")
                 }
             }
         }
@@ -366,8 +364,8 @@ private struct SessionRow: View {
                 }
                 if let football = session.football {
                     let personal = [football.minutesPlayed.map { "\($0) min" + (football.role.map { " · \($0.title)" } ?? "") },
-                                    football.goals.flatMap { $0 > 0 ? "\($0) \($0 == 1 ? "Tor" : "Tore")" : nil },
-                                    football.assists.flatMap { $0 > 0 ? "\($0) \($0 == 1 ? "Vorlage" : "Vorlagen")" : nil }].compactMap { $0 }
+                                    football.goals.flatMap { $0 > 0 ? "\($0) \($0 == 1 ? String(localized: "Tor") : String(localized: "Tore"))" : nil },
+                                    football.assists.flatMap { $0 > 0 ? "\($0) \($0 == 1 ? String(localized: "Vorlage") : String(localized: "Vorlagen"))" : nil }].compactMap { $0 }
                     if !personal.isEmpty { Text(personal.joined(separator: " · ")).font(.ppFootnote).foregroundStyle(Palette.textSecondary) }
                 }
                 let extras = [note?.position, note?.tags.isEmpty == false ? note?.tags.map(\.title).joined(separator: ", ") : nil].compactMap { $0 }

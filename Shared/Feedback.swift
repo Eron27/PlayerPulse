@@ -41,7 +41,7 @@ nonisolated struct TrainingFeedback: Codable, Equatable, Identifiable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let rpe = try container.decode(Int.self, forKey: .rpe)
         guard Self.rpeRange.contains(rpe) else {
-            throw DecodingError.dataCorruptedError(forKey: .rpe, in: container, debugDescription: "RPE \(rpe) außerhalb 1–10")
+            throw DecodingError.dataCorruptedError(forKey: .rpe, in: container, debugDescription: String(localized: "RPE \(rpe) außerhalb 1–10"))
         }
         workoutID = try container.decode(UUID.self, forKey: .workoutID)
         self.rpe = rpe

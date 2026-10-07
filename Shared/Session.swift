@@ -8,10 +8,10 @@ nonisolated enum SessionType: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .training: "Training"
-        case .match: "Spiel"
-        case .friendly: "Testspiel"
-        case .individual: "Individuelles Training"
+        case .training: String(localized: "Training")
+        case .match: String(localized: "Spiel")
+        case .friendly: String(localized: "Testspiel")
+        case .individual: String(localized: "Individuelles Training")
         }
     }
 

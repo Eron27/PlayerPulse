@@ -8,18 +8,18 @@ nonisolated enum WorkoutField: String, CaseIterable, Codable, Sendable {
     /// Für die Auswahl am iPhone.
     var title: String {
         switch self {
-        case .duration: "Dauer"
-        case .heartRate: "Herzfrequenz"
+        case .duration: String(localized: "Dauer")
+        case .heartRate: String(localized: "Herzfrequenz")
         case .heartRateZone: "HF-Zone"
-        case .distance: "Distanz"
-        case .currentSpeed: "Aktuelle Geschwindigkeit"
+        case .distance: String(localized: "Distanz")
+        case .currentSpeed: String(localized: "Aktuelle Geschwindigkeit")
         case .topSpeed: "Top-Speed"
-        case .lastSprint: "Letzter Sprint (live)"
-        case .sprintCount: "Sprintanzahl (live)"
-        case .averageSprintSpeed: "Ø Sprintgeschwindigkeit (live)"
-        case .averageSpeed: "Ø Geschwindigkeit"
-        case .energy: "Kalorien"
-        case .load: "Belastung (HF)"
+        case .lastSprint: String(localized: "Letzter Sprint (live)")
+        case .sprintCount: String(localized: "Sprintanzahl (live)")
+        case .averageSprintSpeed: String(localized: "Ø Sprintgeschwindigkeit (live)")
+        case .averageSpeed: String(localized: "Ø Geschwindigkeit")
+        case .energy: String(localized: "Kalorien")
+        case .load: String(localized: "Belastung (HF)")
         }
     }
 

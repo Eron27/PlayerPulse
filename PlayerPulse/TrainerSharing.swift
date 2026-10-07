@@ -40,11 +40,11 @@ struct TrainerShareView: View {
                         .frame(width: 205)
                     Text(card.bottom).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                     HStack(spacing: 4) {
-                        Text("wenig")
+                        Text(String(localized: "wenig"))
                         LinearGradient(colors: [0.05, 0.3, 0.55, 0.8, 1].map(HeatmapCanvas.color), startPoint: .leading, endPoint: .trailing)
                             .frame(height: 5)
                             .clipShape(.capsule)
-                        Text("viel")
+                        Text(String(localized: "viel"))
                     }
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -54,8 +54,8 @@ struct TrainerShareView: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 12) {
-                    rows("Drittel", card.thirds)
-                    if !card.lanes.isEmpty { rows("Korridore", card.lanes) }
+                    rows(String(localized: "Drittel"), card.thirds)
+                    if !card.lanes.isEmpty { rows(String(localized: "Korridore"), card.lanes) }
                     Text(card.orientation).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
@@ -111,7 +111,7 @@ struct SharePreviewSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Fertig") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: Image(uiImage: image), preview: SharePreview("PlayerPulse Heatmap", image: Image(uiImage: image)))
+                    ShareLink(item: Image(uiImage: image), preview: SharePreview(String(localized: "PlayerPulse Heatmap"), image: Image(uiImage: image)))
                 }
             }
         }

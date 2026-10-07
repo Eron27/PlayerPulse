@@ -1,0 +1,57 @@
+{
+  "sourceLanguage": "de",
+  "strings": {
+    "CFBundleDisplayName": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse"
+          }
+        }
+      }
+    },
+    "NSHealthShareUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse liest Trainings, Herzfrequenz, Distanz, Kalorien, Laufwege (GPS) und Geburtsdatum für Historie und Trainingsbelastung sowie Schlaf, Ruhepuls, HRV und Cardio-Fitness, um deine Tagesform einzuschätzen. Fehlende Daten werden nie geschätzt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse reads workouts, heart rate, distance, calories, running routes (GPS) and date of birth for your history and training load, as well as sleep, resting heart rate, HRV and cardio fitness to assess your readiness. Missing data is never estimated."
+          }
+        }
+      }
+    },
+    "NSHealthUpdateUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse speichert deine Trainingseinheiten inklusive Laufweg (GPS) in Apple Health."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse saves your training sessions including your running route (GPS) in Apple Health."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

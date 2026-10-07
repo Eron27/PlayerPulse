@@ -457,7 +457,7 @@ struct InsightNotEnoughDataTests {
         #expect(report(inputs).kinds == [.sleepLow])
     }
 
-    /// Prove-it (rot): Ohne Profilwert liefert die Bereitschaft bei < 7 Tagen Historie gar keinen Ruhepuls-Faktor –
+    /// Prove-it (rot): Ohne Profilwert liefert die Tagesform bei < 7 Tagen Historie gar keinen Ruhepuls-Faktor –
     /// die Engine meldet dann „kein aktueller Wert“, obwohl der heutige Wert vorliegt und nur der Schnitt fehlt.
     @Test func restingHRNeedsSevenDaysWithoutProfile() {
         var inputs = normal()
@@ -782,7 +782,7 @@ struct InsightPersonalBaselineTests {
         #expect(report(inputs).kinds == [.sleepLow])
     }
 
-    /// Die Bereitschaft misst Schlaf mindestens gegen 7 h – der Insight aber nur gegen den EIGENEN Schnitt:
+    /// Die Tagesform misst Schlaf mindestens gegen 7 h – der Insight aber nur gegen den EIGENEN Schnitt:
     /// 5 h bei Schnitt 6 h sind „kurz“ (5/7), aber nicht unter 80 % des eigenen Üblichen (4,8 h).
     @Test func sleepInsightUsesOwnAverageNotTarget() {
         var inputs = normal()

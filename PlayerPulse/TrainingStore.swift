@@ -15,7 +15,7 @@ final class TrainingStore {
     /// neue Workouts (z. B. frisch von der Watch synchronisiert) und Löschungen kommen automatisch an.
     func observe() async {
         guard HKHealthStore.isHealthDataAvailable() else {
-            errorMessage = "Apple Health ist auf diesem Gerät nicht verfügbar."
+            errorMessage = String(localized: "Apple Health ist auf diesem Gerät nicht verfügbar.")
             return
         }
         errorMessage = nil
@@ -47,7 +47,7 @@ final class TrainingStore {
     enum DeletionError: LocalizedError {
         case notOwn
 
-        var errorDescription: String? { "Nur Einheiten, die PlayerPulse aufgezeichnet hat, können gelöscht werden." }
+        var errorDescription: String? { String(localized: "Nur Einheiten, die PlayerPulse aufgezeichnet hat, können gelöscht werden.") }
     }
 
     /// Löscht eine PlayerPulse-Einheit aus Apple Health: Workout + GPS-Route, danach die eigene Bewertung und Timeline.

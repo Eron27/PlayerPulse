@@ -19,7 +19,7 @@ struct ProfileView: View {
                         HStack(spacing: 12) {
                             Image(systemName: "person.crop.circle.fill").font(.largeTitle).foregroundStyle(Palette.brand).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(profile?.name ?? "Spielerprofil").font(.headline)
+                                Text(profile?.name ?? String(localized: "Spielerprofil")).font(.headline)
                                 Text(Self.summary(profile)).font(.subheadline).foregroundStyle(Palette.textSecondary)
                             }
                         }
@@ -54,7 +54,7 @@ struct ProfileView: View {
                 } header: {
                     Text("Labor · experimentell")
                 } footer: {
-                    Text("Werkzeuge für Gerätetests und Messversuche. Sie fließen nicht in Bereitschaft, Belastung oder Performance Index ein.")
+                    Text("Werkzeuge für Gerätetests und Messversuche. Sie fließen nicht in Tagesform, Belastung oder Performance Index ein.")
                 }
                 Section {
                     NavigationLink { ExplanationsListView() } label: { Label("Erklärungen & Methodik", systemImage: "info.circle") }
@@ -72,13 +72,13 @@ struct ProfileView: View {
     static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
 
     private static func summary(_ profile: PlayerProfile?) -> String {
-        guard let profile, !profile.sanitized().isEmpty else { return "Position, Fuß, Team, Ziele – freiwillig" }
+        guard let profile, !profile.sanitized().isEmpty else { return String(localized: "Position, Fuß, Team, Ziele – freiwillig") }
         let parts = [
             profile.preferredPosition.map { PlayerProfile.positionTitles[$0] ?? $0 },
-            profile.strongFoot.map { "Fuß: \($0.title)" },
+            profile.strongFoot.map { String(localized: "Fuß: \($0.title)") },
             profile.team,
         ].compactMap { $0 }
-        return parts.isEmpty ? "Profil ohne Fußballangaben" : parts.joined(separator: " · ")
+        return parts.isEmpty ? String(localized: "Profil ohne Fußballangaben") : parts.joined(separator: " · ")
     }
 }
 
@@ -90,9 +90,9 @@ enum Appearance: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .dark: "Dunkel"
-        case .system: "Wie System"
-        case .light: "Hell"
+        case .dark: String(localized: "Dunkel")
+        case .system: String(localized: "Wie System")
+        case .light: String(localized: "Hell")
         }
     }
 
@@ -111,7 +111,7 @@ struct ExplanationsListView: View {
     var body: some View {
         List {
             ForEach(MetricTopic.Group.allCases, id: \.self) { group in
-                Section(group.rawValue) {
+                Section(group.title) {
                     ForEach(MetricTopic.allCases.filter { $0.group == group }) { topic in
                         if let explanation = topic.explanation {
                             NavigationLink(topic.title) { ExplanationView(explanation: explanation) }
@@ -170,23 +170,23 @@ struct HealthDataView: View {
                 if health.loadFailed {
                     Label(UserMessage.healthLocked, systemImage: "exclamationmark.triangle").foregroundStyle(StatusLevel.attention.color)
                 }
-                LabeledContent("Stand", value: health.lastLoaded.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "noch nicht geladen")
+                LabeledContent("Stand", value: health.lastLoaded.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? String(localized: "noch nicht geladen"))
             }
             Section {
-                row("Workouts", kind: "Aufzeichnung", count: history.workouts.count, latest: history.workouts.map(\.start).max())
-                row("Schlaf", count: history.sleepHours.count, latest: history.sleepHours.last?.date, topic: .sleep)
-                row("Ruhepuls", count: history.restingHR.count, latest: history.restingHR.last?.date, topic: .restingHR)
+                row(String(localized: "Workouts"), kind: String(localized: "Aufzeichnung"), count: history.workouts.count, latest: history.workouts.map(\.start).max())
+                row(String(localized: "Schlaf"), count: history.sleepHours.count, latest: history.sleepHours.last?.date, topic: .sleep)
+                row(String(localized: "Ruhepuls"), count: history.restingHR.count, latest: history.restingHR.last?.date, topic: .restingHR)
                 row("HRV", count: history.hrv.count, latest: history.hrv.last?.date, topic: .hrv)
-                row("Cardio-Fitness (VO₂max)", count: history.vo2max.count, latest: history.vo2max.last?.date, topic: .vo2max)
-                row("Trainingsminuten", kind: "Apple Health", count: history.exerciseMinutes.count, latest: history.exerciseMinutes.last?.date)
+                row(String(localized: "Cardio-Fitness (VO₂max)"), count: history.vo2max.count, latest: history.vo2max.last?.date, topic: .vo2max)
+                row(String(localized: "Trainingsminuten"), kind: String(localized: "Apple Health"), count: history.exerciseMinutes.count, latest: history.exerciseMinutes.last?.date)
             } header: {
                 Text("Gelesen aus Apple Health")
             } footer: {
                 Text("Je Datenart: Herkunft, Anzahl Tage bzw. Workouts und wann zuletzt ein Wert kam. „Keine Daten“ heißt: Apple Health liefert nichts – meist fehlt die Freigabe oder die Watch wurde nachts nicht getragen. PlayerPulse selbst schätzt nichts.")
             }
             Section {
-                LabeledContent("HFmax", value: references.maxHR.map { "\(Int($0.value.rounded())) bpm · \($0.source.title)" } ?? "–")
-                LabeledContent("Ruhepuls", value: references.restingHR.map { "\(Int($0.value.rounded())) bpm · \($0.source.title)" } ?? "–")
+                LabeledContent("HFmax", value: references.maxHR.map { String(localized: "\(Int($0.value.rounded())) bpm · \($0.source.title)") } ?? "–")
+                LabeledContent("Ruhepuls", value: references.restingHR.map { String(localized: "\(Int($0.value.rounded())) bpm · \($0.source.title)") } ?? "–")
                 LabeledContent("Alter", value: references.age.map { "\($0) Jahre" } ?? "–")
             } header: {
                 Text("Referenzwerte (wirksam)")
@@ -215,13 +215,13 @@ struct HealthDataView: View {
             }
             Spacer(minLength: Spacing.xs)
             // Vor dem Laden „lädt“; danach „nichts gelesen“ statt „keine Daten“ – oft fehlt nur die Freigabe (Phase 12.9).
-            Text(!health.isLoaded ? "lädt …" : count == 0 ? "nichts gelesen" : "\(count) · zuletzt \(latest?.formatted(.relative(presentation: .named)) ?? "–")")
+            Text(!health.isLoaded ? String(localized: "lädt …") : count == 0 ? String(localized: "nichts gelesen") : String(localized: "\(count) · zuletzt \(latest?.formatted(.relative(presentation: .named)) ?? "–")"))
                 .font(.ppSecondary)
                 .multilineTextAlignment(.trailing)
                 .foregroundStyle(health.isLoaded && count == 0 ? StatusLevel.moderate.color : Palette.textSecondary)
             if let explanation = topic?.explanation {
                 InfoButton(explanation: explanation,
-                           context: health.isLoaded && count == 0 ? MetricContext(caution: "Nichts aus Apple Health gelesen – evtl. fehlt die Freigabe") : nil)
+                           context: health.isLoaded && count == 0 ? MetricContext(caution: String(localized: "Nichts aus Apple Health gelesen – evtl. fehlt die Freigabe")) : nil)
             }
         }
     }
@@ -241,7 +241,7 @@ struct PlayerProfileForm: View {
         let references = AthleteReferences(profile: draft, health: health.history, hidden: HiddenWorkouts.shared.hidden)
             Form {
                 Section {
-                    TextField("Name", text: text(\.name)).focused($focus, equals: "Name")
+                    TextField("Name", text: text(\.name)).focused($focus, equals: String(localized: "Name"))
                     Toggle("Geburtsdatum", isOn: Binding(
                         get: { draft.birthDate != nil },
                         set: { draft.birthDate = $0 ? (draft.birthDate ?? Calendar.current.date(byAdding: .year, value: -20, to: .now)) : nil }
@@ -250,8 +250,8 @@ struct PlayerProfileForm: View {
                         DatePicker("Geboren am", selection: Binding(get: { birthDate }, set: { draft.birthDate = $0 }),
                                    in: ...Date.now, displayedComponents: .date)
                     }
-                    number("Größe (cm)", $draft.heightCm, current: references.heightCm)
-                    decimal("Gewicht (kg)", $draft.weightKg, current: references.weightKg)
+                    number(String(localized: "Größe (cm)"), $draft.heightCm, current: references.heightCm)
+                    decimal(String(localized: "Gewicht (kg)"), $draft.weightKg, current: references.weightKg)
                 } header: {
                     Text("Spieler")
                 } footer: {
@@ -266,8 +266,8 @@ struct PlayerProfileForm: View {
                         Text("–").tag(PlayerProfile.Foot?.none)
                         ForEach(PlayerProfile.Foot.allCases, id: \.self) { Text($0.title).tag(PlayerProfile.Foot?.some($0)) }
                     }
-                    TextField("Mannschaft", text: text(\.team)).focused($focus, equals: "Mannschaft")
-                    TextField("Liga", text: text(\.league)).focused($focus, equals: "Liga")
+                    TextField("Mannschaft", text: text(\.team)).focused($focus, equals: String(localized: "Mannschaft"))
+                    TextField("Liga", text: text(\.league)).focused($focus, equals: String(localized: "Liga"))
                 }
                 Section("Positionen") {
                     ForEach(MatchRecord.positions, id: \.self) { code in
@@ -275,19 +275,19 @@ struct PlayerProfileForm: View {
                     }
                 }
                 Section("Ziele & Trainingsfokus") {
-                    TextField("Persönliche Ziele", text: text(\.personalGoals), axis: .vertical).focused($focus, equals: "Ziele")
+                    TextField("Persönliche Ziele", text: text(\.personalGoals), axis: .vertical).focused($focus, equals: String(localized: "Ziele"))
                     ForEach(PlayerProfile.TrainingFocus.allCases, id: \.self) { focus in
                         Toggle(focus.title, isOn: member(focus.rawValue, of: \.trainingFocus))
                     }
                 }
                 Section {
-                    number("HFmax (bpm)", $draft.maxHR, current: references.maxHR)
-                    number("Ruhepuls-Basis (bpm)", $draft.restingHRBaseline, current: references.restingHR)
-                    decimal("VO₂max-Basis (ml/kg·min)", $draft.vo2maxBaseline, current: references.vo2max)
+                    number(String(localized: "HFmax (bpm)"), $draft.maxHR, current: references.maxHR)
+                    number(String(localized: "Ruhepuls-Basis (bpm)"), $draft.restingHRBaseline, current: references.restingHR)
+                    decimal(String(localized: "VO₂max-Basis (ml/kg·min)"), $draft.vo2maxBaseline, current: references.vo2max)
                 } header: {
                     Text("Referenzwerte")
                 } footer: {
-                    Text("HFmax: ein Testwert hier gilt immer – sonst der gemessene Höchstwert deiner Fußball- und Laufeinheiten, sonst 220 − Alter\(references.maxHR.map { " (aktuell \(Int($0.value.rounded())) bpm, \($0.source.title))" } ?? ""). Er gilt für HF-Zonen und die HF-Belastung neuer Einheiten, auch auf der Watch. Ruhepuls und VO₂max aus Apple Health haben Vorrang; eigene Werte sind Rückfall.")
+                    Text("HFmax: ein Testwert hier gilt immer – sonst der gemessene Höchstwert deiner Fußball- und Laufeinheiten, sonst 220 − Alter\(references.maxHR.map { String(localized: " (aktuell \(Int($0.value.rounded())) bpm, \($0.source.title))") } ?? ""). Er gilt für HF-Zonen und die HF-Belastung neuer Einheiten, auch auf der Watch. Ruhepuls und VO₂max aus Apple Health haben Vorrang; eigene Werte sind Rückfall.")
                 }
             }
             .navigationTitle("Spielerprofil")
@@ -303,7 +303,7 @@ struct PlayerProfileForm: View {
             }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button(saved && !hasChanges ? "Gespeichert" : "Speichern") {
+                    Button(saved && !hasChanges ? String(localized: "Gespeichert") : String(localized: "Speichern")) {
                         focus = nil
                         ProfileStore.shared.save(draft)
                         draft = ProfileStore.shared.profile ?? draft

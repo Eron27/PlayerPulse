@@ -444,7 +444,7 @@ struct PerformanceValueTests {
     }
 
     /// Kurze Einbrüche einzelner Tage (schlechter Schätzwert, zwei Tage ohne Training, eine langsame Einheit) bewegen den
-    /// Langzeitindex nicht – Tagesform (HRV, Ruhepuls, Schlaf) ist bewusst kein Eingang, dafür ist die Bereitschaft da.
+    /// Langzeitindex nicht – Tagesform (HRV, Ruhepuls, Schlaf) ist bewusst kein Eingang, dafür ist die Tagesform da.
     @Test func shortDipDoesNotMoveIndex() {
         var inputs = steady()
         inputs.vo2max.append(TimedValue(date: now, value: 35))

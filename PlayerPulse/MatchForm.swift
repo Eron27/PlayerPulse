@@ -28,9 +28,9 @@ struct MatchForm: View {
                     HStack {
                         Text("Endstand")
                         Spacer()
-                        number(\.teamGoals, prompt: "Wir").frame(minWidth: 50, maxWidth: 90)
+                        number(\.teamGoals, prompt: String(localized: "Wir")).frame(minWidth: 50, maxWidth: 90)
                         Text(":")
-                        number(\.goalsConceded, prompt: "Gegner").frame(minWidth: 60, maxWidth: 110)
+                        number(\.goalsConceded, prompt: String(localized: "Gegner")).frame(minWidth: 60, maxWidth: 110)
                     }
                 }
                 Section("Dein Einsatz") {
@@ -42,16 +42,16 @@ struct MatchForm: View {
                         Text("–").tag(String?.none)
                         ForEach(MatchRecord.positions, id: \.self) { Text($0).tag(String?.some($0)) }
                     }
-                    labeled("Minuten gespielt", \.minutesPlayed)
-                    labeled("Tore", \.goals)
-                    labeled("Vorlagen", \.assists)
+                    labeled(String(localized: "Minuten gespielt"), \.minutesPlayed)
+                    labeled(String(localized: "Tore"), \.goals)
+                    labeled(String(localized: "Vorlagen"), \.assists)
                 }
                 Section {
                     Picker("RPE nach dem Spiel", selection: $match.rpe) {
                         Text("–").tag(Int?.none)
                         ForEach(TrainingFeedback.rpeRange.reversed(), id: \.self) { Text("\($0)").tag(Int?.some($0)) }
                     }
-                    labeled("Dauer inkl. Aufwärmen (min)", \.sessionMinutes)
+                    labeled(String(localized: "Dauer inkl. Aufwärmen (min)"), \.sessionMinutes)
                 } header: {
                     Text("Belastung")
                 } footer: {

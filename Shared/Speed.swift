@@ -29,14 +29,14 @@ nonisolated enum SpeedCleaning {
 
         var title: String {
             switch self {
-            case .noSpeed: "ohne Geschwindigkeit"
-            case .horizontalAccuracy: "Positionsgenauigkeit > 20 m"
-            case .speedAccuracy: "Geschwindigkeitsgenauigkeit > 2 m/s"
-            case .duplicate: "doppelter Zeitstempel"
+            case .noSpeed: String(localized: "ohne Geschwindigkeit")
+            case .horizontalAccuracy: String(localized: "Positionsgenauigkeit > 20 m")
+            case .speedAccuracy: String(localized: "Geschwindigkeitsgenauigkeit > 2 m/s")
+            case .duplicate: String(localized: "doppelter Zeitstempel")
             case .vehicle: "Fahrzeug-Abschnitt"
-            case .aboveCap: "über 39,6 km/h"
-            case .spike: "Einzelspitze"
-            case .isolated: "ohne Nachbarpunkt"
+            case .aboveCap: String(localized: "über 39,6 km/h")
+            case .spike: String(localized: "Einzelspitze")
+            case .isolated: String(localized: "ohne Nachbarpunkt")
             }
         }
     }

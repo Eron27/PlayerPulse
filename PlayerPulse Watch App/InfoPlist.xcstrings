@@ -1,0 +1,74 @@
+{
+  "sourceLanguage": "de",
+  "strings": {
+    "CFBundleDisplayName": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse"
+          }
+        }
+      }
+    },
+    "NSHealthShareUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse liest Trainings, Herzfrequenz, Distanz, Kalorien, Laufwege (GPS) und Geburtsdatum, um Historie und Trainingsbelastung zu berechnen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse reads workouts, heart rate, distance, calories, running routes (GPS) and date of birth to calculate your history and training load."
+          }
+        }
+      }
+    },
+    "NSHealthUpdateUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse speichert deine Trainingseinheiten inklusive Laufweg (GPS) in Apple Health."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse saves your training sessions including your running route (GPS) in Apple Health."
+          }
+        }
+      }
+    },
+    "NSLocationWhenInUseUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse zeichnet während eines Trainings deinen Laufweg auf – für spätere Geschwindigkeits-, Sprint- und Platzanalysen. Die Route bleibt in Apple Health auf deinen Geräten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PlayerPulse records your running route during a workout – for later speed, sprint and pitch analyses. The route stays in Apple Health on your devices."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

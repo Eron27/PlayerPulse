@@ -37,7 +37,7 @@ nonisolated enum HealthAccess {
     }()
 
     /// Erholung und Profil – nur am iPhone angefragt, als Teil von `phone`. Nur was eine Anzeige oder Berechnung nutzt
-    /// (App-Store-Begründung je Typ in ARCHITECTURE.md, E35): Schlaf, Ruhepuls, HRV → Bereitschaft; VO₂max, Trainingsminuten
+    /// (App-Store-Begründung je Typ in ARCHITECTURE.md, E35): Schlaf, Ruhepuls, HRV → Tagesform; VO₂max, Trainingsminuten
     /// → Verlauf; Größe, Gewicht → Profil ohne Doppelpflege. HF-Erholung und Geschlecht werden nicht genutzt, also nicht angefragt.
     static let recovery = Scope(share: [], read: [
         HKCategoryType(.sleepAnalysis),

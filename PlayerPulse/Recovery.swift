@@ -11,7 +11,7 @@ nonisolated struct RecoveryData {
     var sleepHours: [DayValue] = []
     var restingHR: [DayValue] = []
     var hrv: [DayValue] = []
-    /// Nur Anzeige: Cardio-Fitness ändert sich langsam und sagt nichts über die heutige Bereitschaft.
+    /// Nur Anzeige: Cardio-Fitness ändert sich langsam und sagt nichts über die heutige Tagesform.
     var vo2max: DayValue?
 }
 
@@ -57,19 +57,19 @@ nonisolated enum HealthCleaning {
     }
 }
 
-/// Ein einzeln nachvollziehbarer Faktor der Bereitschaft.
+/// Ein einzeln nachvollziehbarer Faktor der Tagesform.
 nonisolated struct RecoveryFactor: Equatable {
     enum Kind: CaseIterable {
         case load, sleep, restingHR, hrv, wellness, feel
 
         var title: String {
             switch self {
-            case .load: "Belastung"
-            case .sleep: "Schlaf"
-            case .restingHR: "Ruhepuls"
+            case .load: String(localized: "Belastung")
+            case .sleep: String(localized: "Schlaf")
+            case .restingHR: String(localized: "Ruhepuls")
             case .hrv: "HRV"
-            case .wellness: "Wellness"
-            case .feel: "Empfinden"
+            case .wellness: String(localized: "Wellness")
+            case .feel: String(localized: "Empfinden")
             }
         }
     }
@@ -97,26 +97,26 @@ nonisolated struct RecoveryFactor: Equatable {
 
     /// Einordnung in Worten – bewusst zurückhaltend.
     var summary: String {
-        if kind == .load, note != nil { return "nach Spiel" } // Quotient normal, auffällig nur wegen des Spiels
+        if kind == .load, note != nil { return String(localized: "nach Spiel") } // Quotient normal, auffällig nur wegen des Spiels
         if kind == .wellness, rating == .attention, let note { return note } // z. B. „Muskelkater erhöht“
         return switch (kind, rating) {
-        case (.load, .good): "im Rahmen"
-        case (.load, .normal): "erhöht"
-        case (.load, .attention): "hoch"
-        case (.sleep, .good): "gut"
-        case (.sleep, .normal): "etwas kurz"
-        case (.sleep, .attention): "kurz"
-        case (.restingHR, .good), (.hrv, .good): "stabil"
-        case (.restingHR, .normal): "leicht erhöht"
-        case (.restingHR, .attention): "erhöht"
-        case (.hrv, .normal): "leicht niedriger"
-        case (.hrv, .attention): "niedriger"
-        case (.feel, .good): "wie gewohnt"
-        case (.feel, .normal): "etwas härter"
-        case (.feel, .attention): "deutlich härter"
-        case (.wellness, .good): "gut"
-        case (.wellness, .normal): "etwas niedriger"
-        case (.wellness, .attention): "niedrig"
+        case (.load, .good): String(localized: "im Rahmen")
+        case (.load, .normal): String(localized: "erhöht")
+        case (.load, .attention): String(localized: "hoch")
+        case (.sleep, .good): String(localized: "gut")
+        case (.sleep, .normal): String(localized: "etwas kurz")
+        case (.sleep, .attention): String(localized: "kurz")
+        case (.restingHR, .good), (.hrv, .good): String(localized: "stabil")
+        case (.restingHR, .normal): String(localized: "leicht erhöht")
+        case (.restingHR, .attention): String(localized: "erhöht")
+        case (.hrv, .normal): String(localized: "leicht niedriger")
+        case (.hrv, .attention): String(localized: "niedriger")
+        case (.feel, .good): String(localized: "wie gewohnt")
+        case (.feel, .normal): String(localized: "etwas härter")
+        case (.feel, .attention): String(localized: "deutlich härter")
+        case (.wellness, .good): String(localized: "gut")
+        case (.wellness, .normal): String(localized: "etwas niedriger")
+        case (.wellness, .attention): String(localized: "niedrig")
         }
     }
 
@@ -124,12 +124,12 @@ nonisolated struct RecoveryFactor: Equatable {
     var hint: String {
         if let note { return note }
         return switch kind {
-        case .load: "Hohe Belastung erkannt"
-        case .sleep: "Schlaf unter deinem Durchschnitt"
-        case .restingHR: "Ruhepuls über deinem Durchschnitt"
-        case .hrv: "HRV unter deinem Durchschnitt"
-        case .wellness: "Wohlbefinden unter deinem Durchschnitt"
-        case .feel: "Einheiten fühlten sich härter an als sonst"
+        case .load: String(localized: "Hohe Belastung erkannt")
+        case .sleep: String(localized: "Schlaf unter deinem Durchschnitt")
+        case .restingHR: String(localized: "Ruhepuls über deinem Durchschnitt")
+        case .hrv: String(localized: "HRV unter deinem Durchschnitt")
+        case .wellness: String(localized: "Wohlbefinden unter deinem Durchschnitt")
+        case .feel: String(localized: "Einheiten fühlten sich härter an als sonst")
         }
     }
 }
@@ -168,9 +168,9 @@ nonisolated enum MatchStrain: Equatable {
 
     var title: String {
         switch self {
-        case .high: "hohe Belastung"
-        case .moderate: "mittlere Belastung"
-        case .low: "geringe Belastung"
+        case .high: String(localized: "hohe Belastung")
+        case .moderate: String(localized: "mittlere Belastung")
+        case .low: String(localized: "geringe Belastung")
         }
     }
 }
@@ -184,9 +184,9 @@ nonisolated struct Readiness {
 
         var title: String {
             switch self {
-            case .good: "Gute Bereitschaft"
-            case .moderate: "Mittlere Bereitschaft"
-            case .low: "Niedrige Bereitschaft"
+            case .good: String(localized: "Gute Tagesform")
+            case .moderate: String(localized: "Mittlere Tagesform")
+            case .low: String(localized: "Niedrige Tagesform")
             }
         }
     }
@@ -196,9 +196,9 @@ nonisolated struct Readiness {
 
         var title: String {
             switch self {
-            case .rising: "steigend"
-            case .falling: "fallend"
-            case .stable: "stabil"
+            case .rising: String(localized: "steigend")
+            case .falling: String(localized: "fallend")
+            case .stable: String(localized: "stabil")
             }
         }
     }
@@ -212,7 +212,7 @@ nonisolated struct Readiness {
     static let warmupBeforeKickoff: TimeInterval = 45 * 60
     /// Spielende eines Spiels ohne Watch = Anstoß + 105 min (Zeitbezug für die Regel nach dem Spiel, kein Messwert).
     static let manualMatchDuration: TimeInterval = 105 * 60
-    /// Ein auffälliger Faktor begrenzt auf „Mittlere Bereitschaft“ – ein Ausreißer verschwindet nicht im Mittel.
+    /// Ein auffälliger Faktor begrenzt auf „Mittlere Tagesform“ – ein Ausreißer verschwindet nicht im Mittel.
     static let attentionCap = 74
     /// Ruhepuls gegen den Profilwert (E32): erst mehr als 10 bpm darüber gilt als auffällig (gegen Health: 5).
     static let profileRestingHRTolerance = 10.0
@@ -260,7 +260,7 @@ nonisolated struct Readiness {
             return worst.hint
         }
         let slight = factors.filter { $0.rating == .normal }.map(\.title)
-        return slight.isEmpty ? "Alle Faktoren im gewohnten Bereich" : "Leicht abweichend: \(slight.joined(separator: ", "))"
+        return slight.isEmpty ? String(localized: "Alle Faktoren im gewohnten Bereich") : String(localized: "Leicht abweichend: \(slight.joined(separator: ", "))")
     }
 
     /// Index 0 = heute. Heute gegen das Mittel der bis zu 3 vorherigen verfügbaren Werte.
@@ -282,29 +282,29 @@ nonisolated struct Readiness {
         // Nur ein belastendes Spiel < 24 h macht den Faktor auffällig (Deckel) – ein lockeres Testspiel nicht.
         let fresh = match.map { $0.strain == .high && $0.hours < 24 } ?? false
         guard let analysis = football.primary else {
-            // Ohne Belastungshistorie zählt nur ein frisches, belastendes Spiel: der Tag danach ist nie „gute Bereitschaft“.
+            // Ohne Belastungshistorie zählt nur ein frisches, belastendes Spiel: der Tag danach ist nie „gute Tagesform“.
             guard let match, fresh else { return nil }
             return RecoveryFactor(kind: .load, score: 75, rating: .attention,
-                                  detail: "\(match.label) vor \(Int(match.hours)) h · noch keine Belastungshistorie", note: matchNote)
+                                  detail: String(localized: "\(match.label) vor \(Int(match.hours)) h · noch keine Belastungshistorie"), note: matchNote)
         }
         let percent = Double(analysis.percent ?? 0)
         // Gekoppelter Quotient: 130 % entsprechen ungekoppelt schon ~145 % – deshalb fällt die Kurve ab 110 % steil.
         let curve = piecewise(percent, [(110, 100), (130, 60), (160, 20)])
         var score = curve
         var detail = analysis.percent == nil
-            ? "keine Belastung in 4 Wochen"
-            : "letzte 7 Tage: \(Int(percent)) % deines Wochenschnitts (\(analysis.metric.title))"
+            ? String(localized: "keine Belastung in 4 Wochen")
+            : String(localized: "letzte 7 Tage: \(Int(percent)) % deines Wochenschnitts (\(analysis.metric.title))")
         if let match {
             score -= match.penalty
-            detail += " · \(match.label) vor \(Int(match.hours)) h" + (match.strain == .high ? "" : " (\(match.strain.title))")
+            detail += String(localized: " · \(match.label) vor \(Int(match.hours)) h") + (match.strain == .high ? "" : " (\(match.strain.title))")
         }
         switch analysis.metric {
-        case .minutes: detail += " · alle Workouts aus Apple Health"
-        case .heartRate: detail += " · nur PlayerPulse-Einheiten"
+        case .minutes: detail += String(localized: " · alle Workouts aus Apple Health")
+        case .heartRate: detail += String(localized: " · nur PlayerPulse-Einheiten")
         case .sessionRPE: break // alle Fußballeinheiten: PlayerPulse, Spiele ohne Uhr, andere Apps
         }
         score = min(max(score, 0), 100)
-        // Tag nach einem belastenden Spiel: nie „gute“ Bereitschaft – auffällig, damit der Deckel greift.
+        // Tag nach einem belastenden Spiel: nie „gute“ Tagesform – auffällig, damit der Deckel greift.
         // Ist die Belastung selbst schon hoch (Kurve < 60), bleibt der Standardhinweis „Hohe Belastung erkannt“.
         if fresh {
             return RecoveryFactor(kind: .load, score: score, rating: .attention, detail: detail, note: curve >= 60 ? matchNote : nil)
@@ -312,7 +312,7 @@ nonisolated struct Readiness {
         return RecoveryFactor(kind: .load, score: score, rating: rating(score, good: 80, normal: 60), detail: detail)
     }
 
-    private static let matchNote = "Spiel vor weniger als 24 h – Erholungsphase"
+    private static let matchNote = String(localized: "Spiel vor weniger als 24 h – Erholungsphase")
 
     /// Das Spiel/Testspiel der letzten 72 h mit dem größten Abzug. Aufgezeichnete Spiele ab Ende, Spiele ohne Uhr ab
     /// Anstoß + 105 min (höchstens jetzt). Nur Bank (0 min) zählt nie.
@@ -327,7 +327,7 @@ nonisolated struct Readiness {
             let hours = now.timeIntervalSince(end) / 3600
             guard hours >= 0, hours < 72 else { return nil }
             let strain = MatchStrain(session: match)
-            return (hours, strain, strain.penalty(hours: hours), match.kind == .friendly ? "Testspiel" : "Spiel")
+            return (hours, strain, strain.penalty(hours: hours), match.kind == .friendly ? String(localized: "Testspiel") : String(localized: "Spiel"))
         }
         .max { ($0.penalty, -$0.hours) < ($1.penalty, -$1.hours) }
     }
@@ -339,11 +339,11 @@ nonisolated struct Readiness {
         let target = min(max(average ?? 8, 7), 9)
         // Untergrenze 30 wie Ruhepuls/HRV: eine unvollständig aufgezeichnete Nacht (Akku leer) sähe sonst wie Schlafmangel aus.
         let score = max(30, min(1, last / target) * 100)
-        let detail = "\(decimal(last)) h" + (average.map { " · \(relative(last, to: $0)) (Ø \(decimal($0)) h)" } ?? "")
-            + (age == 1 ? " · Nacht auf gestern" : "")
+        let detail = String(localized: "\(decimal(last)) h") + (average.map { String(localized: " · \(relative(last, to: $0)) (Ø \(decimal($0)) h)") } ?? "")
+            + (age == 1 ? String(localized: " · Nacht auf gestern") : "")
         // Ohne eigenen Schnitt (< 5 Nächte) gilt der 8-h-Richtwert – dann nicht „unter deinem Durchschnitt“ behaupten.
         return RecoveryFactor(kind: .sleep, score: score, rating: rating(score, good: 95, normal: 80), detail: detail,
-                              note: average == nil ? "Kurze Nacht" : nil, value: last, usual: average, basisDays: baseline.count, age: age)
+                              note: average == nil ? String(localized: "Kurze Nacht") : nil, value: last, usual: average, basisDays: baseline.count, age: age)
     }
 
     /// Vergleichswert: eigener Schnitt aus Health (≥ 7 Tage); nur ohne ihn der Ruhepuls-Basiswert aus dem Profil.
@@ -360,9 +360,9 @@ nonisolated struct Readiness {
         let rating: RecoveryFactor.Rating = delta <= 2 ? .good : delta <= attentionAbove ? .normal : .attention
         // Aus den angezeigten (gerundeten) Werten, sonst stünde bei 55 gegen Ø 53 „3 über“.
         let beats = Int(last.rounded()) - Int(average.rounded())
-        let comparison = beats == 0 ? "im Normalbereich" : "\(abs(beats)) \(beats > 0 ? "über" : "unter") deinem Normalwert"
+        let comparison = beats == 0 ? String(localized: "im Normalbereich") : String(localized: "\(abs(beats)) \(beats > 0 ? String(localized: "über") : "unter") deinem Normalwert")
         return RecoveryFactor(kind: .restingHR, score: score, rating: rating,
-                              detail: "\(Int(last.rounded())) bpm · \(comparison) (\(fromProfile ? "Profil" : "Ø") \(Int(average.rounded())))",
+                              detail: String(localized: "\(Int(last.rounded())) bpm · \(comparison) (\(fromProfile ? String(localized: "Profil") : "Ø") \(Int(average.rounded())))"),
                               value: last, usual: fromProfile ? nil : average, basisDays: baseline.count, age: age)
     }
 
@@ -378,7 +378,7 @@ nonisolated struct Readiness {
         let score = piecewise(1 - ratio, [(0.10, 100), (0.35, 30)])
         let rating: RecoveryFactor.Rating = ratio >= 0.90 ? .good : ratio >= 0.80 ? .normal : .attention
         return RecoveryFactor(kind: .hrv, score: score, rating: rating,
-                              detail: "\(Int(current.rounded())) ms · \(relative(current, to: average)) (Ø \(Int(average.rounded())))",
+                              detail: String(localized: "\(Int(current.rounded())) ms · \(relative(current, to: average)) (Ø \(Int(average.rounded())))"),
                               value: current, usual: average, basisDays: baseline.count)
     }
 
@@ -406,7 +406,7 @@ nonisolated struct Readiness {
             let difference = mean(compared.map { Double($0.value) - itemBaselines[$0.item]! })
             score = piecewise(-difference, [(0.25, 100), (1.5, 30)])
             // Gleiches mit Gleichem: beide Mittel nur über die Fragen, die einen eigenen Schnitt haben.
-            detail = "Ø \(decimal(mean(compared.map { Double($0.value) }))) · sonst \(decimal(mean(compared.map { itemBaselines[$0.item]! })))"
+            detail = String(localized: "Ø \(decimal(mean(compared.map { Double($0.value) }))) · sonst \(decimal(mean(compared.map { itemBaselines[$0.item]! })))")
         }
         if latest.age == 1 { detail += " (gestern)" }
         let unusual = today.filter { $0.value == 1 || ($0.value == 2 && (itemBaselines[$0.item].map { $0 >= 3 } ?? true)) }
@@ -414,7 +414,7 @@ nonisolated struct Readiness {
             return RecoveryFactor(kind: .wellness, score: score, rating: .attention, detail: detail, note: lowest.item.lowHint)
         }
         let rating = rating(score, good: 85, normal: 65)
-        let note = rating == .attention ? (compared.isEmpty ? "Wohlbefinden niedrig" : "Wohlbefinden unter deinem Durchschnitt") : nil
+        let note = rating == .attention ? (compared.isEmpty ? String(localized: "Wohlbefinden niedrig") : String(localized: "Wohlbefinden unter deinem Durchschnitt")) : nil
         return RecoveryFactor(kind: .wellness, score: score, rating: rating, detail: detail, note: note)
     }
 
@@ -429,7 +429,7 @@ nonisolated struct Readiness {
         let difference = mean(recent) - mean(baseline)
         let score = piecewise(difference, [(0.5, 100), (3, 40)])
         let rating: RecoveryFactor.Rating = difference <= 0.5 ? .good : difference <= 1.5 ? .normal : .attention
-        return RecoveryFactor(kind: .feel, score: score, rating: rating, detail: "Ø RPE \(decimal(mean(recent))) · sonst \(decimal(mean(baseline)))")
+        return RecoveryFactor(kind: .feel, score: score, rating: rating, detail: String(localized: "Ø RPE \(decimal(mean(recent))) · sonst \(decimal(mean(baseline)))"))
     }
 
     // MARK: Hilfen
@@ -449,7 +449,7 @@ nonisolated struct Readiness {
 
     private static func relative(_ value: Double, to usual: Double) -> String {
         let percent = Int(((value / usual - 1) * 100).rounded())
-        return abs(percent) <= usualTolerancePercent ? "im üblichen Bereich" : "\(abs(percent)) % \(percent < 0 ? "unter" : "über") deinem üblichen Wert"
+        return abs(percent) <= usualTolerancePercent ? String(localized: "im üblichen Bereich") : String(localized: "\(abs(percent)) % \(percent < 0 ? String(localized: "unter") : String(localized: "über")) deinem üblichen Wert")
     }
 
     private static func rating(_ score: Double, good: Double, normal: Double) -> RecoveryFactor.Rating {

@@ -162,9 +162,9 @@ nonisolated struct RouteQuality: Equatable, Sendable {
 
         var title: String {
             switch self {
-            case .good: "gut"
-            case .limited: "eingeschränkt"
-            case .insufficient: "unzureichend"
+            case .good: String(localized: "gut")
+            case .limited: String(localized: "eingeschränkt")
+            case .insufficient: String(localized: "unzureichend")
             }
         }
     }
@@ -205,19 +205,19 @@ nonisolated struct RouteQuality: Equatable, Sendable {
 
     private var checks: [(rating: Rating, text: String)] {
         func percent(_ share: Double) -> Int { Int((share * 100).rounded()) }
-        guard validPoints >= Self.minimumPoints else { return [(.insufficient, "zu wenige gültige GPS-Punkte")] }
+        guard validPoints >= Self.minimumPoints else { return [(.insufficient, String(localized: "zu wenige gültige GPS-Punkte"))] }
         var checks: [(rating: Rating, text: String)] = []
         if let medianAccuracy {
             checks.append((grade(medianAccuracy, good: Self.goodAccuracy, limited: Self.limitedAccuracy, higherIsBetter: false),
-                           "GPS ungenau (Median ~\(Int(medianAccuracy.rounded())) m)"))
+                           String(localized: "GPS ungenau (Median ~\(Int(medianAccuracy.rounded())) m)")))
         }
         if let coverage {
             checks.append((grade(coverage, good: Self.goodCoverage, limited: Self.limitedCoverage, higherIsBetter: true),
-                           "\(100 - percent(coverage)) % der Zeit ohne GPS-Punkte"))
+                           String(localized: "\(100 - percent(coverage)) % der Zeit ohne GPS-Punkte")))
         }
         if let rejectedShare {
             checks.append((grade(rejectedShare, good: Self.goodRejected, limited: Self.limitedRejected, higherIsBetter: false),
-                           "\(percent(rejectedShare)) % der Punkte zu ungenau verworfen"))
+                           String(localized: "\(percent(rejectedShare)) % der Punkte zu ungenau verworfen")))
         }
         return checks
     }

@@ -14,8 +14,8 @@ struct ContentView: View {
         ZStack {
             switch manager.phase {
             case .idle: StartView()
-            case .starting: ProgressStateView(title: "Startet …", symbol: "figure.soccer")
-            case .ending: ProgressStateView(title: "Wird gespeichert …", symbol: "checkmark.circle")
+            case .starting: ProgressStateView(title: String(localized: "Startet …"), symbol: "figure.soccer")
+            case .ending: ProgressStateView(title: String(localized: "Wird gespeichert …"), symbol: "checkmark.circle")
             case .countdown(let type): CountdownView(type: type)
             case .running:
                 if manager.test == nil { LiveView(requestEnd: { confirmEnd = true }) } else { TestLiveView(requestEnd: { confirmEnd = true }) }
@@ -44,6 +44,7 @@ struct ContentView: View {
 private struct StartView: View {
     private let manager = WorkoutManager.shared
     @State private var showSubmax = false
+    @State private var showDeviceTest = false
     @AppStorage(MotionPrototypeMode.defaultsKey) private var motionMode = MotionPrototypeMode.off
 
     var body: some View {
@@ -69,17 +70,31 @@ private struct StartView: View {
                         .frame(maxWidth: .infinity, minHeight: TouchTarget.minimum, alignment: .leading)
                 }
                 .buttonStyle(.bordered)
-                // Gerätetest-Bereich unten, abgesetzt vom Start (Phase 12.7) – an der Funktion ändert sich nichts.
-                Text("Gerätetest").font(.caption2.bold()).foregroundStyle(Palette.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 8)
-                SyncStatus()
-                // Messmodus Sensor-Prototyp (E41) – A/B-Vergleich für Akku und Datenqualität, Standard „Aus“.
-                Picker("Sensor-Prototyp", selection: $motionMode) {
-                    ForEach(MotionPrototypeMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                // Gerätetest (Labor) hinter einer Zeile (Phase 12.11) – an der Funktion ändert sich nichts.
+                Button {
+                    showDeviceTest = true
+                } label: {
+                    Label("Gerätetest", systemImage: "wrench.and.screwdriver")
+                        .font(.caption2)
+                        .foregroundStyle(Palette.textSecondary)
+                        .frame(maxWidth: .infinity, minHeight: TouchTarget.minimum, alignment: .leading)
                 }
-                .font(.caption2)
+                .buttonStyle(.plain)
+                .padding(.top, 8)
             }
+        }
+        .sheet(isPresented: $showDeviceTest) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    SyncStatus()
+                    // Messmodus Sensor-Prototyp (E41) – A/B-Vergleich für Akku und Datenqualität, Standard „Aus“.
+                    Picker("Sensor-Prototyp", selection: $motionMode) {
+                        ForEach(MotionPrototypeMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .font(.caption2)
+                }
+            }
+            .navigationTitle("Gerätetest")
         }
         .task { await manager.requestHealthAccess() }
         .sheet(isPresented: $showSubmax) {
@@ -170,11 +185,11 @@ private struct SubmaxIntro: View {
     }
 
     private static let steps = [
-        "2 Hütchen, 20 m mit Maßband abgemessen",
-        "10 s Countdown, dann 5 min hin und her",
-        "Bei jedem Tippen der Uhr am nächsten Hütchen sein (9 km/h)",
-        "Danach sofort hinsetzen und sitzen bleiben, bis die Uhr den Test beendet",
-        "Immer ähnlich: gleicher Ort und Schuhe, ähnliche Tageszeit, ausgeruht (≥ 48 h nach dem Spiel), Uhr fest",
+        String(localized: "2 Hütchen, 20 m mit Maßband abgemessen"),
+        String(localized: "10 s Countdown, dann 5 min hin und her"),
+        String(localized: "Bei jedem Tippen der Uhr am nächsten Hütchen sein (9 km/h)"),
+        String(localized: "Danach sofort hinsetzen und sitzen bleiben, bis die Uhr den Test beendet"),
+        String(localized: "Gleicher Ort, Schuhe, Tageszeit · ≥ 48 h nach dem Spiel"),
     ]
 }
 
@@ -187,9 +202,9 @@ private struct SyncStatus: View {
             if ratings + timelines == 0 {
                 Label("Alles ans iPhone übertragen", systemImage: "checkmark.icloud")
             } else {
-                Label("Wartet aufs iPhone: " + [
-                    ratings > 0 ? "\(ratings) \(ratings == 1 ? "Bewertung" : "Bewertungen")" : nil,
-                    timelines > 0 ? "\(timelines) \(timelines == 1 ? "Timeline" : "Timelines")" : nil,
+                Label(String(localized: "Wartet aufs iPhone: ") + [
+                    ratings > 0 ? "\(ratings) \(ratings == 1 ? String(localized: "Bewertung") : String(localized: "Bewertungen"))" : nil,
+                    timelines > 0 ? "\(timelines) \(timelines == 1 ? String(localized: "Timeline") : String(localized: "Timelines"))" : nil,
                 ].compactMap { $0 }.joined(separator: ", "), systemImage: "arrow.triangle.2.circlepath")
             }
         }
@@ -269,10 +284,10 @@ private struct SubmaxPage: View {
 
     private static func info(_ stage: SubmaxProtocol.Stage) -> (title: String, remaining: TimeInterval, detail: String, color: Color) {
         switch stage {
-        case .countdown(let remaining): ("BEREIT MACHEN", remaining, "Am ersten Hütchen aufstellen", .secondary)
-        case .run(let shuttle, let remaining): ("LAUF · 9 KM/H", remaining, "Strecke \(shuttle) – bei jedem Tippen wenden", Palette.brand)
-        case .recovery(let remaining): ("HINSETZEN · RUHIG", remaining, "Erholung wird gemessen", StatusLevel.good.color)
-        case .done: ("FERTIG", 0, "Wird gespeichert …", StatusLevel.good.color)
+        case .countdown(let remaining): (String(localized: "BEREIT MACHEN"), remaining, String(localized: "Am ersten Hütchen aufstellen"), .secondary)
+        case .run(let shuttle, let remaining): (String(localized: "LAUF · 9 KM/H"), remaining, String(localized: "Strecke \(shuttle) – bei jedem Tippen wenden"), Palette.brand)
+        case .recovery(let remaining): (String(localized: "HINSETZEN · RUHIG"), remaining, String(localized: "Erholung wird gemessen"), StatusLevel.good.color)
+        case .done: ("FERTIG", 0, String(localized: "Wird gespeichert …"), StatusLevel.good.color)
         }
     }
 }
@@ -287,25 +302,25 @@ private struct ControlsPage: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                control("Sperren", "drop.fill", StatusLevel.neutral.color) {
+                control(String(localized: "Sperren"), "drop.fill", StatusLevel.neutral.color) {
                     WKInterfaceDevice.current().enableWaterLock()
                     showMetrics()
                 }
                 if manager.test == nil {
                     // Sofort der angeforderte Zustand (E46) – kein zweiter Tipp nötig, bis HealthKit bestätigt.
-                    control(manager.displayedPaused ? "Fortsetzen" : "Pause", manager.displayedPaused ? "arrow.clockwise" : "pause.fill", StatusLevel.moderate.color) {
+                    control(manager.displayedPaused ? String(localized: "Fortsetzen") : String(localized: "Pause"), manager.displayedPaused ? "play.fill" : "pause.fill", StatusLevel.moderate.color) {
                         manager.togglePause()
                     }
                 }
             }
-            control("Beenden", "xmark", StatusLevel.attention.color, action: requestEnd)
+            control(String(localized: "Beenden"), "xmark", StatusLevel.attention.color, action: requestEnd)
         }
     }
 
     private func control(_ title: String, _ symbol: String, _ color: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: symbol).font(.title2)
+                Image(systemName: symbol).font(.title2).accessibilityHidden(true)
                 Text(title).font(.caption2)
             }
             .frame(maxWidth: .infinity, minHeight: 56)
@@ -323,7 +338,7 @@ private struct EndConfirmation: ViewModifier {
     private let manager = WorkoutManager.shared
 
     func body(content: Content) -> some View {
-        content.confirmationDialog(manager.test != nil ? "Test abbrechen?" : manager.timeline == nil ? "Training beenden?" : "Spiel beenden?",
+        content.confirmationDialog(manager.test != nil ? String(localized: "Test abbrechen?") : manager.timeline == nil ? String(localized: "Training beenden?") : String(localized: "Spiel beenden?"),
                                    isPresented: $isPresented, titleVisibility: .visible) {
             if manager.test != nil {
                 // Vorzeitig beendet: gespeichert, am iPhone als unvollständig markiert (nicht im Vergleich).
@@ -383,7 +398,7 @@ private struct DataPage: View {
     private var header: String {
         if manager.displayedPaused { return "PAUSIERT" }
         guard fields.contains(where: \.isSprint) else { return manager.sessionType.title.uppercased() }
-        return manager.sprints == nil ? "SPRINTS: KEIN BESTWERT" : "SPRINTS VORLÄUFIG"
+        return manager.sprints == nil ? String(localized: "SPRINTS: KEIN BESTWERT") : String(localized: "SPRINTS VORLÄUFIG")
     }
 }
 
@@ -434,8 +449,8 @@ private struct FieldRow: View {
         case .topSpeed: (speed(manager.topSpeed), "km/h", "TOP", speedColor, speedColor)
         case .lastSprint: (sprints == nil ? "--" : speed(sprints?.last?.peakSpeed), "km/h", "LETZTER", primary, speedColor)
         case .sprintCount: (sprints.map { "\($0.count)" } ?? "--", "", "SPRINTS", primary, speedColor)
-        case .averageSprintSpeed: (speed(sprints?.averageSpeed), "km/h", "Ø SPRINT", primary, speedColor)
-        case .averageSpeed: (speed(WorkoutManager.averageSpeed(distance: manager.distance, duration: elapsed)), "km/h", "Ø TEMPO", primary, secondary)
+        case .averageSprintSpeed: (speed(sprints?.averageSpeed), "km/h", String(localized: "Ø SPRINT"), primary, speedColor)
+        case .averageSpeed: (speed(WorkoutManager.averageSpeed(distance: manager.distance, duration: elapsed)), "km/h", String(localized: "Ø TEMPO"), primary, secondary)
         case .energy: (manager.energy > 0 ? "\(Int(manager.energy))" : "--", "kcal", "KALORIEN", primary, secondary)
         // Begriff wie am iPhone: „HF-Belastung“ (eine von drei getrennten Belastungsgrößen).
         case .load: (manager.heartRate > 0 ? "\(Int(manager.load))" : "--", "", "HF-BELASTUNG", load, load)
@@ -454,7 +469,7 @@ private struct ZoneBadge: View {
         HStack(spacing: 8) {
             // Gedimmt (Always On) als Umriss in Zonenfarbe statt abgedunkelter Fläche – sonst kaum Kontrast.
             let color = zone.map(HeartRateZonePalette.color) ?? StatusLevel.neutral.color
-            Text(zone.map { "Z\($0)" } ?? "Z–")
+            Text(zone.map { "Z\($0)" } ?? String(localized: "Z–"))
                 .font(.system(size: 22, weight: .heavy, design: .rounded))
                 .foregroundStyle(zone == nil ? Palette.textPrimary : dimmed ? color : Palette.onBrand)
                 .padding(.horizontal, 10)
@@ -474,7 +489,7 @@ private struct ZoneBadge: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(zone.map { "Herzfrequenzzone \($0) von 5" } ?? "Herzfrequenzzone unbekannt")
+        .accessibilityLabel(zone.map { String(localized: "Herzfrequenzzone \($0) von 5") } ?? String(localized: "Herzfrequenzzone unbekannt"))
     }
 
     /// Dieselbe Zonenskala wie am iPhone (E50).
@@ -525,19 +540,19 @@ private struct MatchPage: View {
 
     private static func action(_ phase: MatchTimeline.Phase) -> (title: String, kind: MatchTimeline.Event.Kind, color: Color)? {
         switch phase {
-        case .notStarted, .warmup: ("Anpfiff", .matchStart, Palette.brand)
-        case .firstHalf: ("Halbzeit", .firstHalfEnd, StatusLevel.moderate.color)
-        case .halftime: ("2. Halbzeit", .secondHalfStart, Palette.brand)
+        case .notStarted, .warmup: (String(localized: "Anpfiff"), .matchStart, Palette.brand)
+        case .firstHalf: (String(localized: "Halbzeit"), .firstHalfEnd, StatusLevel.moderate.color)
+        case .halftime: (String(localized: "2. Halbzeit"), .secondHalfStart, Palette.brand)
         case .secondHalf, .ended: nil
         }
     }
 
     private static func title(_ phase: MatchTimeline.Phase) -> String {
         switch phase {
-        case .notStarted, .warmup: "AUFWÄRMEN"
-        case .firstHalf: "1. HALBZEIT"
+        case .notStarted, .warmup: String(localized: "AUFWÄRMEN")
+        case .firstHalf: String(localized: "1. HALBZEIT")
         case .halftime: "HALBZEITPAUSE"
-        case .secondHalf: "2. HALBZEIT"
+        case .secondHalf: String(localized: "2. HALBZEIT")
         case .ended: "ABPFIFF"
         }
     }
@@ -619,15 +634,15 @@ private struct SummaryView: View {
             if summary.isTest {
                 Section("Submax-Lauf") {
                     LabeledContent("Belastungs-HF", value: Format.bpm(summary.submax?.exerciseHR))
-                    LabeledContent("HF-Erholung", value: summary.submax?.recoveryDrop.map { "\(Int($0.rounded())) bpm" } ?? "–")
-                    Text(summary.submax == nil ? "Zu wenige HF-Werte oder vorzeitig beendet – am iPhone als unvollständig markiert."
-                                               : "Verlauf und Vergleich am iPhone unter Leistungstests.")
+                    LabeledContent("HF-Erholung", value: summary.submax?.recoveryDrop.map { String(localized: "\(Int($0.rounded())) bpm") } ?? "–")
+                    Text(summary.submax == nil ? String(localized: "Zu wenige HF-Werte oder vorzeitig beendet – am iPhone als unvollständig markiert.")
+                                               : String(localized: "Verlauf und Vergleich am iPhone unter Leistungstests."))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
             // Das Wichtigste zuerst (Phase 12.7): Dauer, Belastung, eigene Einschätzung, HF – Details darunter, Gerätetest ganz unten.
-            Section(summary.isTest ? "Workout" : summary.type.title) {
+            Section(summary.isTest ? String(localized: "Workout") : summary.type.title) {
                 LabeledContent("Dauer", value: Format.minutes(summary.duration))
                 LabeledContent("HF-Belastung", value: Format.load(summary.load))
                 if let rpe = summary.rpe {
@@ -639,36 +654,32 @@ private struct SummaryView: View {
                 LabeledContent("Max HF", value: Format.bpm(summary.maxHR))
                 LabeledContent("Distanz", value: Format.km(summary.distance))
                 LabeledContent("Ø Tempo", value: summary.averageSpeed.map { Format.kmh($0) + " km/h" } ?? "–")
-                LabeledContent("Kalorien", value: "\(Int(summary.energy)) kcal")
+                LabeledContent("Kalorien", value: String(localized: "\(Int(summary.energy)) kcal"))
             }
             if let timeline = summary.timeline, !timeline.displayEntries.isEmpty {
                 Section("Timeline") {
                     ForEach(Array(timeline.displayEntries.enumerated()), id: \.offset) { Text($0.element) }
                 }
             }
-            // Gerätetest: Wurde eine Route aufgezeichnet? (Tests ohne GPS)
-            if !summary.isTest {
+            // Gerätetest: Wurde eine Route aufgezeichnet? Nur im Messmodus (Labor) – sonst Entwicklerinfo (Phase 12.11).
+            if !summary.isTest, summary.motion != nil {
                 Section("Gerätetest") {
-                    LabeledContent("GPS", value: summary.gpsAllowed ? (summary.gpsPoints > 0 ? "\(summary.gpsPoints) Punkte" : "keine Punkte")
-                                                                    : "keine Berechtigung")
+                    LabeledContent("GPS", value: summary.gpsAllowed ? (summary.gpsPoints > 0 ? "\(summary.gpsPoints) Punkte" : String(localized: "keine Punkte"))
+                                                                    : String(localized: "keine Berechtigung"))
                 }
             }
             if let motion = summary.motion {
                 Section("Sensor-Prototyp") {
                     LabeledContent("Modus", value: motion.mode.title)
-                    LabeledContent("Akku", value: motion.batteryStart.flatMap { start in motion.batteryEnd.map { "\(Int((start * 100).rounded())) → \(Int(($0 * 100).rounded())) %" } } ?? "–")
-                    LabeledContent("CPU", value: motion.cpuSeconds.map { "\(Int($0.rounded())) s" } ?? "–")
+                    LabeledContent("Akku", value: motion.batteryStart.flatMap { start in motion.batteryEnd.map { String(localized: "\(Int((start * 100).rounded())) → \(Int(($0 * 100).rounded())) %") } } ?? "–")
+                    LabeledContent("CPU", value: motion.cpuSeconds.map { String(localized: "\(Int($0.rounded())) s") } ?? "–")
                     if let summary = motion.motion {
-                        LabeledContent("Rate", value: summary.effectiveRate.map { "\(Int($0.rounded())) Hz" } ?? "–")
+                        LabeledContent("Rate", value: summary.effectiveRate.map { String(localized: "\(Int($0.rounded())) Hz") } ?? "–")
                         LabeledContent("Lücken", value: "\(summary.gaps)")
                     }
                     Text("Auswertung am iPhone: Profil › Gerätetest").font(.caption2).foregroundStyle(.secondary)
                 }
             }
-            Button { WorkoutManager.shared.reset() } label: {
-                Text("Fertig").frame(maxWidth: .infinity, minHeight: TouchTarget.minimum)
-            }
-            .tint(Palette.brand)
         }
     }
 }
@@ -707,12 +718,12 @@ private struct PageHeader: View {
 /// VoiceOver-Texte der Live-Werte (Phase 12.7): ein Satz je Wert, „--“ als „kein Wert“.
 enum LiveAccessibility {
     static func label(_ name: String, value: String, unit: String) -> String {
-        guard value != "--", !value.isEmpty else { return "\(name) kein Wert" }
+        guard value != "--", !value.isEmpty else { return String(localized: "\(name) kein Wert") }
         return [name, value, unit].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     static func heartRate(_ bpm: Double) -> String {
-        label("Herzfrequenz", value: bpm > 0 ? "\(Int(bpm))" : "--", unit: "bpm")
+        label(String(localized: "Herzfrequenz"), value: bpm > 0 ? "\(Int(bpm))" : "--", unit: "bpm")
     }
 }
 
