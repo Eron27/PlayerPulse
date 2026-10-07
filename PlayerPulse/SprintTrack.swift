@@ -15,6 +15,20 @@ nonisolated struct SprintTrack: Equatable, Sendable {
     /// Unter zwei Punkten lässt sich keine Strecke zeichnen – der Sprint bleibt trotzdem in der Liste (nichts verschwiegen).
     var isDrawable: Bool { points.count >= 2 }
 
+    /// Index des GPS-Punkts der Höchstgeschwindigkeit in `points`/`positions` (E63) – nil, wenn an genau diesem Zeitpunkt
+    /// keine gültige Position vorliegt (dann keine Markierung, nichts verschoben).
+    var peakIndex: Int? {
+        effort.peakDate.flatMap { peak in points.firstIndex { $0.date == peak } }
+    }
+
+    /// Linienstärke nach Spitzentempo innerhalb der gezeigten Sprints (E63): langsamster dünn, schnellster dick – stetig,
+    /// ohne erfundene Grenze „schneller Sprint“. 0…1; 1 bei nur einem Sprint oder gleichen Spitzen.
+    static func emphasis(_ track: SprintTrack, among tracks: [SprintTrack]) -> Double {
+        let peaks = tracks.map(\.effort.peakSpeed)
+        guard let low = peaks.min(), let high = peaks.max(), high > low else { return 1 }
+        return (track.effort.peakSpeed - low) / (high - low)
+    }
+
     static func make(efforts: [SprintEffort], points: [RoutePoint], pitch: Pitch?, rotated: [DateInterval]) -> [SprintTrack] {
         // Dieselbe Gültigkeitsregel wie Heatmap und Laufspur; doppelte Zeitstempel zählen einmal.
         let valid = points.filter(PositionTrack.isValid).sorted { $0.date < $1.date }

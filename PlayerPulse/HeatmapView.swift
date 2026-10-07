@@ -76,6 +76,15 @@ struct RouteHeatmapSection: View {
     let others: [ActivitySession]
     /// Bereits berechnete Sprintauswertung des Session-Details (E61) – nil ohne Bestgeschwindigkeit bzw. kein Fußball.
     var sprints: SprintReport? = nil
+    /// E63 – bereits geladene Zeitreihen fürs Abspielen; nil = keine Wiedergabe.
+    var replay: ReplaySource? = nil
+
+    /// Wiedergabe öffnen: ganze Einheit oder ein Sprint – mit den Sprints des gewählten Zeitraums (gleiche Nummern).
+    private struct ReplayRequest: Identifiable {
+        let id = UUID()
+        let efforts: [SprintEffort]
+        let focus: Int?
+    }
 
     private enum Content: Hashable { case heatmap, sprints }
     private enum Period: Hashable { case play, firstHalf, secondHalf, warmup }
@@ -100,6 +109,7 @@ struct RouteHeatmapSection: View {
     @State private var comparing = false
     @State private var shareImage: UIImage?
     @State private var analysis: RouteAnalysis?
+    @State private var replaying: ReplayRequest?
 
     var body: some View {
         let store = PitchStore.shared
@@ -121,6 +131,12 @@ struct RouteHeatmapSection: View {
                                                            rotated: rotated, efforts: efforts)
                 }
                 .onChange(of: period) { selected = nil }
+                .sheet(item: $replaying) { request in
+                    if let replay {
+                        SessionReplayView(session: session, points: points, pauses: pauses, recording: recording, source: replay,
+                                          efforts: request.efforts, focus: request.focus)
+                    }
+                }
                 .sheet(isPresented: $picking) {
                     // Zum Kalibrieren immer die ganze Aufzeichnung, nicht nur den gewählten Zeitraum.
                     PitchPickerView(sessionID: session.id,
@@ -143,7 +159,12 @@ struct RouteHeatmapSection: View {
                         Text("Sprints").tag(Content.sprints)
                     }
                     .pickerStyle(.segmented)
-                    if content == .sprints { sprintChips(analysis.sprints) }
+                    if content == .sprints { sprintChips(analysis.sprints, efforts: efforts) }
+                }
+                if replay != nil {
+                    Button("Einheit abspielen", systemImage: "play.circle") {
+                        replaying = ReplayRequest(efforts: efforts, focus: nil)
+                    }
                 }
                 if shownStyle != .map, let pitch, let heatmap = analysis.heatmap {
                     heatmapView(heatmap, pitch: pitch, analysis: analysis, attack: attack, play: play, normalized: normalizedOn,
@@ -392,7 +413,7 @@ struct RouteHeatmapSection: View {
 
     /// Auswahl „Alle | 1 | 2 …“ (schnellster mit Blitz) und eine Zeile zum gewählten Sprint – statt einer Legende.
     @ViewBuilder
-    private func sprintChips(_ tracks: [SprintTrack]) -> some View {
+    private func sprintChips(_ tracks: [SprintTrack], efforts: [SprintEffort]) -> some View {
         if tracks.isEmpty {
             EmptyHint(icon: "bolt.slash", title: "Keine Sprints in diesem Zeitraum",
                       message: "Gezeigt werden nur bereits erkannte Sprints – keine werden ergänzt.")
@@ -410,11 +431,19 @@ struct RouteHeatmapSection: View {
                     }
                 }
             }
-            let shown = tracks.first { $0.number == selected }
-            Text(shown.map { $0.summary + ($0.number == fastest ? " · schnellster" : "") + ($0.isDrawable ? "" : " · Strecke nicht verfügbar") }
-                 ?? "\(tracks.count) \(tracks.count == 1 ? "Sprint" : "Sprints") · ⚡︎ = schnellster")
-                .font(.ppFootnote.monospacedDigit())
-                .foregroundStyle(Palette.textSecondary)
+            if let shown = tracks.first(where: { $0.number == selected }) {
+                // E63: Kennzahlen und Uhrzeiten des gewählten Sprints, direkt abspielbar.
+                SprintFacts(track: shown, isFastest: shown.number == fastest)
+                if replay != nil {
+                    Button("Sprint \(shown.number) abspielen", systemImage: "play.circle") {
+                        replaying = ReplayRequest(efforts: efforts, focus: shown.number)
+                    }
+                }
+            } else {
+                Text("\(tracks.count) \(tracks.count == 1 ? "Sprint" : "Sprints") · ⚡︎ = schnellster · Ring = Start, Pfeil = Richtung und Ende")
+                    .font(.ppFootnote.monospacedDigit())
+                    .foregroundStyle(Palette.textSecondary)
+            }
         }
     }
 
@@ -647,28 +676,50 @@ struct HeatmapCanvas: View {
     }
 
     /// Sprintstrecken (E61): nur die GPS-Punkte im Zeitfenster des Sprints, nicht geklemmt – außerhalb schneidet der Rand.
-    /// Gewählter Sprint kräftig, andere gedimmt; schnellster mit dickerer Linie und ⚡︎; Start = Ring mit Nummer, Ende = Punkt.
-    private static func drawSprints(_ sprints: [SprintTrack], selected: Int?, fastest: Int?, in context: inout GraphicsContext, size: CGSize) {
+    /// E63: Start = Ring mit Nummer, Richtung + Ende = Pfeilspitze, schnellster Punkt = Raute (gewählter Sprint). Linienstärke
+    /// stetig nach Spitzentempo; schnellster mit hellem Saum und ⚡︎; gewählter kräftig, andere gedimmt.
+    static func drawSprints(_ sprints: [SprintTrack], selected: Int?, fastest: Int?, in context: inout GraphicsContext, size: CGSize) {
         func point(_ p: PitchPosition) -> CGPoint { CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height) }
         // Gewählter zuletzt (oben).
         for track in sprints.sorted(by: { ($0.number == selected ? 1 : 0) < ($1.number == selected ? 1 : 0) })
         where track.positions.count >= 2 {
             let active = selected == nil || selected == track.number
-            let width: CGFloat = (selected == track.number ? 4.5 : track.number == fastest ? 3.5 : 2.5)
+            let isFastest = track.number == fastest
+            let width: CGFloat = selected == track.number ? 5 : 2 + 2 * SprintTrack.emphasis(track, among: sprints)
+            let line = track.positions.map(point)
             var path = Path()
-            path.addLines(track.positions.map(point))
+            path.addLines(line)
             let round = StrokeStyle(lineWidth: width + 3, lineCap: .round, lineJoin: .round)
-            context.stroke(path, with: .color(.black.opacity(active ? 0.6 : 0.2)), style: round)
+            context.stroke(path, with: .color((isFastest && active ? Color.white : .black).opacity(active ? 0.7 : 0.2)), style: round)
             context.stroke(path, with: .color(sprintColor.opacity(active ? 1 : 0.3)),
                            style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
-            guard active, let first = track.positions.first, let last = track.positions.last else { continue }
-            let end = point(last)
-            context.fill(Path(ellipseIn: CGRect(x: end.x - 3.5, y: end.y - 3.5, width: 7, height: 7)), with: .color(.white))
-            let start = point(first)
-            let ring = Path(ellipseIn: CGRect(x: start.x - 9, y: start.y - 9, width: 18, height: 18))
-            context.fill(ring, with: .color(.black.opacity(0.75)))
-            context.stroke(ring, with: .color(sprintColor), lineWidth: 2)
-            context.draw(Text(track.number == fastest ? "⚡︎\(track.number)" : "\(track.number)").font(.caption2.bold()).foregroundStyle(.white),
+            guard active, let start = line.first, let end = line.last else { continue }
+            // Richtung und Ende: Pfeilspitze entlang des letzten Abschnitts.
+            let previous = line[line.count - 2]
+            let angle = atan2(end.y - previous.y, end.x - previous.x)
+            let tip = CGPoint(x: end.x + cos(angle) * 6, y: end.y + sin(angle) * 6)
+            var arrow = Path()
+            arrow.move(to: tip)
+            arrow.addLine(to: CGPoint(x: tip.x - cos(angle - 0.5) * 12, y: tip.y - sin(angle - 0.5) * 12))
+            arrow.addLine(to: CGPoint(x: tip.x - cos(angle + 0.5) * 12, y: tip.y - sin(angle + 0.5) * 12))
+            arrow.closeSubpath()
+            context.stroke(arrow, with: .color(.black.opacity(0.7)), lineWidth: 3)
+            context.fill(arrow, with: .color(.white))
+            // Schnellster Punkt (nur beim gewählten oder einzigen Sprint – sonst zu voll).
+            if selected == track.number || sprints.count == 1, let index = track.peakIndex {
+                let peak = line[index]
+                var diamond = Path()
+                diamond.addLines([CGPoint(x: peak.x, y: peak.y - 7), CGPoint(x: peak.x + 7, y: peak.y),
+                                  CGPoint(x: peak.x, y: peak.y + 7), CGPoint(x: peak.x - 7, y: peak.y)])
+                diamond.closeSubpath()
+                context.fill(diamond, with: .color(.white))
+                context.stroke(diamond, with: .color(sprintColor), lineWidth: 2)
+            }
+            // Start zuletzt, damit er nie verdeckt wird.
+            let ring = Path(ellipseIn: CGRect(x: start.x - 10, y: start.y - 10, width: 20, height: 20))
+            context.fill(ring, with: .color(.black.opacity(0.8)))
+            context.stroke(ring, with: .color(isFastest ? .white : sprintColor), lineWidth: 2)
+            context.draw(Text(isFastest ? "⚡︎\(track.number)" : "\(track.number)").font(.caption2.bold()).foregroundStyle(.white),
                          at: start)
         }
     }

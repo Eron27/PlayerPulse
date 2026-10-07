@@ -19,9 +19,17 @@ struct RouteMap: View {
     var sprints: [SprintTrack] = []
     var selected: Int? = nil
     var fastest: Int? = nil
+    /// E63 – Position beim Abspielen: der aufgezeichnete GPS-Punkt (nil = Lücke, dann kein Marker).
+    var current: GeoPoint? = nil
+    /// E63 – Laufspur der Wiedergabe: einmal erzeugte Kartenobjekte, gedämpft gezeichnet (der Marker steht im Vordergrund).
+    var trail: [MKPolyline] = []
+    /// E63 – fester Ausschnitt ohne gewählten Sprint (statt automatisch – die Kamera soll dem Marker nicht folgen).
+    var frame: MKMapRect? = nil
+
+    @State private var camera = MapCameraPosition.automatic
 
     var body: some View {
-        Map(initialPosition: .automatic, interactionModes: [.pan, .zoom, .rotate]) {
+        Map(position: $camera, interactionModes: [.pan, .zoom, .rotate]) {
             if let pitch {
                 PitchOverlay(pitch: pitch)
                 ForEach(Array(PitchGeometry.markings(pitch).dropFirst().enumerated()), id: \.offset) { _, line in
@@ -40,25 +48,57 @@ struct RouteMap: View {
                 MapPolyline(coordinates: segments[index].map(\.coordinate))
                     .stroke(.yellow, lineWidth: 2.5)
             }
+            ForEach(trail.indices, id: \.self) { index in
+                MapPolyline(trail[index])
+                    .stroke(.white.opacity(0.45), lineWidth: 1.5)
+            }
             ForEach(sprints.filter(\.isDrawable).sorted { ($0.number == selected ? 1 : 0) < ($1.number == selected ? 1 : 0) },
                     id: \.number) { track in
                 let active = selected == nil || selected == track.number
+                let width = selected == track.number ? 6 : 3 + 2.5 * SprintTrack.emphasis(track, among: sprints)
+                if track.number == fastest, active {
+                    MapPolyline(coordinates: track.points.map(\.position.coordinate))
+                        .stroke(.white, style: StrokeStyle(lineWidth: width + 3, lineCap: .round, lineJoin: .round))
+                }
                 MapPolyline(coordinates: track.points.map(\.position.coordinate))
                     .stroke(HeatmapCanvas.sprintColor.opacity(active ? 1 : 0.3),
-                            style: StrokeStyle(lineWidth: selected == track.number ? 6 : track.number == fastest ? 5 : 3.5,
-                                               lineCap: .round, lineJoin: .round))
-                if active, let start = track.points.first {
+                            style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+                if active, let start = track.points.first, let end = track.points.last {
+                    Annotation("", coordinate: end.position.coordinate) {
+                        Circle().fill(.white).stroke(.black.opacity(0.7), lineWidth: 2).frame(width: 10, height: 10)
+                            .accessibilityLabel("Ende Sprint \(track.number)")
+                    }
+                    if selected == track.number || sprints.count == 1, let index = track.peakIndex {
+                        Annotation("", coordinate: track.points[index].position.coordinate) {
+                            Image(systemName: "diamond.fill")
+                                .font(.caption)
+                                .foregroundStyle(.white)
+                                .padding(3)
+                                .background(.black.opacity(0.75), in: .circle)
+                                .overlay(Circle().stroke(HeatmapCanvas.sprintColor, lineWidth: 1.5))
+                                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                                .accessibilityLabel("Schnellster Punkt, \(Format.kmh(track.effort.peakSpeed)) km/h")
+                        }
+                    }
                     Annotation("", coordinate: start.position.coordinate) {
                         Text(track.number == fastest ? "⚡︎\(track.number)" : "\(track.number)")
                             .font(.caption2.bold())
                             .foregroundStyle(.white)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(.black.opacity(0.75), in: .capsule)
-                            .overlay(Capsule().stroke(HeatmapCanvas.sprintColor, lineWidth: 1.5))
-                            .accessibilityLabel(track.summary)
+                            .background(.black.opacity(0.8), in: .capsule)
+                            .overlay(Capsule().stroke(track.number == fastest ? .white : HeatmapCanvas.sprintColor, lineWidth: 1.5))
+                            .fixedSize()
+                            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                            .accessibilityLabel("Start " + track.summary)
                     }
                 }
+            }
+            if let current {
+                Annotation("Position", coordinate: current.coordinate) {
+                    ReplayMarker()
+                }
+                .annotationTitles(.hidden)
             }
         }
         .mapStyle(.imagery)
@@ -66,6 +106,35 @@ struct RouteMap: View {
             MapCompass()
             MapScaleView()
         }
+        // E63: Auswahl → auf diesen Sprint zoomen; „Alle“ → wieder alles.
+        .task(id: selected) {
+            let track = sprints.first { $0.number == selected }
+            camera = track?.isDrawable == true ? Self.camera(for: track) : frame.map { .rect($0) } ?? .automatic
+        }
+    }
+
+    /// Ausschnitt um die Sprint-Strecke (mit Rand, mindestens ~60 m); ohne Sprint automatisch.
+    static func camera(for track: SprintTrack?) -> MapCameraPosition {
+        guard let track, track.isDrawable else { return .automatic }
+        let points = track.points.map { MKMapPoint($0.position.coordinate) }
+        let minX = points.map(\.x).min()!, maxX = points.map(\.x).max()!
+        let minY = points.map(\.y).min()!, maxY = points.map(\.y).max()!
+        let minimum = 60 * MKMapPointsPerMeterAtLatitude(track.points[0].position.latitude)
+        let width = max(maxX - minX, minimum) * 2, height = max(maxY - minY, minimum) * 2
+        return .rect(MKMapRect(x: (minX + maxX - width) / 2, y: (minY + maxY - height) / 2, width: width, height: height))
+    }
+}
+
+/// Aktuelle Position beim Abspielen – weißer Punkt mit dunklem Saum (neutral: weder Marke noch Messgröße), auf Karte und
+/// Spielfeld gleich.
+struct ReplayMarker: View {
+    var body: some View {
+        Circle()
+            .fill(.white)
+            .stroke(.black.opacity(0.85), lineWidth: 4)
+            .frame(width: 20, height: 20)
+            .shadow(color: .black.opacity(0.4), radius: 3)
+            .accessibilityHidden(true)
     }
 }
 
@@ -99,6 +168,9 @@ private struct GoalLabel: View {
             .padding(.vertical, 2)
             .background(.black.opacity(0.6), in: .capsule)
             .foregroundStyle(.white)
+            // Kartenbeschriftung: begrenzt und nie abgeschnitten (E63) – sie sitzt auf der Karte, nicht im Textfluss.
+            .fixedSize()
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 }
 

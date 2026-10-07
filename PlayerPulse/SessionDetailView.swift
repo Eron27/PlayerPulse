@@ -49,7 +49,9 @@ struct SessionDetailView: View {
             if let points, !points.isEmpty, let recording {
                 RouteHeatmapSection(session: session, points: points, pauses: pauses, recording: recording,
                                     others: others.filter { $0.id != session.id && $0.kind.isFootball && $0.workoutID != nil },
-                                    sprints: sprintReport)
+                                    sprints: sprintReport,
+                                    replay: route.map { ReplaySource(speeds: $0, heartRates: (heartRates ?? []).map { HeartRatePoint(date: $0.date, bpm: $0.bpm) },
+                                                                     maxHR: maxHR?.value) })
                 HalfComparisonSection(session: session, points: points, pauses: pauses, recording: recording)
             }
         }

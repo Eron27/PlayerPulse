@@ -223,6 +223,8 @@ nonisolated struct SprintEffort: Equatable {
     let distance: Double
     /// m/s, höchster Punkt des Laufs – immer ≥ `averageSpeed`.
     let peakSpeed: Double
+    /// Zeitpunkt dieses höchsten Punkts (bei Gleichstand der erste) – nur für die Darstellung (E63), ändert keine Erkennung.
+    var peakDate: Date? = nil
 
     var duration: TimeInterval { end.timeIntervalSince(start) }
     /// Trapezförmige Distanz durch Dauer: ein Mittel der Punkte, daher nie über `peakSpeed`.
@@ -302,9 +304,9 @@ nonisolated struct SpeedAnalysis {
         var run: [SpeedSample] = []
         func close() {
             if run.count >= 2, let first = run.first, let last = run.last, last.date.timeIntervalSince(first.date) >= 1,
-               let peak = run.map(\.speed).max() {
+               let peak = run.max(by: { $0.speed < $1.speed }) {
                 let distance = zip(run, run.dropFirst()).reduce(0.0) { $0 + ($1.0.speed + $1.1.speed) / 2 * $1.1.date.timeIntervalSince($1.0.date) }
-                result.append(SprintEffort(start: first.date, end: last.date, distance: distance, peakSpeed: peak))
+                result.append(SprintEffort(start: first.date, end: last.date, distance: distance, peakSpeed: peak.speed, peakDate: peak.date))
             }
             run = []
         }
